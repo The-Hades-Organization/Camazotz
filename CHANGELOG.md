@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Specification model in `camazotz-spec`: message types, fields with semantic class, confidence and evidence, per-response fidelity record, JSON with a schema version. Format in `docs/spec-format.md`.
 - Workspace with six crates (`camazotz-capture`, `camazotz-infer`, `camazotz-spec`, `camazotz-sim`, `camazotz-emit`, `camazotz-cli`), no features implemented yet. `camazotz` prints the planned commands.
 - Design documentation: fidelity levels, roadmap by phase, architecture, test-target rules and manifest, decisions and open questions, literature.
 - Contribution rules, security policy with responsible use, agent instructions, CI (fmt, clippy, tests, MSRV, audit).

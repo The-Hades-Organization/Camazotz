@@ -1,0 +1,254 @@
+//! Testes de ida e volta do formato JSON, com dados sintéticos gerados aqui.
+
+use camazotz_spec::{
+    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType,
+    Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION, SemanticClass, Spec, SpecError, StringEncoding, Transport,
+};
+
+fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
+    Field {
+        name: name.to_owned(),
+        offset,
+        width,
+        endianness: Endianness::Big,
+        semantics,
+        confidence: Confidence::new(0.9).unwrap(),
+        evidence: vec![0, 3, 7],
+    }
+}
+
+fn request() -> MessageType {
+    MessageType {
+        id: "read-request".to_owned(),
+        opcode: Some(Opcode {
+            offset: 0,
+            width: 1,
+            endianness: Endianness::Big,
+            value: 0x10,
+        }),
+        direction: Direction::ClientToDevice,
+        role: MessageRole::Request,
+        responds_to: None,
+        fidelity: None,
+        fields: vec![
+            field(
+                "magic",
+                0,
+                2,
+                SemanticClass::Constant {
+                    value: vec![0xca, 0xfe],
+                },
+            ),
+            field("seq", 2, 2, SemanticClass::Counter),
+        ],
+    }
+}
+
+fn response() -> MessageType {
+    MessageType {
+        id: "read-response".to_owned(),
+        opcode: None,
+        direction: Direction::DeviceToClient,
+        role: MessageRole::Response,
+        responds_to: Some("read-request".to_owned()),
+        fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
+        fields: vec![
+            field("length", 0, 2, SemanticClass::Size),
+            field("status", 2, 1, SemanticClass::Enumeration { values: vec![0, 1, 7] }),
+            field(
+                "label",
+                3,
+                8,
+                SemanticClass::String {
+                    encoding: StringEncoding::Ascii,
+                },
+            ),
+            field("rest", 11, 4, SemanticClass::Unknown),
+        ],
+    }
+}
+
+fn sample() -> Spec {
+    let mut spec = Spec::new(Protocol {
+        name: "target-01".to_owned(),
+        transport: Transport::Tcp,
+        device_role: DeviceRole::Server,
+        port: Some(9000),
+    });
+    spec.messages = vec![request(), response()];
+    spec
+}
+
+#[test]
+fn given_a_full_spec_when_serialized_and_read_back_then_it_is_identical() {
+    let spec = sample();
+    let back = Spec::from_json(&spec.to_json().unwrap()).unwrap();
+    assert_eq!(back, spec);
+}
+
+#[test]
+fn given_a_spec_when_serialized_then_the_schema_version_comes_first() {
+    let json = sample().to_json().unwrap();
+    let first_key = json.lines().nth(1).unwrap().trim();
+    assert_eq!(first_key, format!("\"schema_version\": {SCHEMA_VERSION},"));
+}
+
+#[test]
+fn given_every_semantic_class_when_serialized_then_each_has_a_class_tag() {
+    let json = sample().to_json().unwrap();
+    for class in ["constant", "counter", "size", "enumeration", "string", "unknown"] {
+        assert!(
+            json.contains(&format!("\"class\": \"{class}\"")),
+            "missing class {class}"
+        );
+    }
+    assert!(json.contains("\"value\": \"cafe\""));
+}
+
+#[test]
+fn given_a_fallback_record_when_serialized_then_level_and_reason_are_snake_case() {
+    let json = sample().to_json().unwrap();
+    assert!(json.contains("\"level\": \"replay\""));
+    assert!(json.contains("\"fallback_reason\": \"unlinked_write\""));
+}
+
+#[test]
+fn given_a_response_without_fallback_when_serialized_then_the_reason_is_omitted() {
+    let mut spec = sample();
+    spec.messages[1].fidelity = Some(ResponseFidelity::at(FidelityLevel::DynamicFields));
+    let json = spec.to_json().unwrap();
+    assert!(!json.contains("fallback_reason"));
+    assert_eq!(Spec::from_json(&json).unwrap(), spec);
+}
+
+#[test]
+fn given_an_empty_spec_when_round_tripped_then_it_is_identical() {
+    let spec = Spec::new(Protocol {
+        name: "target-02".to_owned(),
+        transport: Transport::Udp,
+        device_role: DeviceRole::Client,
+        port: None,
+    });
+    assert_eq!(Spec::from_json(&spec.to_json().unwrap()).unwrap(), spec);
+}
+
+#[test]
+fn given_a_newer_schema_version_when_read_then_it_is_refused_by_version() {
+    let json = r#"{"schema_version": 99, "something_new": true}"#;
+    match Spec::from_json(json) {
+        Err(SpecError::UnsupportedSchemaVersion { found: 99, supported }) => assert_eq!(supported, SCHEMA_VERSION),
+        other => panic!("expected UnsupportedSchemaVersion, got {other:?}"),
+    }
+}
+
+#[test]
+fn given_a_file_without_schema_version_when_read_then_it_is_a_json_error() {
+    assert!(matches!(Spec::from_json("{}"), Err(SpecError::Json(_))));
+}
+
+#[test]
+fn given_confidence_out_of_range_when_read_then_it_is_a_json_error() {
+    for bad in ["1.5", "-0.1"] {
+        let json = sample().to_json().unwrap().replacen("0.9", bad, 1);
+        assert!(
+            matches!(Spec::from_json(&json), Err(SpecError::Json(_))),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[test]
+fn given_the_confidence_limits_when_built_then_zero_and_one_are_accepted_and_nan_is_not() {
+    assert!(Confidence::new(0.0).is_ok());
+    assert!(Confidence::new(1.0).is_ok());
+    assert!(Confidence::new(f64::NAN).is_err());
+}
+
+#[test]
+fn given_malformed_hex_when_read_then_it_is_a_json_error() {
+    for bad in ["cafe0", "zz", "é1"] {
+        let json = sample().to_json().unwrap().replace("\"cafe\"", &format!("\"{bad}\""));
+        assert!(
+            matches!(Spec::from_json(&json), Err(SpecError::Json(_))),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[test]
+fn given_an_unknown_semantic_class_when_read_then_it_is_a_json_error() {
+    let json = sample().to_json().unwrap().replace("\"counter\"", "\"checksum\"");
+    assert!(matches!(Spec::from_json(&json), Err(SpecError::Json(_))));
+}
+
+fn assert_invalid(spec: &Spec, needle: &str) {
+    match spec.validate() {
+        Err(SpecError::Invalid(reason)) => assert!(reason.contains(needle), "unexpected reason: {reason}"),
+        other => panic!("expected Invalid({needle}), got {other:?}"),
+    }
+}
+
+#[test]
+fn given_duplicate_message_ids_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages.push(request());
+    assert_invalid(&spec, "duplicate");
+}
+
+#[test]
+fn given_a_response_to_an_unknown_request_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[1].responds_to = Some("ghost".to_owned());
+    assert_invalid(&spec, "unknown message type");
+}
+
+#[test]
+fn given_responds_to_on_a_request_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[0].responds_to = Some("read-response".to_owned());
+    assert_invalid(&spec, "not a response");
+}
+
+#[test]
+fn given_a_fidelity_record_on_a_request_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[0].fidelity = Some(ResponseFidelity::at(FidelityLevel::Replay));
+    assert_invalid(&spec, "not a response");
+}
+
+#[test]
+fn given_a_fallback_reason_above_replay_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[1].fidelity = Some(ResponseFidelity {
+        level: FidelityLevel::DynamicFields,
+        fallback_reason: Some(FallbackReason::UnknownRequest),
+    });
+    assert_invalid(&spec, "fallback reason");
+}
+
+#[test]
+fn given_a_zero_width_field_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[0].fields[0].width = 0;
+    assert_invalid(&spec, "zero width");
+}
+
+#[test]
+fn given_a_field_that_overflows_the_offset_when_validated_then_it_is_invalid() {
+    let mut spec = sample();
+    spec.messages[0].fields[0].offset = usize::MAX;
+    assert_invalid(&spec, "overflows");
+}
+
+#[test]
+fn given_an_invalid_spec_when_serialized_then_nothing_is_written() {
+    let mut spec = sample();
+    spec.messages[0].fields[0].width = 0;
+    assert!(matches!(spec.to_json(), Err(SpecError::Invalid(_))));
+}
+
+#[test]
+fn given_fidelity_levels_when_compared_then_order_follows_the_level_number() {
+    assert!(FidelityLevel::Replay < FidelityLevel::DynamicFields);
+    assert!(FidelityLevel::TimingAndEvents < FidelityLevel::Behavior);
+}
