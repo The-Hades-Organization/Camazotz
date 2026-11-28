@@ -24,6 +24,8 @@ camazotz-spec = { path = "crates/camazotz-spec" }
 camazotz-sim = { path = "crates/camazotz-sim" }
 camazotz-emit = { path = "crates/camazotz-emit" }
 
+memmap2 = "0.9"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
