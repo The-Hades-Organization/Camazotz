@@ -1,8 +1,8 @@
 # Roadmap
 
-Features by phase. The MVP delivers fidelity N0–N1, v1 delivers N2–N4, v2 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.3.0 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
 
-## MVP: validated replay (N0–N1)
+## v0.1.0: validated replay (N0–N1)
 
 | Area | Feature |
 |---|---|
@@ -27,7 +27,7 @@ Features by phase. The MVP delivers fidelity N0–N1, v1 delivers N2–N4, v2 wi
 | Validation | **Coverage**: apply a specification to a fresh capture and measure how many messages it explains |
 | Validation | **Target manifest**: one file per test target with role, ports, action script and expected level ([targets.md](targets.md)) |
 
-## v1: stateful simulator (N2–N4)
+## v0.2.0: stateful simulator (N2–N4)
 
 | Area | Feature |
 |---|---|
@@ -51,7 +51,7 @@ Features by phase. The MVP delivers fidelity N0–N1, v1 delivers N2–N4, v2 wi
 | Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
 
-## v2: coverage and hard targets
+## v0.3.0: coverage and hard targets
 
 | Area | Feature |
 |---|---|

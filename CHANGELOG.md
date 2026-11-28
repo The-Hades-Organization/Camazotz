@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Roadmap phases renamed to versions: MVP is v0.1.0, v1 is v0.2.0, v2 is v0.3.0.
+
 ### Added
 
 - Workspace with six crates (`camazotz-capture`, `camazotz-infer`, `camazotz-spec`, `camazotz-sim`, `camazotz-emit`, `camazotz-cli`), no features implemented yet. `camazotz` prints the planned commands.

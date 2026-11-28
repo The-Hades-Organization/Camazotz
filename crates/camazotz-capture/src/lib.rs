@@ -1,7 +1,7 @@
 //! Entrada do Camazotz: leitura de `pcap`/`pcapng`, remontagem de fluxos TCP, sessões UDP e o `relay` que grava a
 //! conversa entre o cliente legítimo e o dispositivo com a direção de cada mensagem.
 //!
-//! Ainda sem implementação: ver `docs/roadmap.md` (MVP, área Captura).
+//! Ainda sem implementação: ver `docs/roadmap.md` (v0.1.0, área Captura).
 
 /// Direção de uma mensagem em relação ao dispositivo observado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -24,7 +24,7 @@ targets/
 
 ## Target manifest
 
-The manifest describes a target so every target goes through the same routine. The format is a draft until the MVP fixes it.
+The manifest describes a target so every target goes through the same routine. The format is a draft until v0.1.0 fixes it.
 
 ```toml
 id = "target-01"

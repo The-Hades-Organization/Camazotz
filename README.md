@@ -75,7 +75,7 @@ Test targets (reference simulators, captures, results) live outside the reposito
 
 ## Documentation
 
-- [docs/roadmap.md](docs/roadmap.md): features by phase (MVP, v1, v2).
+- [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0, v0.2.0, v0.3.0).
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
 - [docs/targets.md](docs/targets.md): test targets, target manifest and validation routine.

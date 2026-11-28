@@ -41,6 +41,6 @@ Added when the feature that needs them is built, never ahead of time.
 | Graphs and states | `petgraph` |
 | CLI and UI | `clap`, `ratatui` |
 | Serialization | `serde` |
-| v2 | `aya` (eBPF), `nom` |
+| v0.3.0 | `aya` (eBPF), `nom` |
 
 Whether `relay`, `simulate` and `diff` use `tokio` or plain threads is still open; see [decisions.md](decisions.md).
