@@ -43,4 +43,4 @@ Added when the feature that needs them is built, never ahead of time.
 | Serialization | `serde` |
 | v0.3.0 | `aya` (eBPF), `nom` |
 
-Whether `relay`, `simulate` and `diff` use `tokio` or plain threads is still open; see [decisions.md](decisions.md).
+`relay`, `simulate` and `diff` run on `tokio`; the specification is JSON. See [decisions.md](decisions.md).

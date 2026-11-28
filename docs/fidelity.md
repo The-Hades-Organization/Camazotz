@@ -30,4 +30,4 @@ A response plan (for example, "this read returns the stored value of that field"
 | **Stability** | How long the session with the legitimate client stays up without a reconnect, a timeout or an error. |
 | **Coverage** | Share of the messages in a fresh capture that the specification explains. |
 
-What counts as an "equivalent response" (byte equality outside dynamic fields, or field-by-field equivalence with tolerance) is still open; see [decisions.md](decisions.md).
+Responses are compared field by field: a dynamic field is checked by its rule (a counter grows, a CRC matches) instead of being ignored. See [decisions.md](decisions.md).

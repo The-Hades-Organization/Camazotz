@@ -13,15 +13,15 @@
 | 2026-11-28 | Test targets, captures and results stay outside the repository; only public protocols go into the corpus | Targets may be confidential; the corpus must be shareable |
 | 2026-11-28 | Every simulator response records its level and fallback reason; a response plan is accepted only if it reproduces its own recordings | Makes the gap to the next level visible per message; validation built into inference |
 | 2026-11-28 | Repository private, crates not published (`publish = false`) | Design phase; licence not chosen yet |
+| 2026-11-28 | Specification format: JSON (`serde_json`) | Unambiguous, easy to validate and to read from other tools |
+| 2026-11-28 | `relay`, `simulate` and `diff` run on `tokio` | Many connections, many instances (v0.2.0) and keepalive/timeout timers (N4) |
+| 2026-11-28 | `diff` compares field by field: dynamic fields are checked by their rule (a counter grows, a CRC matches) instead of being ignored | Catches a simulator that sends a wrong counter or CRC, which byte equality with dynamic fields masked would hide |
 
 ## Open questions
 
-1. **Specification format:** JSON, YAML or a readable format of its own.
-2. **Equivalence in `diff`:** byte equality outside dynamic fields, or field-by-field equivalence with tolerance.
-3. **Generated simulator:** does the crate from `emit simulator` share the `camazotz-sim` engine, or stand alone with no dependency on Camazotz?
-4. **Licence** of the repository.
-5. **Async runtime:** `tokio` for `relay`, `simulate` and `diff`, or plain threads.
-6. **Labelling captures:** a command that marks the start and end of each action during `relay` (`camazotz mark "<action>"`), or a file of timestamps applied afterwards.
-7. **Reproducible events:** should spontaneous events in the simulator take a seed?
-8. **Target manifest:** final format and required fields ([targets.md](targets.md)).
-9. **Minimum Rust version:** 1.88 for now, following the other repositories of the organisation.
+1. **Generated simulator:** does the crate from `emit simulator` share the `camazotz-sim` engine, or stand alone with no dependency on Camazotz?
+2. **Licence** of the repository.
+3. **Labelling captures:** a command that marks the start and end of each action during `relay` (`camazotz mark "<action>"`), or a file of timestamps applied afterwards.
+4. **Reproducible events:** should spontaneous events in the simulator take a seed?
+5. **Target manifest:** final format and required fields ([targets.md](targets.md)).
+6. **Minimum Rust version:** 1.88 for now, following the other repositories of the organisation.
