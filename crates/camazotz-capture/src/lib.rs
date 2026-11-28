@@ -3,6 +3,14 @@
 //!
 //! Ainda sem implementação: ver `docs/roadmap.md` (v0.1.0, área Captura).
 
+mod relay;
+
+pub use relay::recording;
+pub use relay::{
+    Clock, MAX_PAYLOAD, Record, RecordingError, RecordingReader, RecordingWriter, Relay, RelayConfig, RelayError,
+    RelayReport, system_clock,
+};
+
 /// Direção de uma mensagem em relação ao dispositivo observado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
