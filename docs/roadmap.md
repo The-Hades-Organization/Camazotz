@@ -22,7 +22,7 @@ Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, 
 | Output | Readable report with confidence scores and real examples |
 | Simulator | **`simulate`**: generic server or client that reads the specification and answers by replay, recomputing lengths and counters |
 | Simulator | **Session log**: every message received and sent, with the state and the level that answered, and the reason for each fallback |
-| Validation | **`diff`**: same sequence to the real target and to the simulator, percentage of equivalent responses, ignoring known dynamic fields |
+| Validation | **`diff`**: same sequence to the real target and to the simulator, percentage of equivalent responses, compared field by field (dynamic fields checked by their rule) |
 | Validation | **Acceptance test**: the legitimate client connects to the simulator and completes its session |
 | Validation | **Coverage**: apply a specification to a fresh capture and measure how many messages it explains |
 | Validation | **Target manifest**: one file per test target with role, ports, action script and expected level ([targets.md](targets.md)) |

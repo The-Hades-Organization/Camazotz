@@ -25,7 +25,7 @@ A response plan (for example, "this read returns the stored value of that field"
 
 | Measure | How |
 |---|---|
-| **Equivalence per level** | `diff` sends the same sequence to the real target and to the simulator and counts equivalent responses, ignoring fields known to be dynamic. Reported per level and per message type. |
+| **Equivalence per level** | `diff` sends the same sequence to the real target and to the simulator and counts equivalent responses, field by field. Reported per level and per message type. |
 | **Acceptance** | The legitimate client connects to the simulator and completes its session without error. |
 | **Stability** | How long the session with the legitimate client stays up without a reconnect, a timeout or an error. |
 | **Coverage** | Share of the messages in a fresh capture that the specification explains. |
