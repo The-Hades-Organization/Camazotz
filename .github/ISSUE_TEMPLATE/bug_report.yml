@@ -1,0 +1,32 @@
+name: Bug report
+description: A wrong inference, a simulator that misbehaves, or a command that fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go through SECURITY.md, not here. Issues are welcome in English or Portuguese.
+        **Only public protocols or synthetic traffic.** Never attach a capture of a private target, and do not name the company, product or protocol behind one.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: Command, and the smallest public or synthetic capture that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit

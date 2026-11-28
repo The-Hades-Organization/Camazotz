@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/camazotz-capture",
+    "crates/camazotz-infer",
+    "crates/camazotz-spec",
+    "crates/camazotz-sim",
+    "crates/camazotz-emit",
+    "crates/camazotz-cli",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+repository = "https://github.com/The-Hades-Organization/Camazotz"
+authors = ["Hadson Ramalho"]
+
+[workspace.dependencies]
+camazotz-capture = { path = "crates/camazotz-capture" }
+camazotz-infer = { path = "crates/camazotz-infer" }
+camazotz-spec = { path = "crates/camazotz-spec" }
+camazotz-sim = { path = "crates/camazotz-sim" }
+camazotz-emit = { path = "crates/camazotz-emit" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
