@@ -1,0 +1,46 @@
+# Architecture
+
+## Pipeline
+
+```
+capture ─► messages ─► message types ─► fields ─► field meaning ─► conversation state ─► specification ─► outputs
+```
+
+| Stage | Input | Output | Crate |
+|---|---|---|---|
+| Capture | `pcap`/`pcapng`, live `relay` | Directed byte streams per session, with timestamps and labels | `camazotz-capture` |
+| Messages | Streams | Messages (framing detected), text/binary, entropy flags | `camazotz-infer` |
+| Types | Messages | Message types, opcode, request/response pairs | `camazotz-infer` |
+| Fields | Messages of one type | Field boundaries, width, endianness | `camazotz-infer` |
+| Meaning | Fields | Semantic class per field with a confidence score | `camazotz-infer` |
+| State | Typed sessions | State machine, timing model, read/write links | `camazotz-infer` |
+| Specification | All of the above | One file, the source of every output | `camazotz-spec` |
+| Simulation | Specification | Fake device or client; session log; `diff` | `camazotz-sim` |
+| Outputs | Specification | Report, diagram, dissector, generated simulator crate | `camazotz-emit` |
+
+`camazotz-cli` wires the stages into commands (`infer`, `relay`, `simulate`, `diff`, `emit`) and hosts the terminal UI.
+
+## Principles
+
+1. **The specification is the single source.** Every output (report, dissector, simulator) is generated from it. A human correction is saved in the specification and survives re-analysis.
+2. **Every inference has a confidence score and evidence.** A field classified as a counter points at the messages that show it counting.
+3. **Detectors are independent.** Each detector (length, counter, CRC, ...) is its own unit, testable alone against the public corpus. New detectors do not change existing ones.
+4. **The simulator says where each response came from.** Level and fallback reason are logged per message ([fidelity.md](fidelity.md)).
+5. **Large captures do not load into memory.** Captures are memory-mapped and read with lazy iterators.
+6. **Generic by design.** Nothing in the code, the documentation or the examples names a company, a product or a proprietary protocol of a test target.
+
+## Planned dependencies
+
+Added when the feature that needs them is built, never ahead of time.
+
+| Area | Crates |
+|---|---|
+| Capture and parsing | `pcap-parser`, `etherparse` |
+| Large files | `memmap2` |
+| Parallelism | `rayon` |
+| Graphs and states | `petgraph` |
+| CLI and UI | `clap`, `ratatui` |
+| Serialization | `serde` |
+| v2 | `aya` (eBPF), `nom` |
+
+Whether `relay`, `simulate` and `diff` use `tokio` or plain threads is still open; see [decisions.md](decisions.md).

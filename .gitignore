@@ -1,0 +1,11 @@
+/target
+
+# Alvos de teste locais: capturas, binários de referência e resultados nunca entram no repositório.
+/targets/
+/captures/
+*.pcap
+*.pcapng
+!/corpus/**/*.pcap
+!/corpus/**/*.pcapng
+
+/.handoff.md

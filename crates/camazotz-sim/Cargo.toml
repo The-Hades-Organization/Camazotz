@@ -1,0 +1,15 @@
+[package]
+name = "camazotz-sim"
+description = "The generic Camazotz simulator and the differential test against a real target."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+camazotz-spec.workspace = true

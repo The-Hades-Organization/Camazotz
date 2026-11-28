@@ -1,0 +1,72 @@
+# Roadmap
+
+Features by phase. The MVP delivers fidelity N0–N1, v1 delivers N2–N4, v2 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
+
+## MVP: validated replay (N0–N1)
+
+| Area | Feature |
+|---|---|
+| Capture | Read `pcap` and `pcapng` (memory-mapped, read on demand) |
+| Capture | Reassemble TCP streams and group UDP sessions |
+| Capture | Filter by IP, port and transport protocol |
+| Capture | **`relay`**: TCP proxy between the legitimate client and the device, recording every message with its direction |
+| Capture | Device role: **server** (the client connects to it) or **client** (it dials out) |
+| Messages | Detect framing (delimiter, length prefix, fixed size) and tell text from binary |
+| Messages | Detect encrypted or compressed spans by entropy and report them |
+| Types | Group messages into types and find the opcode |
+| Types | Pair requests and responses |
+| Types | Keep directions apart (device → client, client → device) when grouping, also in captures recorded without `relay` |
+| Fields | Align messages of one type and split them into fields, detecting endianness and width |
+| Fields | Detectors: constant, length, counter, enumeration, string |
+| Output | Specification file, the source of every other output |
+| Output | Readable report with confidence scores and real examples |
+| Simulator | **`simulate`**: generic server or client that reads the specification and answers by replay, recomputing lengths and counters |
+| Simulator | **Session log**: every message received and sent, with the state and the level that answered, and the reason for each fallback |
+| Validation | **`diff`**: same sequence to the real target and to the simulator, percentage of equivalent responses, ignoring known dynamic fields |
+| Validation | **Acceptance test**: the legitimate client connects to the simulator and completes its session |
+| Validation | **Coverage**: apply a specification to a fresh capture and measure how many messages it explains |
+| Validation | **Target manifest**: one file per test target with role, ports, action script and expected level ([targets.md](targets.md)) |
+
+## v1: stateful simulator (N2–N4)
+
+| Area | Feature |
+|---|---|
+| Fields | Detectors: checksum/CRC, timestamp, session id, echo (response field copied from the request) |
+| States | Infer the conversation state machine (k-tails or RPNI) |
+| States | Timing model: keepalive intervals, timeouts and reconnection delay, measured from captures |
+| Data | Tell reads from writes and link each write to the read that reflects it |
+| Data | Simulator storage in editable files (initial state and what was written) |
+| Events | Spontaneous messages: what the device sends unprompted, at the observed rate |
+| Events | Event scripts: inject sequences (fault, alarm, state change) from a file |
+| Capture | Labels: mark spans of a capture with the action that produced them |
+| Capture | Mask sensitive fields (credentials, serials) in captures, specifications and reports |
+| Capture | Export a sanitised capture: `pcap` with sensitive fields masked, ready to share |
+| Capture | Live capture from a network interface (without eBPF) |
+| Simulator | **Own identity**: configurable fictitious serial and MAC; refuses to start with an identifier seen in a capture unless an explicit flag allows it |
+| Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
+| Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5) |
+| Output | State machine diagram (Graphviz/Mermaid) |
+| Output | Lua dissector for Wireshark |
+| Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
+| Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
+| Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
+
+## v2: coverage and hard targets
+
+| Area | Feature |
+|---|---|
+| Coverage | **Active learning** (L*): probe the target to find states and responses absent from captures. Only with a declared target and an explicit flag |
+| Coverage | Mutated resend to confirm what each field does |
+| Encryption | Decryption plugins with a known key (TLS via `SSLKEYLOGFILE`, proprietary ciphers via plugin) |
+| Fields | Nested structures: record lists and TLV blocks |
+| Fields | Alignment-free segmentation (NEMESYS) and consensus between segmenters |
+| Capture | Non-IP buses: serial, CAN, USB |
+| Capture | Live capture with eBPF, filtered by process |
+| Output | Kaitai `.ksy`, Rust parser (`nom`), fuzzing grammar |
+| Review | Compare two versions of a protocol (what changed between captures) |
+
+## Out of scope
+
+- Encrypted traffic without the key: detected and reported only.
+- Text protocols that already have a parser (HTTP, SMTP).
+- Attacks: active modes exist to validate, behind an explicit flag and a declared target.
