@@ -56,6 +56,7 @@ fn request_type(id: &str, code: &str) -> MessageType {
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
+        responds_to_also: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![
@@ -100,6 +101,7 @@ fn response_type(id: &str, answers: &str, bytes: &[u8]) -> MessageType {
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some(answers.to_owned()),
+        responds_to_also: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![field(

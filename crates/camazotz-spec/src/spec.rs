@@ -201,6 +201,40 @@ fn invalid(reason: String) -> SpecError {
     SpecError::Invalid(reason)
 }
 
+/// `responds_to_also` só existe numa resposta que já tem `responds_to`, e cita tipos de pedido que existem, do sentido
+/// oposto ao da resposta, sem repetir o principal nem a si mesma.
+fn validate_responds_to_also(message: &MessageType, all: &[MessageType]) -> Result<(), SpecError> {
+    let id = &message.id;
+    if message.responds_to_also.is_empty() {
+        return Ok(());
+    }
+    if message.role != MessageRole::Response {
+        return Err(invalid(format!("`{id}` has `responds_to_also` but is not a response")));
+    }
+    if message.responds_to.is_none() {
+        return Err(invalid(format!("`{id}` has `responds_to_also` but no `responds_to`")));
+    }
+    let mut seen: HashSet<&str> = message.responds_to.as_deref().into_iter().collect();
+    for target in &message.responds_to_also {
+        let Some(request) = all.iter().find(|candidate| candidate.id == *target) else {
+            return Err(invalid(format!(
+                "`{id}` also responds to unknown message type `{target}`"
+            )));
+        };
+        if request.role != MessageRole::Request || request.direction == message.direction {
+            return Err(invalid(format!(
+                "`{id}` also responds to `{target}`, which is not a request in the opposite direction"
+            )));
+        }
+        if !seen.insert(target.as_str()) {
+            return Err(invalid(format!(
+                "`{id}` lists `{target}` more than once among the requests it answers"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageType]) -> Result<(), SpecError> {
     let id = &message.id;
     if let Some(target) = &message.responds_to {
@@ -211,6 +245,7 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
             return Err(invalid(format!("`{id}` responds to unknown message type `{target}`")));
         }
     }
+    validate_responds_to_also(message, all)?;
     if let Some(fidelity) = message.fidelity {
         if message.role != MessageRole::Response {
             return Err(invalid(format!("`{id}` has a fidelity record but is not a response")));
@@ -237,12 +272,14 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
             )));
         }
         if let Some(FieldRule::Echo(echo)) = field.rule {
-            // O eco aponta para um campo do pedido a que o tipo responde.
-            let source = message
-                .responds_to
-                .as_deref()
-                .and_then(|target| all.iter().find(|candidate| candidate.id == target));
-            if !source.is_some_and(|request| echo.request_field < request.fields.len()) {
+            // O eco aponta para um campo do pedido a que o tipo responde; com vários pedidos, o campo existe em todos.
+            let mut sources = message
+                .request_ids()
+                .map(|target| all.iter().find(|candidate| candidate.id == target))
+                .peekable();
+            let present = sources.peek().is_some()
+                && sources.all(|source| source.is_some_and(|request| echo.request_field < request.fields.len()));
+            if !present {
                 return Err(invalid(format!(
                     "field `{id}.{name}` echoes request field {} that does not exist",
                     echo.request_field

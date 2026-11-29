@@ -145,6 +145,7 @@ mod tests {
             direction: camazotz_spec::Direction::ClientToDevice,
             role: camazotz_spec::MessageRole::Request,
             responds_to: None,
+            responds_to_also: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: Vec::new(),

@@ -10,6 +10,7 @@ use crate::diff_rules::{
     CounterTracker, LENGTH_FIELD, MESSAGE_FIELD, RESPONSE_FIELD, check_field, field_bytes, field_value, match_type,
     to_hex,
 };
+use crate::plan::answered_request;
 use crate::timestamp::{distance_seconds, parse_seconds};
 
 /// Diferença máxima, em segundos, entre o timestamp do candidato e o da referência. Os dois lados respondem ao mesmo
@@ -407,10 +408,7 @@ fn echo_source<'a>(spec: &Spec, message_type: &MessageType, field: &Field, reque
     let Some(FieldRule::Echo(echo)) = field.rule else {
         return None;
     };
-    let request_type = spec
-        .messages
-        .iter()
-        .find(|candidate| Some(candidate.id.as_str()) == message_type.responds_to.as_deref())?;
+    let request_type = answered_request(spec, message_type, Some(request))?;
     let request_layout = request_type.resolved(request)?;
     field_bytes(request, request_layout.fields.get(echo.request_field)?)
 }

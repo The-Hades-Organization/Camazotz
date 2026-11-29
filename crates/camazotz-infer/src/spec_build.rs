@@ -172,7 +172,11 @@ fn initiatives<'a>(
         .types
         .iter()
         .filter_map(|kind| kind.responds_to.as_ref())
-        .flat_map(|pairing| pairing.pairs.iter().map(|(_, response)| *response))
+        .flat_map(|pairing| {
+            pairing
+                .links()
+                .flat_map(|(_, pairs)| pairs.iter().map(|(_, response)| *response))
+        })
         .collect();
     let mut first_of_session: BTreeMap<_, usize> = BTreeMap::new();
     for (index, message) in types.messages.iter().enumerate() {

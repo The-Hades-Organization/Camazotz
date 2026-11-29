@@ -18,7 +18,7 @@ use crate::fidelity::{
 use crate::fidelity_keyed::measure_request_keyed;
 use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
 use crate::matcher::classify;
-use crate::plan::Plan;
+use crate::plan::{Plan, answered_request};
 use crate::recording::Recording;
 use crate::state::StatePolicy;
 
@@ -61,10 +61,7 @@ pub(crate) struct Exchange {
 /// de eco (nada liga as duas pelo conteúdo).
 fn echo_matches(spec: &Spec, response_kind: usize, response: &[u8], request: &[u8]) -> Option<usize> {
     let response_type = &spec.messages[response_kind];
-    let request_type = spec
-        .messages
-        .iter()
-        .find(|candidate| Some(candidate.id.as_str()) == response_type.responds_to.as_deref())?;
+    let request_type = answered_request(spec, response_type, Some(request))?;
     let response_layout = response_type.resolved(response)?;
     let request_layout = request_type.resolved(request)?;
     let mut echoes = 0;
