@@ -170,7 +170,15 @@ mod tests {
         for seed in 0u32..40 {
             let two = (seed * 2_654_435_761).to_be_bytes();
             let four = (seed.wrapping_mul(40_503) ^ 0xdead_beef).to_be_bytes();
-            let message = [0xaa, two[0] | 0x80, two[1] & 0x7f, four[0] | 0x80, four[1] & 0x7f, four[2], four[3]];
+            let message = [
+                0xaa,
+                two[0] | 0x80,
+                two[1] & 0x7f,
+                four[0] | 0x80,
+                four[1] & 0x7f,
+                four[2],
+                four[3],
+            ];
             let bounds = segment(&message);
             hits += usize::from(bounds.contains(&1) || bounds.contains(&3));
         }

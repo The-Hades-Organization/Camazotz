@@ -20,18 +20,11 @@ pub(crate) const DELTA_ONLY_FACTOR: f64 = 0.7;
 /// Larguras de número que o alinhamento reconhece.
 const NUMERIC_WIDTHS: [usize; 4] = [1, 2, 4, 8];
 
-/// Qual segmentador propôs uma fronteira.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Proposer {
-    Alignment,
-    Delta,
-}
-
-/// Fronteira que ficou fora dos campos.
+/// Fronteira do `delta` que ficou fora dos campos. O alinhamento nunca tem fronteira em disputa: as dele ficam nas zonas
+/// limpas (regra 3) e ele não propõe nada nas regiões variáveis (regra 4).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Disputed {
     pub offset: usize,
-    pub proposed_by: Proposer,
     pub support: Option<f64>,
 }
 
@@ -185,7 +178,11 @@ pub(crate) fn decide(input: &Decision<'_>) -> Outcome {
             .decided_numbers
             .iter()
             .any(|range| NUMERIC_WIDTHS.contains(&range.len()) && inside(range, candidate.offset));
-        let threshold = if input.delta_only { CANDIDATE_SUPPORT } else { KEEP_SUPPORT };
+        let threshold = if input.delta_only {
+            CANDIDATE_SUPPORT
+        } else {
+            KEEP_SUPPORT
+        };
         if candidate.support >= threshold && !(splits_number && !input.delta_only) {
             outcome.kept.push(Kept {
                 offset: candidate.offset,
@@ -195,7 +192,6 @@ pub(crate) fn decide(input: &Decision<'_>) -> Outcome {
         } else {
             outcome.disputed.push(Disputed {
                 offset: candidate.offset,
-                proposed_by: Proposer::Delta,
                 support: Some(candidate.support),
             });
         }
@@ -266,7 +262,15 @@ pub(crate) fn chain(
             let fits = (0..messages.len()).all(|index| current[index] + distance < regions[index].end);
             if fits && support >= KEEP_SUPPORT {
                 let positions = current.iter().map(|start| start + distance).collect();
-                options.push((distance, 0, Cut { kind: CutKind::Leading(distance), positions, support }));
+                options.push((
+                    distance,
+                    0,
+                    Cut {
+                        kind: CutKind::Leading(distance),
+                        positions,
+                        support,
+                    },
+                ));
             } else {
                 rejected.push(disputed_at(current[reference] + distance, support));
             }
@@ -289,7 +293,15 @@ pub(crate) fn chain(
             match positions {
                 Some(positions) if support >= KEEP_SUPPORT => {
                     let distance = positions[reference] - current[reference];
-                    options.push((distance, 1, Cut { kind: CutKind::Delimited(byte), positions, support }));
+                    options.push((
+                        distance,
+                        1,
+                        Cut {
+                            kind: CutKind::Delimited(byte),
+                            positions,
+                            support,
+                        },
+                    ));
                 }
                 _ => {
                     let at = messages[reference][current[reference]..regions[reference].end]
@@ -314,7 +326,6 @@ pub(crate) fn chain(
 fn disputed_at(offset: usize, support: f64) -> Disputed {
     Disputed {
         offset,
-        proposed_by: Proposer::Delta,
         support: Some(support),
     }
 }
@@ -332,7 +343,13 @@ mod tests {
     fn given_the_same_boundary_in_most_messages_when_projecting_then_it_is_a_candidate_with_its_support() {
         let messages: [&[u8]; 5] = [&[0; 6]; 5];
         let found = fixed(&messages, &[vec![2], vec![2], vec![2], vec![2], vec![4]]);
-        assert_eq!(found, vec![Candidate { offset: 2, support: 0.8 }]);
+        assert_eq!(
+            found,
+            vec![Candidate {
+                offset: 2,
+                support: 0.8
+            }]
+        );
     }
 
     #[test]
@@ -354,28 +371,58 @@ mod tests {
 
     #[test]
     fn given_both_segmenters_within_one_byte_when_deciding_then_the_alignment_offset_is_kept_as_agreed() {
-        let candidates = [Candidate { offset: 5, support: 0.9 }];
+        let candidates = [Candidate {
+            offset: 5,
+            support: 0.9,
+        }];
         let outcome = decide(&decision(&[4], &candidates));
-        assert_eq!(outcome.kept, vec![Kept { offset: 4, agreed: true, delta_support: None }]);
+        assert_eq!(
+            outcome.kept,
+            vec![Kept {
+                offset: 4,
+                agreed: true,
+                delta_support: None
+            }]
+        );
         assert_eq!((outcome.distinct, outcome.shared), (1, 1));
     }
 
     #[test]
     fn given_a_boundary_only_the_alignment_proposes_when_deciding_then_it_is_kept() {
         let outcome = decide(&decision(&[3], &[]));
-        assert_eq!(outcome.kept, vec![Kept { offset: 3, agreed: false, delta_support: None }]);
+        assert_eq!(
+            outcome.kept,
+            vec![Kept {
+                offset: 3,
+                agreed: false,
+                delta_support: None
+            }]
+        );
     }
 
     #[test]
     fn given_a_delta_only_boundary_with_high_support_when_deciding_then_it_is_kept_with_its_support() {
-        let candidates = [Candidate { offset: 6, support: 0.9 }];
+        let candidates = [Candidate {
+            offset: 6,
+            support: 0.9,
+        }];
         let outcome = decide(&decision(&[], &candidates));
-        assert_eq!(outcome.kept, vec![Kept { offset: 6, agreed: false, delta_support: Some(0.9) }]);
+        assert_eq!(
+            outcome.kept,
+            vec![Kept {
+                offset: 6,
+                agreed: false,
+                delta_support: Some(0.9)
+            }]
+        );
     }
 
     #[test]
     fn given_a_delta_only_boundary_below_the_keep_share_when_deciding_then_it_is_disputed() {
-        let candidates = [Candidate { offset: 6, support: 0.7 }];
+        let candidates = [Candidate {
+            offset: 6,
+            support: 0.7,
+        }];
         let outcome = decide(&decision(&[], &candidates));
         assert!(outcome.kept.is_empty());
         assert_eq!(outcome.disputed, vec![disputed_at(6, 0.7)]);
@@ -383,7 +430,10 @@ mod tests {
 
     #[test]
     fn given_a_delta_boundary_inside_a_decided_number_when_deciding_then_it_is_disputed() {
-        let candidates = [Candidate { offset: 5, support: 0.95 }];
+        let candidates = [Candidate {
+            offset: 5,
+            support: 0.95,
+        }];
         let numbers = [4..8];
         let mut input = decision(&[4], &candidates);
         input.decided_numbers = &numbers;
@@ -394,7 +444,10 @@ mod tests {
 
     #[test]
     fn given_a_delta_boundary_inside_a_known_field_when_deciding_then_the_field_is_not_split() {
-        let candidates = [Candidate { offset: 1, support: 1.0 }];
+        let candidates = [Candidate {
+            offset: 1,
+            support: 1.0,
+        }];
         let frozen = [0..2];
         let mut input = decision(&[0], &candidates);
         input.frozen = &frozen;
@@ -448,6 +501,6 @@ mod tests {
         let regions: Vec<Range<usize>> = owned.iter().map(|message| 1..message.len()).collect();
         let (cuts, disputed) = chain(&messages, &bounds, &regions, 3);
         assert!(cuts.is_empty(), "{cuts:?}");
-        assert!(disputed.is_empty() || disputed.iter().all(|entry| entry.proposed_by == Proposer::Delta));
+        assert!(disputed.iter().all(|entry| entry.support.is_some()));
     }
 }

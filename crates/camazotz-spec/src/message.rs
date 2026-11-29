@@ -186,10 +186,16 @@ impl Segmentation {
             }
             match (boundary.proposed_by, boundary.support) {
                 (BoundaryProposer::Alignment, Some(_)) => {
-                    return invalid(format!("disputed offset {} has support but came from alignment", boundary.offset));
+                    return invalid(format!(
+                        "disputed offset {} has support but came from alignment",
+                        boundary.offset
+                    ));
                 }
                 (BoundaryProposer::Delta, Some(support)) if !(0.0..=1.0).contains(&support) => {
-                    return invalid(format!("disputed offset {} has support outside 0 to 1", boundary.offset));
+                    return invalid(format!(
+                        "disputed offset {} has support outside 0 to 1",
+                        boundary.offset
+                    ));
                 }
                 _ => {}
             }

@@ -22,7 +22,7 @@ use std::ops::Range;
 
 use camazotz_capture::Direction;
 
-use camazotz_spec::{Confidence, Field, MessageType, SemanticClass};
+use camazotz_spec::{Confidence, Field, MessageType, Segmentation, SemanticClass};
 
 use crate::align::{self, Alignment};
 use crate::analyze::FlowAnalysis;
@@ -30,6 +30,21 @@ use crate::fields_text::{self, PieceRole, TextLayout};
 use crate::flow::Flow;
 use crate::framing::{Endianness, Framing, LengthEncoding, confidence_from_count};
 use crate::message_types::{InferredType, TypeAnalysis, framing_field};
+use crate::segment_delta;
+
+mod segmentation;
+
+/// Como os tipos binários são divididos em campos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Segmenter {
+    /// Alinhamento e `delta`, com as fronteiras em disputa registradas (padrão).
+    #[default]
+    Consensus,
+    /// Só o alinhamento: a especificação de antes da segmentação por consenso.
+    Alignment,
+    /// Só o `delta` (os campos conhecidos continuam como estão).
+    Delta,
+}
 
 /// Corrida mínima de colunas imprimíveis para ser tratada como texto.
 const MIN_TEXT_COLUMNS: usize = 3;
@@ -122,6 +137,8 @@ pub struct TypeFields {
     origins: Vec<Option<(usize, usize)>>,
     /// Só em tipo texto: quantos tokens a mensagem tinha antes de cortar os colados.
     raw_tokens: usize,
+    /// Registro das fronteiras em disputa; só com `Consensus` ou `Delta` e ao menos uma disputa.
+    pub(crate) segmentation: Option<Segmentation>,
 }
 
 impl TypeFields {
@@ -193,6 +210,7 @@ impl FieldAnalysis {
             .map(|(kind, fields)| {
                 let mut message_type = kind.to_message_type();
                 message_type.fields = fields.to_fields();
+                message_type.segmentation.clone_from(&fields.segmentation);
                 message_type
             })
             .collect()
@@ -244,6 +262,8 @@ struct Piece {
     kind: Kind,
     endianness: Endianness,
     strength: f32,
+    /// Fator de concordância entre os segmentadores sobre a confiança do campo (1.0 sem consenso).
+    factor: f32,
     notes: Vec<String>,
 }
 
@@ -321,6 +341,7 @@ fn split_clean(range: Range<usize>, columns: &[Column]) -> Vec<Piece> {
                 kind: Kind::Constant,
                 endianness: Endianness::Big,
                 strength: KNOWN_STRENGTH,
+                factor: 1.0,
                 notes: vec![format!("same value in every message over {} byte(s)", end - start)],
             });
         } else {
@@ -331,6 +352,7 @@ fn split_clean(range: Range<usize>, columns: &[Column]) -> Vec<Piece> {
                     kind: Kind::Variable,
                     endianness: Endianness::Big,
                     strength: BOUNDARY_STRENGTH,
+                    factor: 1.0,
                     notes: vec![
                         "printable text: kept as one field, a number's value trend does not split it".to_string(),
                     ],
@@ -352,6 +374,7 @@ fn split_clean(range: Range<usize>, columns: &[Column]) -> Vec<Piece> {
                     range: part,
                     kind: Kind::Variable,
                     strength: BOUNDARY_STRENGTH,
+                    factor: 1.0,
                     notes,
                 });
             }
@@ -530,6 +553,7 @@ fn pieces_of_clean(range: Range<usize>, columns: &[Column], known: &[KnownField]
             kind: Kind::Known,
             endianness: field.endianness,
             strength: KNOWN_STRENGTH,
+            factor: 1.0,
             notes: vec![field.note.clone()],
         });
         cursor = field.range.end;
@@ -602,10 +626,17 @@ fn infer_text_type(kind: &InferredType, layout: TextLayout, message_count: usize
         starts: layout.starts,
         origins: layout.pieces.iter().map(|piece| piece.origin).collect(),
         raw_tokens: layout.raw_token_count,
+        segmentation: None,
     }
 }
 
-fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing, glue: &fields_text::Glue) -> TypeFields {
+fn infer_type(
+    kind: &InferredType,
+    bytes: &[&[u8]],
+    framing: &Framing,
+    glue: &fields_text::Glue,
+    segmenter: Segmenter,
+) -> TypeFields {
     if kind.opcode.is_none()
         && let Some(layout) = fields_text::tokenize_with_glue(bytes, glue)
     {
@@ -663,22 +694,59 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing, glue: &fi
                 kind: Kind::Open,
                 endianness: Endianness::Big,
                 strength: VARIABLE_STRENGTH,
+                factor: 1.0,
                 notes,
             });
         }
         cursor = region.end;
     }
 
+    let context = (segmenter != Segmenter::Alignment).then(|| segmentation::Context::new(bytes, &alignment, segmenter));
+    let mut tally = segmentation::Tally::default();
+    if let Some(context) = &context {
+        pieces = segmentation::refine_clean(pieces, context, &columns, &regions, &mut tally);
+    }
+
     let mut fields = Vec::with_capacity(pieces.len());
     let mut starts: Vec<Vec<usize>> = vec![Vec::with_capacity(pieces.len()); bytes.len()];
     let evidence_messages: Vec<usize> = kind.messages.iter().copied().take(MAX_EVIDENCE_MESSAGES).collect();
     for piece in &pieces {
+        if let (Some(context), Kind::Open) = (&context, piece.kind) {
+            let spans: Vec<Range<usize>> = alignment
+                .consumed
+                .iter()
+                .zip(bytes)
+                .map(|(consumed, message)| {
+                    let end = if piece.range.end == width {
+                        message.len()
+                    } else {
+                        consumed[piece.range.end]
+                    };
+                    consumed[piece.range.start]..end
+                })
+                .collect();
+            let delimited_by = (piece.range.end == width)
+                .then(|| framing_field(framing))
+                .filter(|field| !field.is_empty());
+            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, &mut tally) {
+                push_sub_fields(
+                    &mut fields,
+                    &mut starts,
+                    parts,
+                    context,
+                    count_confidence,
+                    bytes.len(),
+                    &evidence_messages,
+                );
+                continue;
+            }
+        }
         let (endianness, decided) = match piece.kind {
             Kind::Variable => endianness_of(&piece.range, &columns, piece.endianness),
             _ => (piece.endianness, true),
         };
         let mut notes = piece.notes.clone();
-        let mut confidence = piece.strength * count_confidence;
+        let mut confidence = piece.strength * count_confidence * piece.factor;
         if !decided {
             confidence *= AMBIGUOUS_ENDIANNESS_FACTOR;
             notes.push("byte order is ambiguous: the first and last byte vary alike; big-endian kept".to_string());
@@ -725,6 +793,33 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing, glue: &fi
             delimiter: None,
         });
     }
+    if let Some(context) = &context {
+        let tail_open = pieces
+            .last()
+            .is_some_and(|piece| piece.kind == Kind::Open && piece.range.end == width);
+        let spans: Vec<Range<usize>> = alignment
+            .consumed
+            .iter()
+            .zip(bytes)
+            .map(|(consumed, message)| consumed[width]..message.len())
+            .collect();
+        // Bytes depois do teto do alinhamento: só entram se o `delta` achar fronteiras neles.
+        if sizes_differ && !tail_open && spans.iter().any(|span| !span.is_empty()) {
+            let delimited_by = Some(framing_field(framing)).filter(|field| !field.is_empty());
+            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, &mut tally) {
+                push_sub_fields(
+                    &mut fields,
+                    &mut starts,
+                    parts,
+                    context,
+                    count_confidence,
+                    bytes.len(),
+                    &evidence_messages,
+                );
+            }
+        }
+    }
+    let fields_end = fields.iter().map(|field| field.offset + field.width).max().unwrap_or(0);
     TypeFields {
         type_id: kind.id.clone(),
         fields,
@@ -733,6 +828,54 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing, glue: &fi
         starts,
         origins: Vec::new(),
         raw_tokens: 0,
+        segmentation: tally.into_segmentation(segmenter, fields_end),
+    }
+}
+
+/// Acrescenta os sub-campos de uma região variável (regra 4 do consenso) aos campos do tipo.
+fn push_sub_fields(
+    fields: &mut Vec<InferredField>,
+    starts: &mut [Vec<usize>],
+    parts: Vec<segmentation::SubField>,
+    context: &segmentation::Context<'_>,
+    count_confidence: f32,
+    message_count: usize,
+    evidence_messages: &[usize],
+) {
+    for part in parts {
+        let (endianness, decided) = segmentation::sub_field_endianness(context, &part);
+        let strength = if part.is_remainder {
+            VARIABLE_STRENGTH
+        } else {
+            BOUNDARY_STRENGTH
+        };
+        let mut confidence = strength * count_confidence * part.agreement_factor();
+        let mut evidence = vec![part.note.clone()];
+        if !decided {
+            confidence *= AMBIGUOUS_ENDIANNESS_FACTOR;
+            evidence.push("byte order is ambiguous: the first and last byte vary alike; big-endian kept".to_string());
+        }
+        if part.length == FieldLength::Fixed && !NUMERIC_WIDTHS.contains(&part.width) {
+            confidence *= ODD_WIDTH_FACTOR;
+            evidence.push(format!(
+                "{} bytes is not a numeric width: kept as an opaque run",
+                part.width
+            ));
+        }
+        evidence.push(format!("{message_count} message(s) analysed, split without alignment"));
+        for (message_starts, start) in starts.iter_mut().zip(&part.starts) {
+            message_starts.push(*start);
+        }
+        fields.push(InferredField {
+            offset: part.offset,
+            width: part.width,
+            endianness,
+            length: part.length,
+            confidence,
+            evidence,
+            messages: evidence_messages.to_vec(),
+            delimiter: part.delimiter,
+        });
     }
 }
 
@@ -754,8 +897,18 @@ fn glue_by_direction(flows: &[Flow], types: &TypeAnalysis) -> HashMap<Direction,
 }
 
 /// Infere os campos de cada tipo. `analyses[i]` é a análise de `flows[i]`; `types` vem de `infer_types` sobre os
-/// mesmos fluxos.
+/// mesmos fluxos. Usa o consenso entre alinhamento e `delta` (ver [`Segmenter`]).
 pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnalysis) -> FieldAnalysis {
+    infer_fields_with(flows, analyses, types, Segmenter::default())
+}
+
+/// Como [`infer_fields`], com o segmentador dos tipos binários à escolha.
+pub fn infer_fields_with(
+    flows: &[Flow],
+    analyses: &[FlowAnalysis],
+    types: &TypeAnalysis,
+    segmenter: Segmenter,
+) -> FieldAnalysis {
     let mut result = FieldAnalysis::default();
     let glues = glue_by_direction(flows, types);
     for kind in &types.types {
@@ -769,6 +922,7 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
                 starts: Vec::new(),
                 origins: Vec::new(),
                 raw_tokens: 0,
+                segmentation: None,
             });
             continue;
         };
@@ -800,7 +954,18 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
         let mut analysed = kind.clone();
         analysed.messages = capped.to_vec();
         let glue = glues.get(&kind.direction).cloned().unwrap_or_default();
-        let mut fields = infer_type(&analysed, &bytes, framing, &glue);
+        if segmenter != Segmenter::Alignment
+            && bytes
+                .iter()
+                .any(|message| message.len() > segment_delta::MAX_DELTA_BYTES)
+        {
+            result.warnings.push(format!(
+                "type {}: delta segmentation stopped at {} bytes",
+                kind.id,
+                segment_delta::MAX_DELTA_BYTES
+            ));
+        }
+        let mut fields = infer_type(&analysed, &bytes, framing, &glue, segmenter);
         if capped.len() == 1 {
             for field in &mut fields.fields {
                 field
