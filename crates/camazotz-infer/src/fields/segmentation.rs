@@ -235,15 +235,13 @@ pub(super) fn split_open(
     let (mut cuts, rejected) = chain(ctx.bytes, &ctx.per_message, spans, ctx.reference);
     tally.distinct += cuts.len() + rejected.len();
     tally.disputed.extend(rejected);
-    if !tail {
-        if let Some(first) = cuts.iter().position(|cut| matches!(cut.kind, CutKind::Delimited(_))) {
-            let refused = &cuts[first];
-            tally.disputed.push(Disputed {
-                offset: refused.positions[ctx.reference],
-                support: Some(refused.support),
-            });
-            cuts.truncate(first);
-        }
+    if !tail && let Some(first) = cuts.iter().position(|cut| matches!(cut.kind, CutKind::Delimited(_))) {
+        let refused = &cuts[first];
+        tally.disputed.push(Disputed {
+            offset: refused.positions[ctx.reference],
+            support: Some(refused.support),
+        });
+        cuts.truncate(first);
     }
     let last = cuts.last()?.support;
     let mut previous: Vec<usize> = spans.iter().map(|span| span.start).collect();
@@ -314,11 +312,11 @@ pub(super) fn sub_field_endianness(ctx: &Context<'_>, part: &SubField) -> (Endia
             let mut seen = [false; 256];
             let mut distinct = 0;
             for (message, start) in ctx.bytes.iter().zip(&part.starts) {
-                if let Some(byte) = message.get(start + index) {
-                    if !seen[usize::from(*byte)] {
-                        seen[usize::from(*byte)] = true;
-                        distinct += 1;
-                    }
+                if let Some(byte) = message.get(start + index)
+                    && !seen[usize::from(*byte)]
+                {
+                    seen[usize::from(*byte)] = true;
+                    distinct += 1;
                 }
             }
             Column {

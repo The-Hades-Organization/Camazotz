@@ -101,16 +101,12 @@ pub(crate) fn segment(message: &[u8]) -> Vec<usize> {
         bounds[steepest + 1] = true;
     }
     for run in runs(message, |byte| (0x20..=0x7e).contains(&byte), MIN_PRINTABLE_RUN) {
-        for inside in run.start + 1..run.end {
-            bounds[inside] = false;
-        }
+        bounds[run.start + 1..run.end].fill(false);
         bounds[run.start] = true;
         bounds[run.end] = true;
     }
     for run in runs(message, |byte| byte == 0, MIN_ZERO_RUN) {
-        for inside in run.start + 1..run.end {
-            bounds[inside] = false;
-        }
+        bounds[run.start + 1..run.end].fill(false);
     }
     (1..length).filter(|at| bounds[*at]).collect()
 }

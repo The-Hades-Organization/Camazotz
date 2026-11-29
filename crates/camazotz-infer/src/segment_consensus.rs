@@ -345,7 +345,7 @@ pub(crate) fn chain(
         }
         options.sort_by_key(|option| (option.0, option.1));
         let Some((_, _, cut)) = options.into_iter().next() else {
-            rejected.sort_by(|a, b| a.offset.cmp(&b.offset));
+            rejected.sort_by_key(|boundary| boundary.offset);
             rejected.dedup_by_key(|disputed| disputed.offset);
             return (cuts, rejected);
         };
@@ -465,7 +465,7 @@ mod tests {
             offset: 6,
             support: 0.95,
         }];
-        let numbers = [4..8];
+        let numbers = std::iter::once(4..8).collect::<Vec<_>>();
         let mut input = decision(&[4], &candidates);
         input.decided_numbers = &numbers;
         let outcome = decide(&input);
@@ -479,7 +479,7 @@ mod tests {
             offset: 1,
             support: 1.0,
         }];
-        let frozen = [0..2];
+        let frozen = std::iter::once(0..2).collect::<Vec<_>>();
         let mut input = decision(&[0], &candidates);
         input.frozen = &frozen;
         let outcome = decide(&input);
