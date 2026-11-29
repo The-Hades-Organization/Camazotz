@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - Request direction, framing and request separation for a binary protocol in which the device speaks first. When the device opens every session but sends more messages than the client, its first message is read as an unanswered greeting and the client direction carries the requests (a warning says so). A length prefix that fits only by chance (the steadiest header byte repeats less than four times per value) loses confidence, so start/end delimiters win. Short commands of varying length between the same start and end bytes are framed by those bytes, so several commands arriving in one buffer are answered one by one. New corpus protocol `bannerbin` (generator `corpus/scripts/generate_bannerbin.py`).
 - `infer` no longer turns recorded replies into spontaneous device messages: a device message that arrives right after a client message (in most of its occurrences) is not initiative even when no request type pairs with it, a periodic rhythm needs regular intervals without a client message before, and a specification with no request type infers no initiative at all.
 - `infer` prints a warning on stderr when it finds no request/response pair, and exits with the new code `4` when a capture with messages on both sides yields no request type (the specification is still written). `simulate` refuses a specification with no request type and no device initiative.
+### Added
+
+- New corpus protocol `jsonline` (generator `corpus/scripts/generate_jsonline.py`): a device that listens and speaks one JSON object per line, with 15 methods seen a few times each, an echoed id, errors and unsolicited notifications.
+
+### Fixed
+
+- In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
 
 ## [0.2.1] - 2026-11-29
 

@@ -425,6 +425,7 @@ fn link_requests(
         .types
         .iter()
         .filter_map(|kind| kind.type_key.as_ref().map(|key| (kind, key)))
+        .filter(|(kind, key)| kind.role == MessageRole::Request || !type_key::is_json_key(key))
     {
         for message in &key.0.messages {
             keys[*message] = Some(key.1.value.clone());
@@ -479,6 +480,12 @@ fn link_requests(
             continue;
         };
         let share = best_pairs.len() as f32 / total as f32;
+        // JSON por linha: o método mora no pedido e a resposta é uma só (sem método), então ela responde a um tipo de
+        // pedido por método. `responds_to` guarda um único tipo, e ligá-la ao mais frequente faria o simulador só
+        // responder a esse; sem ligação ela continua classificável pelos bytes e pareada pela fila de pedidos.
+        if by_request.len() > 1 && best_pairs_are_by_method(&result.types[*best_type]) {
+            continue;
+        }
         if share < MIN_LINK_SHARE {
             result.warnings.push(format!(
                 "responses of type {} are split among several request types: no link recorded",
@@ -507,4 +514,8 @@ fn link_requests(
         };
         result.types[response_type].responds_to = Some(pairing);
     }
+}
+
+fn best_pairs_are_by_method(request: &InferredType) -> bool {
+    request.type_key.as_ref().is_some_and(type_key::is_json_key)
 }

@@ -37,6 +37,14 @@ const LENGTH_LIKE_SHARE: f32 = 0.7;
 /// Máscara do nibble alto de um byte (o tipo vem ali em protocolos com bits de flag no nibble baixo).
 const HIGH_NIBBLE: u64 = 0xF0;
 
+/// Entropia normalizada (0 a 1) a partir da qual a distribuição do campo é quase uniforme: bytes cifrados ou
+/// comprimidos, não um código de tipo (que concentra as mensagens em poucos valores, de frequência desigual).
+const MAX_UNIFORMITY: f64 = 0.85;
+
+/// Mínimo de valores distintos para o campo poder ser lido como uniforme: dois ou três tipos de frequência igual
+/// também têm entropia máxima, e nem por isso são ruído.
+const MIN_UNIFORM_VALUES: usize = 8;
+
 /// Onde está o opcode: `mask` ausente significa o valor inteiro do campo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpcodeField {
@@ -53,6 +61,13 @@ impl OpcodeField {
 
     fn overlaps(&self, other: &Range<usize>) -> bool {
         self.range().start < other.end && other.start < self.range().end
+    }
+
+    /// Quantos bits o valor do campo pode ter (a máscara conta só os bits acesos).
+    fn value_bits(&self) -> u32 {
+        self.mask
+            .map_or(8 * self.width as u32, |mask| mask.count_ones())
+            .min(u64::BITS)
     }
 
     /// Lê o valor (já com a máscara) ou `None` se a mensagem é curta demais.
@@ -212,6 +227,9 @@ fn evaluate(field: OpcodeField, messages: &[&[u8]], targets: &[Target]) -> Optio
     for value in values.iter().flatten() {
         *counts.entry(*value).or_default() += 1;
     }
+    if is_near_uniform(&field, &counts) {
+        return None;
+    }
     let frequent: BTreeSet<u64> = counts
         .iter()
         .filter(|(_, count)| **count >= 2)
@@ -246,6 +264,30 @@ fn evaluate(field: OpcodeField, messages: &[&[u8]], targets: &[Target]) -> Optio
         alternatives: Vec::new(),
         confidence: 0.0,
     })
+}
+
+/// O campo se espalha quase por igual por muitos valores: o jeito de um byte cifrado (ou de um hash, de um número
+/// aleatório), que o ganho de informação pode confundir com tipo por acaso entre dezenas de alvos. A entropia dos
+/// valores é medida contra o máximo possível: o menor entre os bits do campo e o log2 do número de mensagens.
+fn is_near_uniform(field: &OpcodeField, counts: &BTreeMap<u64, usize>) -> bool {
+    let total: usize = counts.values().sum();
+    if counts.len() < MIN_UNIFORM_VALUES || total < 2 {
+        return false;
+    }
+    let observed = entropy_plug_in(counts.values().copied(), total);
+    let ceiling = f64::from(field.value_bits()).min((total as f64).log2());
+    observed >= MAX_UNIFORMITY * ceiling
+}
+
+/// Entropia de Shannon (bits) sem correção.
+fn entropy_plug_in(counts: impl Iterator<Item = usize>, total: usize) -> f64 {
+    counts
+        .filter(|count| *count > 0)
+        .map(|count| {
+            let probability = count as f64 / total as f64;
+            -probability * probability.log2()
+        })
+        .sum()
 }
 
 fn confidence_of(proposal: &Proposal, messages: usize) -> f32 {
@@ -323,4 +365,59 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
     let mut proposal = Proposal { alternatives, ..chosen };
     proposal.confidence = confidence_of(&proposal, messages.len());
     Some(proposal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mensagens em que o byte 8 vem de `byte_of` e o tamanho depende dele (o alvo que dá ganho de informação ao
+    /// candidato): sem o filtro de uniformidade, o byte cifrado passaria por opcode.
+    fn messages(count: usize, byte_of: impl Fn(usize) -> u8) -> Vec<Vec<u8>> {
+        (0..count)
+            .map(|n| {
+                let byte = byte_of(n);
+                let mut bytes = vec![0x20; 12 + usize::from(byte % 4) * 3];
+                bytes[8] = byte;
+                bytes
+            })
+            .collect()
+    }
+
+    fn refs(messages: &[Vec<u8>]) -> Vec<&[u8]> {
+        messages.iter().map(Vec::as_slice).collect()
+    }
+
+    #[test]
+    fn given_a_byte_spread_evenly_over_many_values_when_detecting_then_no_opcode_is_proposed() {
+        // Byte cifrado: 64 mensagens, 64 valores distintos, distribuição uniforme.
+        let encrypted = messages(64, |n| (n as u8).wrapping_mul(37).wrapping_add(11));
+
+        assert!(detect(&refs(&encrypted), &(0..0)).is_none());
+    }
+
+    #[test]
+    fn given_a_few_unequal_values_when_detecting_then_the_opcode_is_kept() {
+        let values = *b"AAABBC"; // 65, 66, 67: tamanhos 15, 18, 21
+        let typed = messages(60, |n| values[n % values.len()]);
+
+        let proposal = detect(&refs(&typed), &(0..0)).expect("an opcode");
+
+        assert_eq!(proposal.groups.len(), 3);
+    }
+
+    #[test]
+    fn given_a_distribution_when_measuring_uniformity_then_few_values_are_never_uniform() {
+        let field = OpcodeField {
+            offset: 8,
+            width: 1,
+            endianness: Endianness::Big,
+            mask: None,
+        };
+        let two_equal: BTreeMap<u64, usize> = [(1, 10), (2, 10)].into();
+        let spread: BTreeMap<u64, usize> = (0..32).map(|value| (value, 1)).collect();
+
+        assert!(!is_near_uniform(&field, &two_equal));
+        assert!(is_near_uniform(&field, &spread));
+    }
 }
