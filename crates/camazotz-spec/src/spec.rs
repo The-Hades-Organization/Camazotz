@@ -9,6 +9,7 @@ use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::{ChecksumAlgorithm, Field, FieldRule};
 use crate::message::{Direction, MessageRole, MessageType};
+use crate::overrides::{Override, OverrideAction};
 use crate::protocol::Protocol;
 use crate::sensitive::SensitiveMark;
 use crate::states::StateMachine;
@@ -44,6 +45,10 @@ pub struct Spec {
     /// Ações do operador em que cada tipo apareceu (só em gravações do `relay` com marcas); ausente quando não há.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<MessageActions>,
+    /// Ajustes do humano (renomear, juntar, dividir, reclassificar campos) que o `infer` reaplica na reanálise; ausente
+    /// quando ninguém corrigiu a inferência.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<Override>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -66,6 +71,7 @@ impl Spec {
             timing: None,
             data: None,
             actions: Vec::new(),
+            overrides: Vec::new(),
         }
     }
 
@@ -130,6 +136,7 @@ impl Spec {
             validate_data(data, &self.messages, &self.bodies)?;
         }
         validate_actions(&self.actions, &ids)?;
+        validate_overrides(&self.overrides)?;
         Ok(())
     }
 }
@@ -150,6 +157,24 @@ fn validate_actions(actions: &[MessageActions], ids: &HashSet<&str>) -> Result<(
             return Err(invalid(format!(
                 "actions of `{}` must be non-empty names",
                 entry.message
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Um ajuste pode apontar um tipo ou campo que a reanálise já não produz (o `infer` avisa), então só a forma é conferida.
+fn validate_overrides(overrides: &[Override]) -> Result<(), SpecError> {
+    for (index, entry) in overrides.iter().enumerate() {
+        let malformed = match &entry.action {
+            OverrideAction::Rename { name } => name.is_empty(),
+            OverrideAction::Resize { width } => *width == 0,
+            OverrideAction::Split { at } => *at == 0,
+            OverrideAction::SetClass { .. } | OverrideAction::Merge | OverrideAction::SetJsonClass { .. } => false,
+        };
+        if entry.message.is_empty() || malformed {
+            return Err(invalid(format!(
+                "override {index} is malformed (empty name, type or zero width)"
             )));
         }
     }

@@ -85,6 +85,10 @@ camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
 
+# Look at the spec over a capture, and correct it by hand (see docs/review.md)
+camazotz view --spec spec.json capture.pcap --plain
+camazotz review --spec spec.json capture.pcap
+
 # Validate: how much of a capture the spec explains, and how far a simulator is from the reference
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
 camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]

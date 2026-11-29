@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{capture, emit, fidelity, infer, mark, mask, relay, simulate, state, validate};
+use crate::commands::{capture, emit, fidelity, infer, mark, mask, relay, review, simulate, state, validate};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -39,6 +39,10 @@ pub enum Command {
     /// Generate outputs from a specification.
     #[command(subcommand)]
     Emit(emit::EmitCommand),
+    /// Show a specification over the messages of a capture: bytes coloured by field class and a table of the fields.
+    View(review::ViewArgs),
+    /// Review a specification over a capture in the terminal: rename, merge, split and reclassify fields.
+    Review(review::ReviewArgs),
     /// Replace sensitive values (credentials, serials, MACs, IPs) in a capture, recording or specification.
     Mask(mask::MaskArgs),
     /// Inspect or clear the data a simulated device keeps between runs.
@@ -60,6 +64,8 @@ pub async fn dispatch(command: &Command) -> Result<(), CliError> {
         Command::Accept(args) => validate::accept(args).await,
         Command::Fidelity(args) => fidelity::run(args).await,
         Command::Emit(command) => emit::run(command),
+        Command::View(args) => review::view(args),
+        Command::Review(args) => review::review(args),
         Command::Mask(args) => mask::mask(args),
         Command::State(command) => state::run(command),
         Command::Export(args) => mask::export(args),
