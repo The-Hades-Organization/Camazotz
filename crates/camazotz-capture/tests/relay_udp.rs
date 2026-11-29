@@ -167,7 +167,11 @@ async fn given_a_datagram_when_relayed_then_each_record_is_one_datagram_in_its_d
     let recorded = relay.finish().await;
     echo.abort();
 
-    let shape: Vec<_> = recorded.records.iter().map(|r| (r.direction, r.payload.clone())).collect();
+    let shape: Vec<_> = recorded
+        .records
+        .iter()
+        .map(|r| (r.direction, r.payload.clone()))
+        .collect();
     assert_eq!(
         shape,
         vec![(Direction::ToDevice, payload.clone()), (Direction::FromDevice, payload)]
@@ -188,7 +192,10 @@ async fn given_silence_above_the_udp_idle_when_the_peer_returns_then_a_new_sessi
 
     assert_eq!(recorded.sessions().len(), 2);
     assert_eq!(recorded.report.sessions_accepted, 2);
-    assert_eq!(recorded.report.sessions_failed, 0, "an idle end is normal, not a failure");
+    assert_eq!(
+        recorded.report.sessions_failed, 0,
+        "an idle end is normal, not a failure"
+    );
 }
 
 #[tokio::test]

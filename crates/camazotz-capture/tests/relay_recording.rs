@@ -168,7 +168,10 @@ fn as_legacy(version: u8, v3: &[u8]) -> Vec<u8> {
 
 #[test]
 fn given_version_1_or_2_files_when_read_then_they_are_tcp_with_the_same_records() {
-    let records = vec![record(1, Direction::ToDevice, b"abc"), record(1, Direction::FromDevice, b"def")];
+    let records = vec![
+        record(1, Direction::ToDevice, b"abc"),
+        record(1, Direction::FromDevice, b"def"),
+    ];
     let v3 = encode(DeviceRole::Server, &records);
     for version in [1, 2] {
         let bytes = as_legacy(version, &v3);
