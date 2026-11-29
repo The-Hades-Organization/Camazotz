@@ -37,10 +37,11 @@ mod segmentation;
 /// Como os tipos binários são divididos em campos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Segmenter {
-    /// Alinhamento e `delta`, com as fronteiras em disputa registradas (padrão).
-    #[default]
+    /// Alinhamento e `delta`, com as fronteiras em disputa registradas (opt-in: ainda abaixo do alinhamento em
+    /// corpora medidos).
     Consensus,
-    /// Só o alinhamento: a especificação de antes da segmentação por consenso.
+    /// Só o alinhamento: a especificação de antes da segmentação por consenso (padrão).
+    #[default]
     Alignment,
     /// Só o `delta` (os campos conhecidos continuam como estão).
     Delta,

@@ -20,8 +20,9 @@ pub(crate) const DELTA_ONLY_FACTOR: f64 = 0.7;
 /// Larguras de número que o alinhamento reconhece.
 const NUMERIC_WIDTHS: [usize; 4] = [1, 2, 4, 8];
 
-/// Fronteira do `delta` que ficou fora dos campos. O alinhamento nunca tem fronteira em disputa: as dele ficam nas zonas
-/// limpas (regra 3) e ele não propõe nada nas regiões variáveis (regra 4).
+/// Fronteira que ficou fora dos campos. `support` é `Some` para a do `delta` e `None` para a do alinhamento, que só
+/// entra em disputa quando corta ao meio um número que o `delta` enxerga inteiro (regra 3); nas regiões variáveis ele
+/// não propõe nada (regra 4).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Disputed {
     pub offset: usize,
@@ -134,6 +135,27 @@ fn inside(range: &Range<usize>, offset: usize) -> bool {
     range.start < offset && offset < range.end
 }
 
+/// A fronteira só do alinhamento corta ao meio um número que o `delta` enxerga inteiro: duas fronteiras suas, com apoio
+/// de manutenção, a cercam com largura numérica e nenhuma outra cai entre elas.
+fn splits_delta_number(cut: usize, candidates: &[Candidate]) -> bool {
+    let firm = |candidate: &&Candidate| candidate.support >= KEEP_SUPPORT;
+    let before = candidates
+        .iter()
+        .filter(firm)
+        .filter(|c| c.offset < cut)
+        .map(|c| c.offset)
+        .max();
+    let after = candidates
+        .iter()
+        .filter(firm)
+        .filter(|c| c.offset > cut)
+        .map(|c| c.offset)
+        .min();
+    let nothing_between = |from: usize, to: usize| !candidates.iter().any(|c| from < c.offset && c.offset < to);
+    matches!((before, after), (Some(from), Some(to))
+        if NUMERIC_WIDTHS.contains(&(to - from)) && nothing_between(from, to))
+}
+
 /// Regras 1, 2, 3 e 5 do consenso (a 4 é [`chain`]).
 pub(crate) fn decide(input: &Decision<'_>) -> Outcome {
     let mut outcome = Outcome::default();
@@ -152,6 +174,15 @@ pub(crate) fn decide(input: &Decision<'_>) -> Outcome {
         if let Some(index) = twin {
             used[index] = true;
             outcome.shared += 1;
+        } else if !input.delta_only
+            && !input.frozen.iter().any(|range| range.start <= cut && cut <= range.end)
+            && splits_delta_number(cut, input.candidates)
+        {
+            outcome.disputed.push(Disputed {
+                offset: cut,
+                support: None,
+            });
+            continue;
         }
         if input.delta_only {
             // Sem o alinhamento, só os extremos dos campos conhecidos continuam fronteiras.
@@ -461,6 +492,29 @@ mod tests {
         let mut input = decision(&[3], &[]);
         input.delta_only = true;
         assert!(decide(&input).kept.is_empty());
+    }
+
+    #[test]
+    fn given_an_alignment_cut_inside_a_number_delta_sees_whole_when_deciding_then_it_is_disputed() {
+        let candidates = [
+            Candidate {
+                offset: 2,
+                support: 0.9,
+            },
+            Candidate {
+                offset: 6,
+                support: 0.9,
+            },
+        ];
+        let outcome = decide(&decision(&[4], &candidates));
+        assert!(outcome.kept.iter().all(|kept| kept.offset != 4));
+        assert_eq!(
+            outcome.disputed,
+            vec![Disputed {
+                offset: 4,
+                support: None
+            }]
+        );
     }
 
     fn name_messages() -> Vec<Vec<u8>> {

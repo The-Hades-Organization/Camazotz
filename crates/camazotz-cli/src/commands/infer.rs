@@ -21,9 +21,9 @@ const DEFAULT_PROTOCOL_NAME: &str = "unnamed";
 /// Como os tipos binários são divididos em campos (`--segmenter`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum SegmenterArg {
-    /// Alinhamento e segmentação por congruência de bits, com as fronteiras em disputa no relatório.
+    /// Alinhamento e segmentação por congruência de bits, com as fronteiras em disputa no relatório (opt-in).
     Consensus,
-    /// Só o alinhamento (a especificação de antes do consenso).
+    /// Só o alinhamento (a especificação de antes do consenso; padrão).
     Alignment,
     /// Só a segmentação por congruência de bits; os campos conhecidos continuam como estão.
     Delta,
@@ -59,7 +59,7 @@ pub struct InferArgs {
     #[arg(long, value_name = "FILE")]
     pub overrides: Option<PathBuf>,
     /// How binary types are split into fields.
-    #[arg(long, value_enum, default_value_t = SegmenterArg::Consensus)]
+    #[arg(long, value_enum, default_value_t = SegmenterArg::Alignment)]
     pub segmenter: SegmenterArg,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]

@@ -67,7 +67,11 @@ impl Tally {
             .filter(|boundary| boundary.offset < fields_end)
             .map(|boundary| DisputedBoundary {
                 offset: boundary.offset,
-                proposed_by: BoundaryProposer::Delta,
+                proposed_by: if boundary.support.is_some() {
+                    BoundaryProposer::Delta
+                } else {
+                    BoundaryProposer::Alignment
+                },
                 support: boundary.support,
             })
             .collect();
