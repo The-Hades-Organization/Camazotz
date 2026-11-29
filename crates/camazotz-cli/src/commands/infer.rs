@@ -109,7 +109,12 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         spec.messages.len() - requests
     );
     if let Some(data) = &spec.data {
-        let _ = writeln!(out, "Data links: {} ({} read/write types)", data.links.len(), data.access.len());
+        let _ = writeln!(
+            out,
+            "Data links: {} ({} read/write types)",
+            data.links.len(),
+            data.access.len()
+        );
     }
     match &spec.states {
         Some(machine) => {

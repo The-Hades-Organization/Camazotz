@@ -26,3 +26,4 @@
 2. **Licence** of the repository.
 5. **Target manifest:** final format and required fields ([targets.md](targets.md)).
 6. **Minimum Rust version:** 1.88 for now, following the other repositories of the organisation.
+7. **Stateful data storage (proposal from `data-rw`):** the state key is the read field (`"<read message> <path>"`), because that is what the file shows and the user edits; one device is one file (`<device>.json`), and `--state-device` is left to the many-instances work. Alternative: key by the written field, which loses the link when two writes feed one read.
