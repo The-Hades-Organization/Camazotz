@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use camazotz_spec::{
     JsonClass, JsonNode, JsonScan, JsonTimestampFormat, JsonType, MessageBody, MessageType, scan_json_prefix,
@@ -29,16 +29,12 @@ const NEUTRAL: &[u8] = b"0";
 /// Como um caminho dinâmico é reescrito.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Dynamic {
-    Timestamp(JsonTimestampFormat),
+    /// Formato e deslocamento em segundos em relação ao "agora" (0 quando o caminho é a base).
+    Timestamp(JsonTimestampFormat, i64),
     /// Valor = `start + step * n`, com `n` mensagens do tipo já emitidas na sessão.
-    Counter {
-        start: i64,
-        step: i64,
-    },
+    Counter { start: i64, step: i64 },
     /// Copia o valor do caminho `request_path` do corpo do pedido.
-    Echo {
-        request_path: String,
-    },
+    Echo { request_path: String },
 }
 
 /// O tipo do pedido e o campo dele que contém o corpo, de onde o eco copia.
@@ -92,7 +88,8 @@ impl JsonBodyPlan {
         let mut paths = BTreeMap::new();
         for field in body.schema.json_fields() {
             let dynamic = match &field.semantics {
-                JsonClass::Timestamp { format } => Some(Dynamic::Timestamp(*format)),
+                JsonClass::Timestamp { format } => Some(Dynamic::Timestamp(*format, 0)),
+                JsonClass::TimestampOffset { format, seconds, .. } => Some(Dynamic::Timestamp(*format, *seconds)),
                 JsonClass::Counter { step } => first
                     .as_ref()
                     .and_then(|(body, bytes)| counter_start(bytes, body, &field.path))
@@ -141,7 +138,10 @@ impl JsonBodyPlan {
             };
             let span = shifted(&node.span, start);
             let edit = match dynamic {
-                Dynamic::Timestamp(format) => timestamp_edit(*format, recorded, node, span, now)?,
+                // O caminho derivado parte do mesmo "agora" da base mais o deslocamento gravado: a diferença se mantém.
+                Dynamic::Timestamp(format, seconds) => {
+                    timestamp_edit(*format, recorded, node, span, shift_time(now, *seconds))?
+                }
                 Dynamic::Counter { start, step } => Some((span, counter_text(*start, *step, emitted)?)),
                 Dynamic::Echo { request_path } => request_scan
                     .as_ref()
@@ -396,6 +396,16 @@ impl Civil {
         }
         let scaled = self.nanos / 10u32.pow(u32::try_from(MAX_FRACTION_DIGITS - digits).unwrap_or(0));
         format!(".{scaled:0digits$}")
+    }
+}
+
+/// `now` deslocado por `seconds` (negativo volta no tempo).
+fn shift_time(now: SystemTime, seconds: i64) -> SystemTime {
+    let delta = Duration::from_secs(seconds.unsigned_abs());
+    if seconds >= 0 {
+        now + delta
+    } else {
+        now.checked_sub(delta).unwrap_or(UNIX_EPOCH)
     }
 }
 

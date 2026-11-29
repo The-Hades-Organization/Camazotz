@@ -275,3 +275,37 @@ fn given_an_epoch_path_that_is_a_string_in_the_recording_when_responding_then_it
         Some(FallbackReason::PlanDidNotReproduce)
     );
 }
+
+fn offset_fields(seconds: i64) -> Vec<JsonField> {
+    let mut fields = dynamic_fields();
+    fields[1].semantics = JsonClass::TimestampOffset {
+        format: JsonTimestampFormat::Iso8601,
+        offset_from: "$.epoch".to_owned(),
+        seconds,
+    };
+    fields
+}
+
+#[test]
+fn given_a_stamp_at_a_constant_offset_from_another_when_responding_then_the_difference_is_kept() {
+    for (seconds, expected) in [(-10_800, "2024-02-29T10:05:09Z"), (86_400, "2024-03-01T13:05:09Z")] {
+        let plan = plan_with(offset_fields(seconds));
+        assert!(plan.unreproduced_types().is_empty(), "{:?}", plan.unreproduced_types());
+        let mut state = plan.new_session();
+        let response = answer(&plan, &mut state, RECORDED_REQUEST);
+        let body = body_of(&response);
+        assert!(body.contains(r#""epoch":1709211909"#), "{body}");
+        assert!(body.contains(&format!(r#""at":"{expected}""#)), "{body}");
+    }
+}
+
+#[test]
+fn given_an_offset_from_a_path_that_is_no_timestamp_when_validated_then_the_spec_is_rejected() {
+    let mut fields = offset_fields(-10_800);
+    fields[1].semantics = JsonClass::TimestampOffset {
+        format: JsonTimestampFormat::Iso8601,
+        offset_from: "$.seq".to_owned(),
+        seconds: -10_800,
+    };
+    assert!(spec(fields).validate().is_err());
+}

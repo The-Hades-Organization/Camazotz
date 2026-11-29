@@ -266,6 +266,19 @@ fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(
             if !paths.insert(field.path.as_str()) {
                 return Err(invalid(format!("body of `{id}` lists the path `{}` twice", field.path)));
             }
+            if let JsonClass::TimestampOffset { offset_from, .. } = &field.semantics {
+                let base = body
+                    .schema
+                    .json_fields()
+                    .iter()
+                    .find(|other| &other.path == offset_from);
+                if !matches!(base.map(|other| &other.semantics), Some(JsonClass::Timestamp { .. })) {
+                    return Err(invalid(format!(
+                        "body path `{id}` `{}` is offset from `{offset_from}`, which is not a timestamp path of the same body",
+                        field.path
+                    )));
+                }
+            }
             if let JsonClass::Echo { request_path } = &field.semantics
                 && (message.responds_to.is_none() || request_path.is_empty())
             {

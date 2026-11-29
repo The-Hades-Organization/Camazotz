@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use camazotz_sim::{
-    DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Identity, Options, Plan, SessionLog, SimError, Simulator,
-    StatePolicy, TimingMode,
+    DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Identity, Options, Plan, SessionLog, SimError,
+    Simulator, StatePolicy, TimingMode,
 };
 use camazotz_spec::{Spec, Transport};
 use clap::Args;

@@ -13,9 +13,9 @@ use camazotz_sim::{
 use camazotz_spec::{
     AccessKind, ChecksumAlgorithm, ChecksumPosition, ChecksumRule, Confidence, DataAccess, DataLink, DataModel,
     DataRef, DataTarget, DeviceRole, Direction, DurationStats, Endianness, Field, FieldRule, Initiative,
-    InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, SemanticClass, SensitiveKind, SensitiveMark,
-    SizeRule, SizeSpan, Spec, State, StateMachine, StateTag, StringEncoding, TimingModel, Transition, TransitionTag,
-    Transport, TypeTiming,
+    InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, SemanticClass, SensitiveKind, SensitiveMark, SizeRule,
+    SizeSpan, Spec, State, StateMachine, StateTag, StringEncoding, TimingModel, Transition, TransitionTag, Transport,
+    TypeTiming,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -68,7 +68,13 @@ fn crc(offset: usize) -> Field {
         position: ChecksumPosition::End,
         endianness: Endianness::Big,
     };
-    field("xor", offset, 1, SemanticClass::Checksum, Some(FieldRule::Checksum(rule)))
+    field(
+        "xor",
+        offset,
+        1,
+        SemanticClass::Checksum,
+        Some(FieldRule::Checksum(rule)),
+    )
 }
 
 fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> MessageType {
@@ -141,7 +147,12 @@ fn spec() -> Spec {
         ),
         message("auth-request", 0x02, None, Vec::new()),
         message("auth-response", 0x82, Some("auth-request"), vec![size(), crc(2)]),
-        message("set-request", 0x03, None, vec![field("value", 1, 2, SemanticClass::Unknown, None)]),
+        message(
+            "set-request",
+            0x03,
+            None,
+            vec![field("value", 1, 2, SemanticClass::Unknown, None)],
+        ),
         message("set-response", 0x83, Some("set-request"), vec![size(), crc(2)]),
         message("get-request", 0x04, None, Vec::new()),
         message(
@@ -331,7 +342,10 @@ impl Client {
     /// A próxima mensagem que não é keepalive (os keepalives ficam guardados com o instante em que chegaram).
     async fn reply(&mut self) -> Vec<u8> {
         loop {
-            let bytes = timeout(WAIT, self.frames.recv()).await.unwrap().expect("conexão fechada");
+            let bytes = timeout(WAIT, self.frames.recv())
+                .await
+                .unwrap()
+                .expect("conexão fechada");
             if bytes[0] == 0x91 {
                 self.keepalives.push((Instant::now(), bytes));
             } else {
@@ -355,10 +369,20 @@ impl Client {
 
 fn assert_well_formed(frame: &[u8]) {
     assert_eq!(usize::from(frame[1]), frame.len(), "tamanho: {frame:02x?}");
-    assert_eq!(*frame.last().unwrap(), xor(&frame[..frame.len() - 1]), "xor: {frame:02x?}");
+    assert_eq!(
+        *frame.last().unwrap(),
+        xor(&frame[..frame.len() - 1]),
+        "xor: {frame:02x?}"
+    );
 }
 
-async fn serve(fleet: Fleet) -> (Vec<std::net::SocketAddr>, oneshot::Sender<()>, tokio::task::JoinHandle<Result<(), SimError>>) {
+async fn serve(
+    fleet: Fleet,
+) -> (
+    Vec<std::net::SocketAddr>,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<(), SimError>>,
+) {
     let mut listeners = Vec::new();
     for _ in 0..fleet.len() {
         listeners.push(TcpListener::bind("127.0.0.1:0").await.unwrap());
@@ -378,10 +402,7 @@ async fn serve(fleet: Fleet) -> (Vec<std::net::SocketAddr>, oneshot::Sender<()>,
 #[tokio::test]
 async fn two_instances_run_the_whole_stack_with_their_own_identity_storage_and_state() {
     let (addresses, stop, serving) = serve(fleet(42)).await;
-    let mut clients = vec![
-        Client::connect(addresses[0]).await,
-        Client::connect(addresses[1]).await,
-    ];
+    let mut clients = vec![Client::connect(addresses[0]).await, Client::connect(addresses[1]).await];
 
     // Aperto de mão: cada instância responde com a própria identidade, tamanho e xor refeitos.
     let mut serials = Vec::new();
@@ -400,7 +421,10 @@ async fn two_instances_run_the_whole_stack_with_their_own_identity_storage_and_s
     // Estado (strict): pedido do laço antes da autenticação não é respondido, e a sessão segue viva.
     for client in &mut clients {
         client.send(&[0x04]).await;
-        assert!(client.silent_for(Duration::from_millis(150)).await, "respondeu fora de ordem");
+        assert!(
+            client.silent_for(Duration::from_millis(150)).await,
+            "respondeu fora de ordem"
+        );
     }
     for client in &mut clients {
         client.send(&[0x02]).await;
@@ -433,7 +457,10 @@ async fn two_instances_run_the_whole_stack_with_their_own_identity_storage_and_s
         }
         let gaps: Vec<_> = client.keepalives.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
         let mean = gaps.iter().sum::<Duration>() / u32::try_from(gaps.len()).unwrap();
-        assert!(mean >= Duration::from_millis(15) && mean <= Duration::from_millis(200), "ritmo: {mean:?}");
+        assert!(
+            mean >= Duration::from_millis(15) && mean <= Duration::from_millis(200),
+            "ritmo: {mean:?}"
+        );
     }
 
     stop.send(()).unwrap();

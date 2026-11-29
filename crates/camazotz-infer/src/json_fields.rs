@@ -178,7 +178,7 @@ fn schema_of(found: &TypeBodies, request: Option<&RequestBodies<'_>>) -> Vec<Jso
         }
     }
     let parsed_messages = found.bodies.len();
-    order
+    let mut fields: Vec<JsonField> = order
         .into_iter()
         .map(|path| {
             let occurrences = &by_path[path];
@@ -218,7 +218,10 @@ fn schema_of(found: &TypeBodies, request: Option<&RequestBodies<'_>>) -> Vec<Jso
                 evidence,
             }
         })
-        .collect()
+        .collect();
+    let bodies: Vec<&ParsedBody> = found.bodies.values().collect();
+    crate::json_offset::link_offsets(&mut fields, &bodies);
+    fields
 }
 
 const CONFIDENCE_SCALE: f64 = 10_000.0;

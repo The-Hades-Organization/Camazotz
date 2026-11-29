@@ -86,6 +86,15 @@ pub enum JsonClass {
     },
     /// Data ou hora no formato dado; o simulador escreve o horário atual.
     Timestamp { format: JsonTimestampFormat },
+    /// Data ou hora que, na gravação, mantém uma diferença constante de outro caminho `Timestamp` do mesmo corpo
+    /// (por exemplo hora local = hora UTC menos um deslocamento fixo). O simulador escreve o instante do caminho
+    /// `offset_from` somado a `seconds`, em vez de gerar "agora" para os dois.
+    TimestampOffset {
+        format: JsonTimestampFormat,
+        offset_from: String,
+        /// Este instante menos o de `offset_from`, em segundos inteiros (pode ser negativo).
+        seconds: i64,
+    },
     /// Muda por sessão e é estável dentro dela, sem regra: o simulador o ignora no casamento.
     Volatile,
     /// Valor copiado do corpo do pedido pareado, no caminho `request_path`.

@@ -268,6 +268,11 @@ fn json_class_text(class: &JsonClass) -> String {
         JsonClass::Counter { step: Some(step) } => format!("counter (step {step})"),
         JsonClass::Counter { step: None } => "counter".to_string(),
         JsonClass::Timestamp { format } => format!("timestamp ({})", format.as_str()),
+        JsonClass::TimestampOffset {
+            format,
+            offset_from,
+            seconds,
+        } => format!("timestamp ({}), {seconds:+} s from `{offset_from}`", format.as_str()),
         JsonClass::Volatile => "volatile".to_string(),
         JsonClass::Echo { request_path } => format!("echo of {}", code(request_path)),
         JsonClass::ListLength { of } => format!("length of {}", code(of)),

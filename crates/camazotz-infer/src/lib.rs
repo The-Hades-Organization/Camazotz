@@ -38,6 +38,7 @@ mod framing;
 mod fsm;
 mod json_detect;
 mod json_fields;
+mod json_offset;
 mod ktails;
 mod length_prefix;
 mod message_types;

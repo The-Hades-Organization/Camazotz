@@ -3,8 +3,8 @@ use std::io;
 
 use camazotz_spec::SpecError;
 
-use crate::store::StoreError;
 use crate::identity::IdentityError;
+use crate::store::StoreError;
 
 /// Falha ao montar o plano de resposta ou ao servir uma sessão.
 #[derive(Debug)]

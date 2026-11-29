@@ -133,7 +133,11 @@ impl Fleet {
     }
 
     /// Papel cliente em TCP que reconecta no ritmo medido, até `shutdown` resolver (uma conexão por instância).
-    pub async fn run_tcp_client(&self, address: SocketAddr, shutdown: impl Future<Output = ()>) -> Result<(), SimError> {
+    pub async fn run_tcp_client(
+        &self,
+        address: SocketAddr,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SimError> {
         let (stop, stopped) = watch::channel(false);
         let mut tasks = JoinSet::new();
         for simulator in self.simulators.clone() {

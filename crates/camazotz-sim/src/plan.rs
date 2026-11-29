@@ -348,7 +348,6 @@ impl Plan {
         Ok(self)
     }
 
-
     /// Passa a responder com `identity` no lugar do serial e do MAC gravados (campos marcados `sensitive` e as mesmas
     /// ocorrências no resto da mensagem). Recusa a identidade que aparece na captura, a menos que `allow_captured`.
     /// O plano devolvido tem a própria numeração de sessões atribuídas: instâncias não dividem estado.
@@ -767,11 +766,13 @@ impl Plan {
                 };
                 let base: &[u8] = patch.as_ref().map_or(recorded, |patch| &patch.bytes);
                 // Os trechos que o valor guardado (ou o deslocamento do evento) moveu valem antes do corpo JSON.
-                let rules = self.rules_for(kind, recorded, original, request).and_then(|rules| match (&patch, shift) {
-                    (Some(patch), _) => shift_rules(&rules, patch.boundary, patch.delta).ok(),
-                    (None, Some((boundary, delta))) => shift_rules(&rules, boundary, delta).ok(),
-                    (None, None) => Some(rules),
-                });
+                let rules = self
+                    .rules_for(kind, recorded, original, request)
+                    .and_then(|rules| match (&patch, shift) {
+                        (Some(patch), _) => shift_rules(&rules, patch.boundary, patch.delta).ok(),
+                        (None, Some((boundary, delta))) => shift_rules(&rules, boundary, delta).ok(),
+                        (None, None) => Some(rules),
+                    });
                 if let Some(rules) = &rules {
                     self.assign_session_id(state, rules);
                 }

@@ -63,7 +63,7 @@ pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};
 pub use session_id::SessionIdGenerator;
 pub use state::{DeviationKind, StatePolicy};
-pub use timing::TimingMode;
 pub use store::{
     DEFAULT_DEVICE, DeviceStore, StoreError, Values, devices_in, reset as reset_store, show as show_store,
 };
+pub use timing::TimingMode;

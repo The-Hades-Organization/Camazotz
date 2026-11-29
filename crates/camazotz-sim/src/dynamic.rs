@@ -424,12 +424,7 @@ fn moved(rule: &Rule, layout: &MessageType, request: Option<&MessageType>) -> Op
 /// Refaz os trechos de `rules` para o layout de largura variável de uma mensagem: `layout` é o tipo resolvido contra a
 /// mensagem gravada `recorded` e `request` o do pedido respondido. `None` quando um campo da regra não existe.
 #[cfg(test)]
-fn relocate(
-    rules: &[Rule],
-    layout: &MessageType,
-    request: Option<&MessageType>,
-    recorded: &[u8],
-) -> Option<Vec<Rule>> {
+fn relocate(rules: &[Rule], layout: &MessageType, request: Option<&MessageType>, recorded: &[u8]) -> Option<Vec<Rule>> {
     relocate_measured(rules, layout, request, recorded, None)
 }
 

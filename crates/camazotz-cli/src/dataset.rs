@@ -190,7 +190,7 @@ impl Dataset {
             }
             let action = tracker.current().map(|name| labels.action_index(name));
             labels.record(flow, arrivals.offsets[flow], action);
-                        arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
+            arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
             let target = &mut flows[flow];
             let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
             let take = record.payload.len().min(room);
