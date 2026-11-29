@@ -68,6 +68,8 @@ pub struct Comparer<'a> {
     candidate_counters: CounterTracker,
     warnings: Vec<Warning>,
     warned: HashSet<Warning>,
+    /// Os dois lados são dispositivos sob teste: o eco da referência também tem de repetir o pedido.
+    check_reference_echo: bool,
 }
 
 impl<'a> Comparer<'a> {
@@ -78,7 +80,13 @@ impl<'a> Comparer<'a> {
             candidate_counters: CounterTracker::default(),
             warnings: Vec::new(),
             warned: HashSet::new(),
+            check_reference_echo: false,
         }
+    }
+
+    pub fn checking_reference_echo(mut self) -> Self {
+        self.check_reference_echo = true;
+        self
     }
 
     pub fn into_warnings(self) -> Vec<Warning> {
@@ -273,6 +281,15 @@ impl<'a> Comparer<'a> {
                             field.name.clone(),
                             "echo compared with the reference: no request to check it against",
                         ));
+                    }
+                    if self.check_reference_echo && expected.is_some() && left != expected {
+                        divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some("reference does not repeat the request field".to_string()),
+                        );
                     }
                     // O candidato tem que repetir o campo do pedido; sem pedido, o que a referência repetiu.
                     let wanted = expected.or(left);

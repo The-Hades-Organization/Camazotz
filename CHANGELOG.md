@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `camazotz diff` listen mode for devices that dial the server (`--listen-a`, `--listen-b`, `--allow-active`; library `ListenConfig`): it opens two ports, waits for one device to dial each, sends both the same recorded requests with new transaction ids that keep counting after the recorded ones, and compares the responses by the specification, checking the echo of both devices against the request actually sent. It is an active mode: without `--allow-active` it refuses to start and opens nothing.
+
 ## [0.1.1]
 
 ### Fixed

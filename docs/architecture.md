@@ -29,6 +29,15 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 5. **Large captures do not load into memory.** Captures are memory-mapped and read with lazy iterators.
 6. **Generic by design.** Nothing in the code, the documentation or the examples names a company, a product or a proprietary protocol of a test target.
 
+## Diff listen mode
+
+`diff` normally dials its two targets (devices that accept connections). A device that dials the server (client role, TCP) is compared in listen mode: `--listen-a` and `--listen-b` open two ports, one device dials each, and `diff` plays the server.
+
+- It is an active mode: it sends requests to a device. It refuses to start, and opens no port, without `--allow-active`. The device under test is the one that connects to the port the caller declared; the report on stderr names both peers.
+- Both devices get the same recorded requests in order. Counter fields of the request types (the transaction id) are renewed: the sequence continues after the highest recorded value, at the rule's step, wrapping at the field width. A field whose recorded values do not strictly grow is not a counter in practice and is left as recorded.
+- Responses are compared as in the normal mode (echo against the request sent, timestamp by format and tolerance, volatile ignored with a warning). Since both sides are devices under test, an echo that does not repeat the request is also reported for the reference (`reference does not repeat the request field`).
+- `--accept-timeout-ms` bounds the wait for each device; `--response-timeout-ms` bounds each response.
+
 ## Planned dependencies
 
 Added when the feature that needs them is built, never ahead of time.

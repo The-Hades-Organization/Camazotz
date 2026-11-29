@@ -20,8 +20,16 @@ pub struct DiffConfig {
 
 #[derive(Debug)]
 pub enum DiffError {
-    /// Esta versão só age como cliente do alvo; dispositivo que disca para fora fica para depois.
+    /// `run_diff` só age como cliente do alvo; dispositivo que disca para fora usa o modo de escuta.
     UnsupportedDeviceRole,
+    /// O modo de escuta envia tráfego a um dispositivo: sem o consentimento explícito do chamador, não começa.
+    ActiveModeNotAllowed,
+    /// O modo de escuta serve a dispositivo que disca para o servidor; este não disca.
+    ListenNeedsDialingDevice,
+    /// O modo de escuta só existe onde há conexão a aceitar.
+    ListenNeedsTcp,
+    /// Não deu para abrir uma das portas de escuta.
+    Listen(std::io::Error),
     Reference(LinkError),
     Candidate(LinkError),
     Serialize(serde_json::Error),
@@ -33,9 +41,20 @@ impl std::fmt::Display for DiffError {
             Self::UnsupportedDeviceRole => {
                 write!(
                     f,
-                    "this command supports only devices that accept connections (server role)"
+                    "this mode supports only devices that accept connections (server role); \
+                     use --listen-a/--listen-b for a device that dials the server"
                 )
             }
+            Self::ActiveModeNotAllowed => write!(
+                f,
+                "listen mode sends crafted requests to the devices that dial in: pass --allow-active to confirm"
+            ),
+            Self::ListenNeedsDialingDevice => write!(
+                f,
+                "listen mode is for devices that dial the server (client role); this device accepts connections"
+            ),
+            Self::ListenNeedsTcp => write!(f, "listen mode supports only TCP"),
+            Self::Listen(error) => write!(f, "could not listen: {error}"),
             Self::Reference(error) => write!(f, "reference target: {error}"),
             Self::Candidate(error) => write!(f, "candidate target: {error}"),
             Self::Serialize(error) => write!(f, "could not serialize the report: {error}"),
@@ -94,7 +113,21 @@ pub fn compare_replies(spec: &Spec, reference: &[Reply], candidate: &[Reply]) ->
 /// Como [`compare_replies`], com os pedidos que geraram as respostas: o eco do candidato tem que repetir o campo do
 /// pedido da mesma posição. `requests` pode ser mais curta que as respostas.
 pub fn compare_replies_to(spec: &Spec, requests: &[Vec<u8>], reference: &[Reply], candidate: &[Reply]) -> DiffReport {
-    let mut comparer = Comparer::new(spec);
+    compare_with(Comparer::new(spec), requests, reference, candidate)
+}
+
+/// Como [`compare_replies_to`], para dois dispositivos sob teste: o eco dos dois lados é conferido contra o pedido,
+/// não só o do candidato.
+pub fn compare_peer_replies(spec: &Spec, requests: &[Vec<u8>], first: &[Reply], second: &[Reply]) -> DiffReport {
+    compare_with(Comparer::new(spec).checking_reference_echo(), requests, first, second)
+}
+
+fn compare_with(
+    mut comparer: Comparer<'_>,
+    requests: &[Vec<u8>],
+    reference: &[Reply],
+    candidate: &[Reply],
+) -> DiffReport {
     let total = reference.len().max(candidate.len());
     let mut divergences = Vec::new();
     let mut equivalent = 0;
@@ -134,7 +167,7 @@ pub fn compare_replies_to(spec: &Spec, requests: &[Vec<u8>], reference: &[Reply]
     }
 }
 
-async fn collect_replies(mut link: Link, requests: &[Vec<u8>]) -> Vec<Reply> {
+pub(crate) async fn collect_replies(mut link: Link, requests: &[Vec<u8>]) -> Vec<Reply> {
     let mut replies = Vec::with_capacity(requests.len());
     for request in requests {
         replies.push(link.exchange(request).await);

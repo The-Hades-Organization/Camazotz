@@ -60,7 +60,7 @@ pub struct Context<'a> {
 pub struct RuleError;
 
 /// Posição de um campo numérico; o formato decimal em texto só vale quando a amostra mostra dígitos ASCII.
-fn place_of(field: &camazotz_spec::Field, sample: Option<&[u8]>) -> Place {
+pub(crate) fn place_of(field: &camazotz_spec::Field, sample: Option<&[u8]>) -> Place {
     let mut place = Place {
         offset: field.offset,
         width: field.width,
