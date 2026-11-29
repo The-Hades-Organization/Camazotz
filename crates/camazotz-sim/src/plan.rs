@@ -278,6 +278,10 @@ impl Plan {
         }
 
         let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
+        let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
+            Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
+            None => None,
+        });
         let types: Vec<TypePlan> = spec
             .messages
             .iter()
@@ -289,7 +293,15 @@ impl Plan {
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
                 let (mut frame, frame_fallback) = derive_frame(&rules, samples);
-                if request_header_block && message.direction == Direction::ClientToDevice {
+                // Só o tipo cujas amostras são blocos de cabeçalhos inteiros troca a regra; outro formato no mesmo
+                // fluxo (um quadro binário, por exemplo) segue pela regra derivada dos próprios exemplos.
+                if request_header_block
+                    && message.direction == Direction::ClientToDevice
+                    && samples.iter().all(|sample| {
+                        crate::framing::header_block_frame(sample, request_length_header.as_deref())
+                            == Frame::Complete(sample.len())
+                    })
+                {
                     frame = FrameRule::HeaderBlock;
                 }
                 let mode = match message.fidelity {

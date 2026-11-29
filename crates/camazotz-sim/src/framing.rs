@@ -69,6 +69,11 @@ impl Delimiters {
 /// Maior bloco de cabeçalhos aceito antes de dar a mensagem por inválida.
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 const HEAD_END: &[u8] = b"\r\n\r\n";
+/// Maior mensagem aceita (cabeçalhos mais corpo): o mesmo teto da inferência, para um tamanho declarado absurdo não
+/// prender a conexão esperando bytes que não vêm.
+const MAX_MESSAGE_BYTES: usize = 1 << 20;
+/// Dígitos de um tamanho declarado, como na inferência.
+const MAX_LENGTH_DIGITS: usize = 9;
 
 /// Fim da mensagem no início de `buffer` para texto com bloco de cabeçalhos: linha inicial, cabeçalhos terminados por
 /// CRLF, linha vazia e corpo com o tamanho decimal do cabeçalho `length_header` (sem diferenciar maiúsculas). Sem esse
@@ -91,6 +96,9 @@ pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> 
         None => 0,
     };
     let total = end + HEAD_END.len() + body;
+    if total > MAX_MESSAGE_BYTES {
+        return Frame::Unrecognized;
+    }
     if buffer.len() >= total {
         Frame::Complete(total)
     } else {
@@ -98,8 +106,10 @@ pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> 
     }
 }
 
-/// O valor decimal do cabeçalho `name` no bloco; `Ok(None)` se ele não aparece, `Err` se o valor não é um número.
+/// O valor decimal do cabeçalho `name` no bloco (a última ocorrência, como na inferência); `Ok(None)` se ele não
+/// aparece, `Err` se o valor não é só dígitos decimais.
 fn declared_length(head: &[u8], name: &str) -> Result<Option<usize>, ()> {
+    let mut declared = None;
     for line in head.split(|byte| *byte == b'\n').skip(1) {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let Some(colon) = line.iter().position(|byte| *byte == b':') else {
@@ -109,10 +119,15 @@ fn declared_length(head: &[u8], name: &str) -> Result<Option<usize>, ()> {
             continue;
         }
         let value = line[colon + 1..].trim_ascii();
-        let digits = std::str::from_utf8(value).map_err(|_| ())?;
-        return digits.parse::<usize>().map(Some).map_err(|_| ());
+        if value.is_empty() || value.len() > MAX_LENGTH_DIGITS || !value.iter().all(u8::is_ascii_digit) {
+            return Err(());
+        }
+        let length = value
+            .iter()
+            .fold(0usize, |total, digit| total * 10 + usize::from(digit - b'0'));
+        declared = Some(length);
     }
-    Ok(None)
+    Ok(declared)
 }
 
 #[cfg(test)]
@@ -212,5 +227,32 @@ mod tests {
     fn a_length_that_is_not_a_number_is_not_a_frame() {
         let broken = b"READ /a HTX/1.0\r\nBody-Length: x\r\n\r\n";
         assert_eq!(header_block_frame(broken, Some("Body-Length")), Frame::Unrecognized);
+    }
+
+    #[test]
+    fn a_huge_declared_size_is_not_waited_for() {
+        let request = b"PUT /x X/1\r\nBody-Length: 999999999\r\n\r\nab";
+        assert_eq!(header_block_frame(request, Some("Body-Length")), Frame::Unrecognized);
+    }
+
+    #[test]
+    fn a_signed_or_long_size_is_not_a_length() {
+        for value in ["+5", "-1", "0000000000005", "5x"] {
+            let request = format!("PUT /x X/1\r\nBody-Length: {value}\r\n\r\nabcde");
+            assert_eq!(
+                header_block_frame(request.as_bytes(), Some("Body-Length")),
+                Frame::Unrecognized,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_last_repeated_length_header_wins() {
+        let request = b"PUT /x X/1\r\nBody-Length: 9\r\nBody-Length: 2\r\n\r\nab";
+        assert_eq!(
+            header_block_frame(request, Some("Body-Length")),
+            Frame::Complete(request.len())
+        );
     }
 }
