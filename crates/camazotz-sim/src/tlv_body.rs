@@ -209,6 +209,9 @@ impl TlvPlan {
     }
 }
 
+/// Troca de uma folha: recebe o caminho e o valor e devolve o valor novo, quando há.
+type Replace<'a> = dyn FnMut(&str, &[u8]) -> Result<Option<Vec<u8>>, RuleError> + 'a;
+
 /// Recodifica `blocks`; `replace` recebe o caminho e o valor de cada folha na primeira ocorrência entre irmãos de
 /// mesma tag e devolve o valor novo, quando há. O comprimento de bloco que não mudou sai como foi gravado.
 fn encode(
@@ -216,7 +219,7 @@ fn encode(
     blocks: &[Block],
     parent: &str,
     out: &mut Vec<u8>,
-    replace: &mut dyn FnMut(&str, &[u8]) -> Result<Option<Vec<u8>>, RuleError>,
+    replace: &mut Replace,
 ) -> Result<(), RuleError> {
     let mut seen: BTreeMap<&[u8], usize> = BTreeMap::new();
     let length_of = |block: &Block, size: usize| -> Result<Vec<u8>, RuleError> {
