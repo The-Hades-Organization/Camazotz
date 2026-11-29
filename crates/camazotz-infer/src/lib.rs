@@ -30,6 +30,8 @@ mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
+mod json_detect;
+mod json_fields;
 mod length_prefix;
 mod message_types;
 mod opcode;
@@ -50,9 +52,10 @@ pub use framing::{
     AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use json_fields::infer_json_bodies;
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
-pub use spec_build::{build_spec, infer_spec};
+pub use spec_build::{build_spec, infer_spec, with_json_bodies};

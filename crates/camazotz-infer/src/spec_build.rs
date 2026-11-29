@@ -9,6 +9,7 @@ use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
+use crate::json_fields::infer_json_bodies;
 use crate::message_types::{InferredType, TypeAnalysis, infer_types};
 
 /// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
@@ -218,11 +219,24 @@ fn inherit_single_occurrence_classes(
     Ok(())
 }
 
+/// Acrescenta à especificação os corpos JSON dos tipos de mensagem (esquema por caminho). Spec sem corpo JSON sai igual.
+pub fn with_json_bodies(
+    mut spec: Spec,
+    flows: &[Flow],
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+) -> Result<Spec, SpecError> {
+    spec.bodies = infer_json_bodies(flows, types, fields);
+    spec.validate()?;
+    Ok(spec)
+}
+
 /// O encadeamento inteiro sobre os fluxos de uma captura: enquadramento, tipos, campos, detectores e montagem.
 pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError> {
     let analyses = analyze(flows);
     let types = infer_types(flows, &analyses);
     let fields = infer_fields(flows, &analyses, &types);
     let detections = detect_fields(flows, &types, &fields);
-    build_spec(protocol, &types, &fields, &detections)
+    let spec = build_spec(protocol, &types, &fields, &detections)?;
+    with_json_bodies(spec, flows, &types, &fields)
 }

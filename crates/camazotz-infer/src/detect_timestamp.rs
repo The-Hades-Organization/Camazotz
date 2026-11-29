@@ -78,7 +78,7 @@ fn is_iso(text: &[u8]) -> bool {
     is_zone(rest)
 }
 
-fn format_of(text: &[u8]) -> Option<TimestampFormat> {
+pub(crate) fn format_of(text: &[u8]) -> Option<TimestampFormat> {
     if is_date(text) {
         Some(TimestampFormat::DateDmy)
     } else if is_time(text) {
