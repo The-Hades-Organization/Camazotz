@@ -18,6 +18,7 @@ mod protocol;
 mod sensitive;
 mod spec;
 mod states;
+mod timing;
 
 pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
@@ -41,3 +42,4 @@ pub use protocol::{DeviceRole, Protocol, Transport};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
+pub use timing::{DurationStats, TimingModel, TypeTiming};

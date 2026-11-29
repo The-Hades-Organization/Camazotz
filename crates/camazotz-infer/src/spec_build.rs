@@ -16,6 +16,7 @@ use crate::flow::Flow;
 use crate::fsm::{StatesOptions, infer_states};
 use crate::json_fields::infer_json_bodies;
 use crate::message_types::{InferredType, TypeAnalysis, infer_types};
+use crate::timing::{SessionClose, infer_timing};
 
 /// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
 const MIN_UNSOLICITED_OCCURRENCES: usize = 2;
@@ -312,6 +313,19 @@ pub fn with_json_bodies(
     fields: &FieldAnalysis,
 ) -> Result<Spec, SpecError> {
     spec.bodies = infer_json_bodies(flows, types, fields);
+    spec.validate()?;
+    Ok(spec)
+}
+
+/// Acrescenta o modelo de tempo medido dos instantes das mensagens (`times_ns` por índice de mensagem). Sem horários,
+/// ou sem nada que meça, a especificação sai igual.
+pub fn with_timing(
+    mut spec: Spec,
+    types: &TypeAnalysis,
+    times_ns: &[Option<u64>],
+    closes: &[SessionClose],
+) -> Result<Spec, SpecError> {
+    spec.timing = infer_timing(types, times_ns, closes);
     spec.validate()?;
     Ok(spec)
 }
