@@ -8,7 +8,7 @@ pub fn encode(bytes: &[u8]) -> String {
 /// Lê hexadecimal; espaços são ignorados.
 pub fn decode(text: &str) -> Result<Vec<u8>, String> {
     let digits: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         return Err("odd number of hex digits".to_string());
     }
     digits

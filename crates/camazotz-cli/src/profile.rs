@@ -2,7 +2,7 @@
 //! ou do manifesto.
 
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use camazotz_capture::{DeviceRole, Filter, Transport};
@@ -96,7 +96,7 @@ impl TargetArgs {
     /// `default_role` vale quando nem o manifesto nem `--role` dizem o papel.
     pub fn resolve(&self, default_role: DeviceRole) -> Result<Profile, CliError> {
         let mut profile = match &self.manifest {
-            Some(path) => self.from_manifest(path)?,
+            Some(path) => self.profile_from_manifest(path)?,
             None => Profile {
                 name: None,
                 role: self.role.map_or(default_role, Into::into),
@@ -135,7 +135,7 @@ impl TargetArgs {
         Ok(profile)
     }
 
-    fn from_manifest(&self, path: &PathBuf) -> Result<Profile, CliError> {
+    fn profile_from_manifest(&self, path: &Path) -> Result<Profile, CliError> {
         let manifest = Manifest::from_path(path).map_err(|err| CliError::failure(err.to_string()))?;
         let channel = pick_channel(&manifest, self.channel.as_deref())?;
         let transport = match channel.transport {

@@ -36,6 +36,32 @@ O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um es
 
 A primeira meta é o N4 contra um simulador de referência. O N5 sempre depende de um humano. Detalhes em [docs/fidelity.md](docs/fidelity.md).
 
+## Uso
+
+```sh
+# Infere a especificação de uma captura (resumo no terminal, JSON no arquivo)
+camazotz infer corpus/modbus/capture.pcap -o spec.json
+camazotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifest target.toml -o spec.json
+
+# Grava a conversa entre um cliente legítimo e o dispositivo; depois infere a partir da gravação
+camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
+
+# Serve a especificação como o dispositivo, respondendo por replay (log da sessão em JSON lines)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
+
+# Valida: quanto da captura a especificação explica e quão longe o simulador está da referência
+camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
+camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]
+camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+
+# Relatório em Markdown
+camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+```
+
+`--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+
+Códigos de saída: `0` sucesso; `1` falha (entrada ilegível ou inválida, rede, arquivo de saída); `2` uso incorreto; `3` o comando rodou, mas o resultado não passou (sessão do `accept` incompleta ou resultado abaixo de `--min-percent`).
+
 ## Limites
 
 - Tráfego cifrado sem a chave é detectado e avisado, não analisado.

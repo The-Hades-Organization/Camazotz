@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `camazotz` command line (`camazotz-cli`): `infer`, `relay`, `simulate`, `diff`, `coverage`, `accept` and `emit report` wire the capture, inference, simulation and report stages together, with `--json` output for the validation commands, `--min-percent` thresholds and documented exit codes (0 success, 1 failure, 2 usage, 3 result below the requirement).
 - `camazotz-emit` report (`render_report`): deterministic Markdown from the specification with a protocol overview, one section per message type (opcode, direction, request/response pair, field table with offset, width, endianness, class and confidence, real hex examples taken from the evidence), warnings (high entropy, low-confidence fields, unexplained fields and messages) and the expected fidelity level. Snapshot-tested on synthetic specifications.
 - `camazotz-spec` fields carry an optional `rule` (size span, scale and delta; counter step, wrap and cross-type sequence) so the simulator can recompute `size` and `counter` fields; no existing key or class changes.
 - `camazotz-infer` semantic detectors (constant, size, counter, enumeration, string) with confidence and evidence per field, a documented conflict order, and `infer_spec`/`build_spec`, which assemble the full specification from framing, types, fields and detectors.

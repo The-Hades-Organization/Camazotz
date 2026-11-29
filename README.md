@@ -57,6 +57,32 @@ The first milestone is N4 against a reference simulator. N5 always needs a human
 
 See [docs/architecture.md](docs/architecture.md).
 
+## Usage
+
+```sh
+# Infer a specification from a capture (summary on the terminal, JSON in the file)
+camazotz infer corpus/modbus/capture.pcap -o spec.json
+camazotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifest target.toml -o spec.json
+
+# Record a conversation between a legitimate client and a device, then infer from the recording
+camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
+
+# Serve the specification as the device, answering by replay (session log in JSON lines)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
+
+# Validate: how much of a capture the spec explains, and how far a simulator is from the reference
+camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
+camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]
+camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+
+# Report in Markdown
+camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+```
+
+`--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+
+Exit codes: `0` success; `1` failure (unreadable or invalid input, network, output file); `2` invalid usage; `3` the command ran but the result did not pass (an `accept` session that did not complete, or a result below `--min-percent`).
+
 ## Scope and limits
 
 - Encrypted traffic without the key is detected and reported, not analysed.
