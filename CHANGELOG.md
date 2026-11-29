@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - `camazotz fidelity` no longer reports more than the simulator delivers. A request with no recorded response that the simulator also left unanswered is left out of the N0 and N1 denominators and counted apart (`unpaired`) instead of passing; a request no message type explains counts as failed in N0 and N1 (`unclassified`); the Markdown says how many of each. A level that was not measured now reads `not measured (<reason>)` in the table, and `request_keyed` appears as not measured with its reason when no exchange has a recorded response. A run with no request/response exchange prints a warning, and a run where no level applied exits with the new code `4` (it exited `0`). Two-target measurements (`--a/--b`) keep counting shared silence as identical. See `docs/fidelity.md`.
+- A constant field whose recorded value is longer than its width no longer stops the simulator from matching: the matcher compares the constant over the width of the field only, and the inference keeps a constant value within the width of its field.
+- A stream cipher over short text is now reported as encrypted. The entropy check compares a sample with the maximum entropy a sample of that size can reach (a fixed 7.0 bits per byte missed short JSON encrypted with a simple key), and messages shorter than the 256-byte window are judged together. New corpus protocol `xorlen` (generator `corpus/scripts/generate_xorlen.py`): a 4-byte length prefix and a JSON body encrypted with an XOR autokey cipher.
 
 ## [0.2.1] - 2026-11-29
 

@@ -60,7 +60,10 @@ pub use detect::{
 };
 pub use detect_checksum::ChecksumFinding;
 pub use detect_sensitive::{detect_sensitive, mark_sensitive};
-pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
+pub use entropy::{
+    EntropySpan, POOLED_MIN_BYTES, RELATIVE_THRESHOLD, WINDOW_BYTES, expected_uniform_entropy, find_high_entropy,
+    shannon_entropy,
+};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
