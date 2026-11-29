@@ -512,16 +512,41 @@ fn link_requests(
             let all_by_method = by_request
                 .keys()
                 .all(|request| best_pairs_are_by_method(&result.types[*request]));
-            let all_pairs: Vec<(usize, usize)> = by_request.values().flatten().copied().collect();
-            let echo_confirmed = !matches!(method, PairingMethod::Order) || id_echo_confirms(&all_pairs, bytes);
-            if all_by_method && echo_confirmed {
-                result.types[response_type].responds_to = Some(link_all_methods(
-                    &result.types,
-                    &by_request,
-                    *best_type,
-                    total,
-                    confidence,
-                ));
+            let echo_pairs = if matches!(method, PairingMethod::Order) {
+                // A ordem da fila não prova a que método a resposta responde (notificações do dispositivo a
+                // deslocam): refaz os pares pelo id que o pedido manda e a resposta devolve.
+                let responses: BTreeSet<usize> = result.types[response_type].messages.iter().copied().collect();
+                pair_by_echoed_token(&sessions, bytes, &responses)
+            } else {
+                Some(
+                    pairs
+                        .iter()
+                        .filter(|(_, response)| type_of.get(response) == Some(&response_type))
+                        .copied()
+                        .collect(),
+                )
+            };
+            if let (true, Some(echo_pairs)) = (all_by_method, echo_pairs) {
+                let mut by_echo: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+                for (request, response) in echo_pairs {
+                    if let Some(request_type) = type_of.get(&request) {
+                        by_echo.entry(*request_type).or_default().push((request, response));
+                    }
+                }
+                let echo_total = by_echo.values().map(Vec::len).sum();
+                let best = by_echo
+                    .iter()
+                    .max_by_key(|(_, pairs)| pairs.len())
+                    .map(|(kind, _)| *kind);
+                if let (Some(best), true) = (
+                    best,
+                    by_echo
+                        .keys()
+                        .all(|request| best_pairs_are_by_method(&result.types[*request])),
+                ) {
+                    result.types[response_type].responds_to =
+                        Some(link_all_methods(&result.types, &by_echo, best, echo_total, confidence));
+                }
             }
             continue;
         }
@@ -559,28 +584,49 @@ fn link_requests(
 /// Quantos pares e quantos valores distintos o id ecoado precisa ter para valer como confirmação.
 const MIN_ECHO_EVIDENCE: usize = 4;
 
-/// Confirma por conteúdo que os pares (pedido, resposta) se correspondem: algum token do texto (cortado pelas aspas do
-/// JSON) volta igual na resposta em ao menos 90% dos pares e assume valores que mudam (não uma constante). O pareamento
-/// só pela ordem da fila fica provado quando o id que o pedido manda volta na resposta em quase todos os pares.
-fn id_echo_confirms(pairs: &[(usize, usize)], bytes: &[&[u8]]) -> bool {
+/// Pareia, em cada sessão, as respostas `responses` ao pedido que manda o mesmo id: um token do texto (cortado pelas
+/// aspas do JSON) que volta igual na resposta, único entre os pedidos da sessão e com valores que mudam (não uma
+/// constante). `None` quando nenhum token casa quase todas as respostas.
+fn pair_by_echoed_token(
+    sessions: &[SessionMessages],
+    bytes: &[&[u8]],
+    responses: &BTreeSet<usize>,
+) -> Option<Vec<(usize, usize)>> {
     const MAX_TOKEN: usize = 8;
-    if pairs.len() < MIN_ECHO_EVIDENCE {
-        return false;
+    let token = |message: usize, index: usize| bytes[message].split(|byte| *byte == type_key::JSON_QUOTE).nth(index);
+    let wanted: usize = sessions
+        .iter()
+        .map(|session| {
+            session
+                .responses
+                .iter()
+                .filter(|response| responses.contains(response))
+                .count()
+        })
+        .sum();
+    if wanted < MIN_ECHO_EVIDENCE {
+        return None;
     }
-    (0..MAX_TOKEN).any(|index| {
-        let mut matched = 0usize;
+    (0..MAX_TOKEN).find_map(|index| {
+        let mut pairs = Vec::new();
         let mut values: BTreeSet<&[u8]> = BTreeSet::new();
-        for (request, response) in pairs {
-            let token = |message: usize| bytes[message].split(|byte| *byte == type_key::JSON_QUOTE).nth(index);
-            if let (Some(sent), Some(received)) = (token(*request), token(*response))
-                && !sent.is_empty()
-                && sent == received
-            {
-                matched += 1;
-                values.insert(sent);
+        for session in sessions {
+            let mut by_value: BTreeMap<&[u8], Vec<usize>> = BTreeMap::new();
+            for request in &session.requests {
+                if let Some(value) = token(*request, index).filter(|value| !value.is_empty()) {
+                    by_value.entry(value).or_default().push(*request);
+                }
+            }
+            for response in session.responses.iter().filter(|response| responses.contains(response)) {
+                let Some(value) = token(*response, index) else { continue };
+                if let Some([request]) = by_value.get(value).map(Vec::as_slice) {
+                    pairs.push((*request, *response));
+                    values.insert(value);
+                }
             }
         }
-        matched * 10 >= pairs.len() * 9 && values.len() >= MIN_ECHO_EVIDENCE && values.len() * 4 >= pairs.len()
+        (pairs.len() * 10 >= wanted * 9 && values.len() >= MIN_ECHO_EVIDENCE && values.len() * 4 >= pairs.len())
+            .then_some(pairs)
     })
 }
 

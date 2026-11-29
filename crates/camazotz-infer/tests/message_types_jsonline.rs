@@ -76,17 +76,28 @@ fn given_json_lines_with_few_exchanges_per_method_when_inferring_then_each_metho
 fn given_json_lines_when_inferring_then_responses_keep_their_own_shape_and_are_not_split_by_method() {
     let analysis = analyse(&flows(2, 18));
 
-    let mut responses: Vec<(&str, usize, bool)> = analysis
+    let mut responses: Vec<(&str, usize, usize)> = analysis
         .types
         .iter()
         .filter(|kind| kind.role == MessageRole::Response)
         .map(|kind| {
             let key = kind.type_key.as_ref().map_or("", |key| key.value.as_str());
-            (key, kind.messages.len(), kind.responds_to.is_some())
+            (
+                key,
+                kind.messages.len(),
+                kind.responds_to.as_ref().map_or(0, |pairing| pairing.also.len() + 1),
+            )
         })
         .collect();
     responses.sort_unstable();
 
-    // `result` e `error` são as duas formas da resposta; nenhuma é ligada a um único método (`responds_to`).
-    assert_eq!(responses, vec![("error", 8, false), ("result", 28, false)]);
+    // `result` e `error` são as duas formas da resposta; cada uma responde a todos os métodos, nenhuma a um só: o
+    // terceiro número é a quantidade de tipos de pedido a que a resposta é ligada.
+    let methods = analysis
+        .types
+        .iter()
+        .filter(|kind| kind.role == MessageRole::Request)
+        .count();
+    assert!(methods > 1);
+    assert_eq!(responses, vec![("error", 8, methods), ("result", 28, methods)]);
 }
