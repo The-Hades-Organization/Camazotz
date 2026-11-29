@@ -3,7 +3,12 @@
 
 use std::collections::HashMap;
 
-use camazotz_spec::{Direction, Endianness, Field, MessageRole, MessageType, SemanticClass, Spec};
+use camazotz_spec::{
+    ChecksumRule, Direction, Endianness, Field, FieldRule, MessageRole, MessageType, SemanticClass, Spec,
+};
+
+use crate::checksum;
+use crate::dynamic::Span;
 
 /// Nome reservado para a divergência de tamanho total da mensagem (não é um campo da especificação).
 pub const LENGTH_FIELD: &str = "<length>";
@@ -186,11 +191,25 @@ pub fn check_field(
             Some("value outside the enumeration".to_string())
         }
         SemanticClass::Size if !size_holds(field, bytes) => Some("does not match the message length".to_string()),
+        SemanticClass::Checksum => match field.rule {
+            Some(FieldRule::Checksum(rule)) if !checksum_holds(rule, field, bytes) => {
+                Some("does not match the checksum rule".to_string())
+            }
+            _ => None,
+        },
         SemanticClass::Counter if !value().is_some_and(|found| counters.advance(message_type_id, field, found)) => {
             Some("does not advance".to_string())
         }
         _ => None,
     }
+}
+
+fn checksum_holds(rule: ChecksumRule, field: &Field, bytes: &[u8]) -> bool {
+    let target = Span {
+        offset: field.offset,
+        width: field.width,
+    };
+    checksum::is_valid(rule, target, bytes)
 }
 
 /// Campos da mensagem que violam a regra da própria classe.
@@ -210,4 +229,47 @@ pub fn rule_violations(message_type: &MessageType, bytes: &[u8], counters: &mut 
 /// Valores em hexadecimal minúsculo, o mesmo formato da especificação.
 pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use camazotz_spec::{ChecksumAlgorithm, ChecksumPosition, Confidence};
+
+    use super::*;
+
+    fn xor_field() -> Field {
+        Field {
+            name: "check".to_owned(),
+            offset: 3,
+            width: 1,
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Checksum,
+            confidence: Confidence::new(1.0).unwrap(),
+            evidence: Vec::new(),
+            rule: Some(FieldRule::Checksum(ChecksumRule {
+                algorithm: ChecksumAlgorithm::Xor,
+                start: 0,
+                position: ChecksumPosition::End,
+                endianness: Endianness::Big,
+            })),
+            delimiter: None,
+        }
+    }
+
+    fn check(bytes: &[u8]) -> Option<String> {
+        check_field("t", &xor_field(), bytes, &mut CounterTracker::default())
+    }
+
+    #[test]
+    fn checksum_that_follows_the_rule_has_no_violation() {
+        assert_eq!(check(&[0x01, 0x02, 0x04, 0x07]), None);
+    }
+
+    #[test]
+    fn checksum_that_breaks_the_rule_is_reported() {
+        assert_eq!(
+            check(&[0x01, 0x02, 0x04, 0x08]).as_deref(),
+            Some("does not match the checksum rule")
+        );
+    }
 }

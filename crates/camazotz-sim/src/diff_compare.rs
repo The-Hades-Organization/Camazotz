@@ -274,7 +274,7 @@ impl<'a> Comparer<'a> {
                         );
                     }
                 }
-                SemanticClass::Size => {
+                SemanticClass::Size | SemanticClass::Checksum => {
                     let on_reference = check_field(id, field, reference, &mut self.reference_counters);
                     let on_candidate = check_field(id, candidate_field, candidate, &mut self.candidate_counters);
                     if on_reference.is_some() {
@@ -343,6 +343,9 @@ impl<'a> Comparer<'a> {
                 }
                 SemanticClass::Volatile => {
                     pending_warnings.push((field.name.clone(), "volatile field ignored"));
+                }
+                SemanticClass::SessionId => {
+                    pending_warnings.push((field.name.clone(), "session id ignored"));
                 }
                 class => {
                     if matches!(class, SemanticClass::Unknown) {
