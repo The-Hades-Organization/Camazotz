@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Capture labels and live capture. `camazotz mark "<action>"` tags the traffic of a running `relay` recording through a local control socket (`CMZRELAY` version 2, version 1 still read); `infer --label <action>` uses only that action and the specification records the actions of each message type (`actions`, optional); `camazotz capture --interface <if> --filter <bpf> -o out.pcapng` captures without eBPF behind the `live` feature (libpcap, off by default). See `docs/labels.md`.
+
 ### Changed
 
 - The simulator assembles a response whose echo or timestamp field is a delimited text token with the width the new value has, instead of copying the value into the recorded width: a request with a client endpoint of another width is answered with the endpoint echoed whole, the rest of the message shifted, and size fields recomputed over the result (a size that measures the part after its field, or the next field, stays exact; a decimal ASCII size keeps its width). A value that holds the field delimiter, or another width in a fixed field, falls back to the recorded response (`plan_did_not_reproduce`). The session log records the field, the recorded width and the new width in `detail` when a response was rewritten with another width.
