@@ -326,3 +326,49 @@ pub(super) fn sub_field_endianness(ctx: &Context<'_>, part: &SubField) -> (Endia
         .collect();
     endianness_of(&(0..part.width), &columns, Endianness::Big)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::align::identity;
+
+    /// Nomes de tamanho variável terminados em NUL, seguidos de 3 bytes fixos; região variável = depois do opcode.
+    fn named_messages() -> Vec<Vec<u8>> {
+        ["ab", "wxyz", "mnopq", "cdefghi"]
+            .iter()
+            .map(|name| [&b"\x01"[..], name.as_bytes(), &[0, 9, 9, 7]].concat())
+            .collect()
+    }
+
+    fn split(tail: bool) -> (Option<Vec<SubField>>, Tally) {
+        let owned = named_messages();
+        let bytes: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+        let spans: Vec<Range<usize>> = owned.iter().map(|message| 1..message.len()).collect();
+        let context = Context {
+            bytes: &bytes,
+            alignment: &identity(&[&[0u8; 1]]),
+            per_message: owned.iter().map(|message| vec![message.len() - 4]).collect(),
+            reference: 3,
+            delta_only: false,
+        };
+        let mut tally = Tally::default();
+        let parts = split_open(&context, &spans, None, tail, &mut tally);
+        (parts, tally)
+    }
+
+    #[test]
+    fn given_a_delimited_cut_in_a_tail_region_when_splitting_then_it_becomes_a_delimited_sub_field() {
+        let (parts, tally) = split(true);
+        let parts = parts.expect("a cauda aceita o corte delimitado");
+        assert_eq!(parts[0].delimiter, Some(0));
+        assert!(tally.disputed.is_empty());
+    }
+
+    #[test]
+    fn given_a_delimited_cut_in_a_middle_region_when_splitting_then_it_is_refused_and_disputed() {
+        let (parts, tally) = split(false);
+        assert!(parts.is_none());
+        assert_eq!(tally.disputed.len(), 1);
+        assert_eq!(tally.disputed[0].offset, 8);
+    }
+}
