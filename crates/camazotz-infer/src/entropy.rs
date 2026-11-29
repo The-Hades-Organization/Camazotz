@@ -122,7 +122,10 @@ fn flag_pooled_units(data: &[u8], units: &[Range<usize>]) -> Vec<EntropySpan> {
         .iter()
         .filter(|unit| !unit.is_empty() && unit.len() < WINDOW_BYTES)
         .collect();
-    let pooled: Vec<u8> = short.iter().flat_map(|unit| data[(*unit).clone()].iter().copied()).collect();
+    let pooled: Vec<u8> = short
+        .iter()
+        .flat_map(|unit| data[(*unit).clone()].iter().copied())
+        .collect();
     if pooled.len() < POOLED_MIN_BYTES || !looks_random(&pooled) {
         return Vec::new();
     }

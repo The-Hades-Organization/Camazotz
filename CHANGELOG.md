@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- A constant field whose recorded value is longer than its width no longer stops the simulator from matching: the matcher compares the constant over the width of the field only, and the inference keeps a constant value within the width of its field.
+- A stream cipher over short text is now reported as encrypted. The entropy check compares a sample with the maximum entropy a sample of that size can reach (a fixed 7.0 bits per byte missed short JSON encrypted with a simple key), and messages shorter than the 256-byte window are judged together. New corpus protocol `xorlen` (generator `corpus/scripts/generate_xorlen.py`): a 4-byte length prefix and a JSON body encrypted with an XOR autokey cipher.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

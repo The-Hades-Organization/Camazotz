@@ -106,7 +106,11 @@ fn given_the_xorlen_corpus_when_analysing_then_every_flow_reports_an_encrypted_b
                 .any(|warning| warning.contains("encrypted or compressed"))
         );
     }
-    assert!(analyses.iter().any(|analysis| analysis.direction == Direction::ToDevice));
+    assert!(
+        analyses
+            .iter()
+            .any(|analysis| analysis.direction == Direction::ToDevice)
+    );
 }
 
 #[test]
@@ -117,4 +121,3 @@ fn given_the_clear_corpus_captures_when_analysing_then_no_flow_is_flagged() {
         }
     }
 }
-
