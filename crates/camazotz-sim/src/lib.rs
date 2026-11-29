@@ -28,6 +28,7 @@ mod fidelity_keyed;
 mod fidelity_measure;
 mod fidelity_peers;
 mod fidelity_rhythm;
+mod framing;
 mod hex;
 mod hooks;
 mod hooks_apply;

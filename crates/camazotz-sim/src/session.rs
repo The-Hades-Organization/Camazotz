@@ -34,6 +34,8 @@ const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_UDP_PEERS: usize = 1024;
 const READ_CHUNK_BYTES: usize = 4096;
+const BACKOFF_START: Duration = Duration::from_secs(1);
+const BACKOFF_CAP: Duration = Duration::from_secs(30);
 
 /// Limites de uma sessão. Todo I/O que sai do processo tem timeout, e toda entrada tem teto.
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +51,9 @@ pub struct Options {
     pub timing: TimingMode,
     /// Semente do sorteio de tempo; sem ela, uma nova a cada execução (vai para o log).
     pub seed: Option<u64>,
+    /// Papel cliente em TCP: disca de novo quando a conexão cai (no ritmo medido, ou com recuo exponencial). Desligado,
+    /// a conexão que cai encerra o cliente, a menos que haja modelo de reconexão.
+    pub reconnect: bool,
 }
 
 impl Default for Options {
@@ -60,7 +65,32 @@ impl Default for Options {
             max_udp_peers: DEFAULT_MAX_UDP_PEERS,
             timing: TimingMode::Recorded,
             seed: None,
+            reconnect: true,
         }
+    }
+}
+
+/// Recuo exponencial entre discagens quando não há modelo de reconexão.
+#[derive(Debug)]
+struct Backoff {
+    next: Duration,
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self { next: BACKOFF_START }
+    }
+}
+
+impl Backoff {
+    fn take(&mut self) -> Duration {
+        let current = self.next;
+        self.next = (current * 2).min(BACKOFF_CAP);
+        current
+    }
+
+    fn reset(&mut self) {
+        self.next = BACKOFF_START;
     }
 }
 
@@ -168,14 +198,21 @@ impl Simulator {
     }
 
     async fn dial_tcp_as(&self, session: u64, address: impl ToSocketAddrs) -> Result<(), SimError> {
-        let stream = timeout(self.options.write_timeout, TcpStream::connect(address))
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timed out"))??;
+        let stream = self.connect_tcp(address).await?;
         self.run_stream(session, stream).await
     }
 
-    /// Cliente TCP que reconecta no ritmo medido (atraso entre o fim de uma sessão e a abertura da seguinte) até
-    /// `shutdown` resolver ou `max_sessions` sessões. Sem modelo de reconexão, roda uma sessão só, como `dial_tcp`.
+    async fn connect_tcp(&self, address: impl ToSocketAddrs) -> Result<TcpStream, SimError> {
+        let stream = timeout(self.options.write_timeout, TcpStream::connect(address))
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timed out"))??;
+        Ok(stream)
+    }
+
+    /// Cliente TCP que disca de novo quando a conexão termina (fechada pelo peer, erro de E/S ou fim da sessão), até
+    /// `shutdown` resolver ou `max_sessions` sessões. O atraso é o medido (`reconnect_delay`) ou, sem modelo, um recuo
+    /// exponencial de 1 s a 30 s; falha de conexão também é registrada e tentada de novo. Com `Options::reconnect`
+    /// desligado, só o modelo de reconexão reabre a conexão, e qualquer falha encerra o cliente.
     pub async fn run_tcp_client<A>(
         &self,
         address: A,
@@ -193,24 +230,61 @@ impl Simulator {
             Instant::now(),
             &[],
         );
+        let mut backoff = Backoff::default();
         tokio::pin!(shutdown);
         let mut session = 0u64;
         loop {
-            session += 1;
-            tokio::select! {
+            let connected = tokio::select! {
                 () = &mut shutdown => return Ok(()),
-                result = self.dial_tcp_as(session, address.clone()) => result?,
-            }
-            if max_sessions.is_some_and(|max| session >= u64::from(max)) {
-                return Ok(());
-            }
-            let Some(delay) = gaps.reconnect_delay(&self.plan) else {
+                connected = self.connect_tcp(address.clone()) => connected,
+            };
+            let delay = match connected {
+                Ok(stream) => {
+                    session += 1;
+                    let opened = Instant::now();
+                    let ended = tokio::select! {
+                        () = &mut shutdown => return Ok(()),
+                        ended = self.run_stream(session, stream) => ended,
+                    };
+                    if let Err(failure) = ended {
+                        if !self.options.reconnect {
+                            return Err(failure);
+                        }
+                        self.log.error(session, &failure.to_string())?;
+                    }
+                    if max_sessions.is_some_and(|max| session >= u64::from(max)) {
+                        return Ok(());
+                    }
+                    if opened.elapsed() >= BACKOFF_CAP {
+                        backoff.reset();
+                    }
+                    self.redial_delay(&mut gaps, &mut backoff)
+                }
+                Err(failure) => {
+                    if !self.options.reconnect {
+                        return Err(failure);
+                    }
+                    self.log
+                        .error(session + 1, &format!("connection failed: {failure}"))?;
+                    self.redial_delay(&mut gaps, &mut backoff)
+                }
+            };
+            let Some(delay) = delay else {
                 return Ok(());
             };
+            self.log.reconnect(session + 1, delay)?;
             tokio::select! {
                 () = &mut shutdown => return Ok(()),
-                () = tokio::time::sleep(delay) => {}
+                () = sleep(delay) => {}
             }
+        }
+    }
+
+    /// Espera até a próxima discagem: a medida, ou o recuo; `None` quando não há como discar de novo.
+    fn redial_delay(&self, gaps: &mut Runtime, backoff: &mut Backoff) -> Option<Duration> {
+        match gaps.reconnect_delay(&self.plan) {
+            Some(delay) => Some(delay),
+            None => self.options.reconnect.then(|| backoff.take()),
         }
     }
 
@@ -394,7 +468,7 @@ impl Simulator {
                 let length = match self.plan.next_frame(&buffer) {
                     Frame::Incomplete => break,
                     Frame::Complete(length) => length,
-                    Frame::Unrecognized => buffer.len(),
+                    Frame::Unrecognized => self.plan.unrecognized_length(&buffer),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
                 self.handle_stream_message(session, state, runtime, stream, &message)
