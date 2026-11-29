@@ -259,7 +259,9 @@ pub(crate) fn chain(
     reference: usize,
 ) -> (Vec<Cut>, Vec<Disputed>) {
     let mut current: Vec<usize> = regions.iter().map(|region| region.start).collect();
-    let mut cuts = Vec::new();
+    let mut cuts: Vec<Cut> = Vec::new();
+    // Rejeitadas de todas as passadas: uma fronteira recusada antes de um corte fica antes do novo início e não volta.
+    let mut all_rejected: Vec<Disputed> = Vec::new();
     loop {
         let mut leading: HashMap<usize, usize> = HashMap::new();
         let mut delimited: HashMap<u8, usize> = HashMap::new();
@@ -280,7 +282,7 @@ pub(crate) fn chain(
             }
         }
         if covering == 0 {
-            return (cuts, Vec::new());
+            return finish_chain(cuts, all_rejected, reference);
         }
         let share = |count: usize| count as f64 / covering as f64;
         let mut options: Vec<(usize, u8, Cut)> = Vec::new(); // (distância na referência, preferência, corte)
@@ -344,14 +346,21 @@ pub(crate) fn chain(
             }
         }
         options.sort_by_key(|option| (option.0, option.1));
+        all_rejected.append(&mut rejected);
         let Some((_, _, cut)) = options.into_iter().next() else {
-            rejected.sort_by_key(|boundary| boundary.offset);
-            rejected.dedup_by_key(|disputed| disputed.offset);
-            return (cuts, rejected);
+            return finish_chain(cuts, all_rejected, reference);
         };
         current.clone_from(&cut.positions);
         cuts.push(cut);
     }
+}
+
+/// Fecha a cadeia: uma fronteira recusada numa passada e aceita noutra é corte, não disputa.
+fn finish_chain(cuts: Vec<Cut>, mut rejected: Vec<Disputed>, reference: usize) -> (Vec<Cut>, Vec<Disputed>) {
+    rejected.retain(|boundary| cuts.iter().all(|cut| cut.positions[reference] != boundary.offset));
+    rejected.sort_by_key(|boundary| boundary.offset);
+    rejected.dedup_by_key(|boundary| boundary.offset);
+    (cuts, rejected)
 }
 
 fn disputed_at(offset: usize, support: f64) -> Disputed {
@@ -556,5 +565,20 @@ mod tests {
         let (cuts, disputed) = chain(&messages, &bounds, &regions, 3);
         assert!(cuts.is_empty(), "{cuts:?}");
         assert!(disputed.iter().all(|entry| entry.support.is_some()));
+    }
+
+    #[test]
+    fn given_a_boundary_rejected_before_a_later_cut_when_chaining_then_it_is_still_disputed() {
+        let owned: Vec<Vec<u8>> = (0..10).map(|_| (0x10..0x1c).collect()).collect();
+        let messages: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+        // Todas as mensagens têm a fronteira 6 (corte aceito); só 7 de 10 têm a 2 (suporte 0,7, recusada).
+        let bounds: Vec<Vec<usize>> = (0..10)
+            .map(|index| if index < 7 { vec![2, 6] } else { vec![6] })
+            .collect();
+        let regions: Vec<Range<usize>> = owned.iter().map(|message| 1..message.len()).collect();
+        let (cuts, disputed) = chain(&messages, &bounds, &regions, 0);
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+        assert_eq!(cuts[0].positions[0], 6);
+        assert_eq!(disputed.iter().map(|entry| entry.offset).collect::<Vec<_>>(), vec![2]);
     }
 }

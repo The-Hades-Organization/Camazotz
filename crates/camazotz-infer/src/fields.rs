@@ -899,7 +899,7 @@ fn glue_by_direction(flows: &[Flow], types: &TypeAnalysis) -> HashMap<Direction,
 }
 
 /// Infere os campos de cada tipo. `analyses[i]` é a análise de `flows[i]`; `types` vem de `infer_types` sobre os
-/// mesmos fluxos. Usa o consenso entre alinhamento e `delta` (ver [`Segmenter`]).
+/// mesmos fluxos. Usa o segmentador `alignment`; o consenso e o `delta` entram por [`infer_fields_with`] (ver [`Segmenter`]).
 pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnalysis) -> FieldAnalysis {
     infer_fields_with(flows, analyses, types, Segmenter::default())
 }

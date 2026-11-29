@@ -84,8 +84,19 @@ fn owners(views: &[FieldView], len: usize) -> Vec<Option<usize>> {
 }
 
 /// Deslocamentos das fronteiras em disputa do tipo que caem dentro da mensagem (a fronteira no fim não separa nada).
-fn disputed_offsets(ty: Option<&MessageType>, len: usize) -> Vec<usize> {
-    ty.and_then(|ty| ty.segmentation.as_ref())
+/// O deslocamento é o da mensagem de referência: numa mensagem cujo layout resolvido difere do declarado (região de
+/// largura variável) ele não aponta para o mesmo byte, então nenhuma barra é desenhada.
+fn disputed_offsets(ty: Option<&MessageType>, views: &[FieldView], len: usize) -> Vec<usize> {
+    let same_layout = |ty: &MessageType| {
+        ty.fields.len() == views.len()
+            && ty
+                .fields
+                .iter()
+                .zip(views)
+                .all(|(field, view)| field.offset == view.start)
+    };
+    ty.filter(|ty| same_layout(ty))
+        .and_then(|ty| ty.segmentation.as_ref())
         .map(|segmentation| {
             segmentation
                 .disputed
@@ -102,7 +113,7 @@ fn disputed_offsets(ty: Option<&MessageType>, len: usize) -> Vec<usize> {
 pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selected: Option<usize>) -> String {
     let views = ty.map(|ty| field_views(ty, bytes)).unwrap_or_default();
     let owner = owners(&views, bytes.len());
-    let disputed = disputed_offsets(ty, bytes.len());
+    let disputed = disputed_offsets(ty, &views, bytes.len());
     let mut out = String::new();
     for (row, chunk) in bytes.chunks(ROW).enumerate() {
         let base = row * ROW;
@@ -288,6 +299,22 @@ mod tests {
         let plain = render_message(Some(&ty()), &[0x10, 0, 7], true, None);
         let marked = render_message(Some(&with_disputed(&[1])), &[0x10, 0, 7], true, None);
         assert_eq!(marked, plain.replacen("\x1b[0m ", "\x1b[0m|", 1));
+    }
+
+    #[test]
+    fn given_a_message_whose_variable_field_shifts_the_layout_when_rendered_then_no_bar_is_drawn() {
+        let mut ty = ty();
+        ty.fields = vec![
+            field("head", 0, 1, SemanticClass::Unknown),
+            field("name", 1, 2, SemanticClass::Unknown),
+            field("tail", 3, 1, SemanticClass::Unknown),
+        ];
+        ty.fields[1].delimiter = Some(0);
+        ty.segmentation = with_disputed(&[3]).segmentation;
+        let same_layout = render_message(Some(&ty), &[0x10, 0x61, 0x62, 0, 0x77], false, None);
+        assert!(same_layout.contains("62|00"), "{same_layout}");
+        let shifted = render_message(Some(&ty), &[0x10, 0x61, 0, 0x77, 0x78], false, None);
+        assert!(!shifted.contains('|'), "{shifted}");
     }
 
     #[test]
