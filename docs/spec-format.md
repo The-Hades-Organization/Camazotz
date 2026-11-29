@@ -179,6 +179,20 @@ Optional top-level array `actions`, absent when the recording has no action mark
 
 It only records where a type came from; the simulator does not read it. `infer --label <action>` builds the specification from one action, so every entry then lists that action alone. See [labels.md](labels.md).
 
+## Overrides
+
+Optional top-level array `overrides`, absent when nobody adjusted the inference. Each entry is a change a person made to a field, saved by `camazotz review` and reapplied by `camazotz infer` over a fresh inference, so a reanalysis keeps the work. A field is named by a stable key, never by its generated name, which changes between inferences.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `by` | `offset`, `token`, `json_path` | How the field is found: `offset` (the field that starts at byte `offset` of the reference message), `token` (position `index` in the field list of a delimited text type) or `json_path` (`path` of a JSON body field) |
+| `op` | `rename`, `set_class`, `resize`, `merge`, `split`, `set_json_class` | The change |
+
+Operation keys: `rename` takes `name` (unique in the type); `set_class` takes `semantics` and, for classes that have one, `rule`; `resize` takes `width` (moves the border with the next field); `merge` joins the field with the next; `split` takes `at` (bytes kept in the first part); `set_json_class` takes `semantics`. Resize, merge and split work on fixed-width fields only. Overrides apply in list order, each over the layout the previous one left. A reclassified field gets confidence 1.
+
+An override that matches nothing in the new inference (the type or field is gone) is reported as a warning and stays in the list. Validation checks only the shape of each entry.
+
 ## Fidelity record
 
 | Key | Values |
