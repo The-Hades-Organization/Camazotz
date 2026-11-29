@@ -5,12 +5,12 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant as StdInstant};
 
-use camazotz_spec::Direction;
 use tokio::time::Instant;
 
 use crate::fidelity::{Level, RhythmNote, Tally};
 use crate::fidelity_measure::MeasureOptions;
 use crate::plan::Plan;
+use crate::plan::{Reply as PlanReply, SessionState};
 use crate::recording::Recording;
 use crate::schedule::Runtime;
 use crate::timing::TimingMode;
@@ -43,63 +43,90 @@ fn pace_ms(times: &[Duration]) -> Option<f64> {
     }
 }
 
-/// Roda o plano e a agenda em tempo virtual sobre os pedidos gravados e devolve o que o simulador mandou sozinho.
-fn simulate(plan: &Plan, recording: &Recording, options: MeasureOptions) -> Vec<Unprompted> {
-    let begin = StdInstant::now();
-    let runtime_begin = Instant::from_std(begin);
-    let mut runtime = Runtime::new(plan, TimingMode::Recorded, options.seed, runtime_begin, &[]);
-    let mut state = if runtime.drives_periodic() {
-        plan.new_session_scheduled()
-    } else {
-        plan.new_session()
-    };
-    plan.begin(&mut state, begin);
-    let mut sent = Vec::new();
-    let mut steps = 0usize;
-    let mut elapsed = Duration::ZERO;
-    let mut pump = |state: &mut _, runtime: &mut Runtime, until: Duration, sent: &mut Vec<Unprompted>| {
-        let limit = begin + until;
+/// A sessão simulada em tempo virtual: o plano e a agenda do simulador, sem soquete e sem dormir. Os pedidos entram
+/// nos instantes em que foram gravados e as mensagens espontâneas vencidas até então saem antes deles, como na sessão
+/// real (elas também movem a máquina de estados).
+pub(crate) struct Driver<'a> {
+    plan: &'a Plan,
+    runtime: Runtime,
+    state: SessionState,
+    begin: StdInstant,
+    steps: usize,
+    sent: Vec<Unprompted>,
+}
+
+impl<'a> Driver<'a> {
+    pub(crate) fn new(plan: &'a Plan, options: MeasureOptions) -> Self {
+        let begin = StdInstant::now();
+        let runtime = Runtime::new(plan, TimingMode::Recorded, options.seed, Instant::from_std(begin), &[]);
+        let mut state = if runtime.drives_periodic() {
+            plan.new_session_scheduled()
+        } else {
+            plan.new_session()
+        };
+        plan.begin(&mut state, begin);
+        Self {
+            plan,
+            runtime,
+            state,
+            begin,
+            steps: 0,
+            sent: Vec::new(),
+        }
+    }
+
+    /// Faz vencer, em ordem, tudo o que está devido até `until` (desde o início da gravação).
+    fn advance(&mut self, until: Duration) {
+        let limit = self.begin + until;
         loop {
-            steps += 1;
-            let recorded = plan.next_initiative_at(state);
-            let periodic = runtime.next_at().map(Instant::into_std);
+            self.steps += 1;
+            let recorded = self.plan.next_initiative_at(&self.state);
+            let periodic = self.runtime.next_at().map(Instant::into_std);
             let Some(next) = [recorded, periodic].into_iter().flatten().min() else {
                 break;
             };
-            if next > limit || steps > MAX_STEPS {
+            if next > limit || self.steps > MAX_STEPS {
                 break;
             }
-            let at = next.saturating_duration_since(begin);
-            for item in plan.due_initiatives(state, next) {
-                sent.push(Unprompted {
+            let at = next.saturating_duration_since(self.begin);
+            for item in self.plan.due_initiatives(&mut self.state, next) {
+                self.sent.push(Unprompted {
                     type_id: item.response.type_id,
                     at,
                 });
             }
-            for item in runtime.due(plan, state, &[], Instant::from_std(next)) {
-                sent.push(Unprompted {
+            for item in self
+                .runtime
+                .due(self.plan, &mut self.state, &[], Instant::from_std(next))
+            {
+                self.sent.push(Unprompted {
                     type_id: item.response.type_id,
                     at,
                 });
             }
         }
-    };
-    for (index, message) in recording.messages().iter().enumerate() {
-        elapsed += recording.delay_before(index);
-        if message.direction != Direction::ClientToDevice {
-            continue;
-        }
-        pump(&mut state, &mut runtime, elapsed, &mut sent);
-        plan.note_request(&mut state, begin + elapsed);
-        plan.respond(&mut state, &message.bytes);
     }
-    pump(&mut state, &mut runtime, elapsed, &mut sent);
-    sent
+
+    /// Entrega um pedido no instante `at` e devolve a resposta do plano.
+    pub(crate) fn request(&mut self, at: Duration, bytes: &[u8]) -> PlanReply {
+        self.advance(at);
+        let reply = self.plan.respond(&mut self.state, bytes);
+        if reply.request_type.is_some() {
+            self.plan.note_request(&mut self.state, self.begin + at);
+        }
+        reply
+    }
+
+    /// Encerra no fim da gravação e devolve o que o simulador mandou sem pedido.
+    pub(crate) fn finish(mut self, at: Duration) -> Vec<Unprompted> {
+        self.advance(at);
+        self.sent
+    }
 }
 
 /// Mede o ritmo das mensagens espontâneas gravadas contra o do simulador e registra o N4 em `tally`.
 pub(crate) fn measure_rhythm(
-    plan: &Plan,
+    simulated: Vec<Unprompted>,
     recording: &Recording,
     recorded: &[Unprompted],
     options: MeasureOptions,
@@ -117,11 +144,7 @@ pub(crate) fn measure_rhythm(
         notes.push("N4 not measured: the recording has no timestamps".to_string());
         return Vec::new();
     }
-    let simulated = by_type(
-        simulate(plan, recording, options)
-            .into_iter()
-            .map(|item| (item.type_id, item.at)),
-    );
+    let simulated = by_type(simulated.into_iter().map(|item| (item.type_id, item.at)));
     let recorded = by_type(recorded.iter().map(|item| (item.type_id.clone(), item.at)));
     let tolerance = options.tolerance;
     let mut types: Vec<&String> = recorded.keys().chain(simulated.keys()).collect();

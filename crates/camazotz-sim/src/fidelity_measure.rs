@@ -13,7 +13,7 @@ use crate::data_plan::DataPlan;
 use crate::diff_compare::{Comparer, Divergence};
 use crate::error::SimError;
 use crate::fidelity::{FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
-use crate::fidelity_rhythm::{Unprompted, measure_rhythm};
+use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
 use crate::matcher::classify;
 use crate::plan::Plan;
 use crate::recording::Recording;
@@ -42,6 +42,8 @@ impl Default for MeasureOptions {
 
 /// Um pedido gravado e a resposta que o dispositivo deu a ele.
 struct Exchange {
+    /// Instante do pedido desde o início da gravação.
+    at: Duration,
     request: Vec<u8>,
     response: Option<Vec<u8>>,
 }
@@ -55,6 +57,7 @@ fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
         elapsed += recording.delay_before(index);
         if message.direction == Direction::ClientToDevice {
             exchanges.push(Exchange {
+                at: elapsed,
                 request: message.bytes.clone(),
                 response: None,
             });
@@ -73,6 +76,13 @@ fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
         }
     }
     (exchanges, unprompted)
+}
+
+/// Duração da gravação.
+fn total_time(recording: &Recording) -> Duration {
+    (0..recording.messages().len())
+        .map(|index| recording.delay_before(index))
+        .sum()
 }
 
 fn reason_text(reason: FallbackReason) -> String {
@@ -95,14 +105,14 @@ pub fn measure_simulator(
     let (exchanges, unprompted) = split(spec, recording);
     let data = DataPlan::build(spec);
     let mut tally = Tally::default();
-    let mut comparer = Comparer::new(spec);
-    let mut state = plan.new_session();
+    let mut comparer = Comparer::new(spec).skipping_timestamps();
+    let mut driver = Driver::new(&plan, options);
     let mut deviations = Vec::new();
     let mut divergences: Vec<Divergence> = Vec::new();
     let mut fallbacks: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut written: BTreeSet<String> = BTreeSet::new();
     for (index, exchange) in exchanges.iter().enumerate() {
-        let reply = plan.respond(&mut state, &exchange.request);
+        let reply = driver.request(exchange.at, &exchange.request);
         let name = reply.request_type.clone().unwrap_or_else(|| UNMATCHED_TYPE.to_string());
         let simulated = reply.response.as_ref().map(|response| response.bytes.as_slice());
         let comparison = comparer.compare(index, Some(&exchange.request), exchange.response.as_deref(), simulated);
@@ -149,7 +159,14 @@ pub fn measure_simulator(
         }
     }
     let mut notes = Vec::new();
-    let rhythm = measure_rhythm(&plan, recording, &unprompted, options, &mut tally, &mut notes);
+    let rhythm = measure_rhythm(
+        driver.finish(total_time(recording)),
+        recording,
+        &unprompted,
+        options,
+        &mut tally,
+        &mut notes,
+    );
     if spec.states.is_none() {
         notes.push("N2 not measured: the specification has no state machine".to_string());
     }
