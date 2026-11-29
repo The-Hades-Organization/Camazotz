@@ -5,7 +5,7 @@ use camazotz_spec::{Direction, Spec};
 use serde::Serialize;
 
 use crate::diff::percent;
-use crate::diff_rules::{CounterTracker, RuleViolation, match_type, rule_violations, to_hex};
+use crate::diff_rules::{CounterTracker, MESSAGE_FIELD, RuleViolation, match_type, rule_violations, to_hex};
 
 /// Bytes mostrados de uma mensagem não explicada; o resto fica só no tamanho.
 const PREVIEW_BYTES: usize = 32;
@@ -81,6 +81,18 @@ impl CoverageReport {
     }
 }
 
+/// Violações das regras dos campos, medidas no layout desta mensagem: campos de largura variável mudam o lugar dos
+/// seguintes, e uma mensagem que não cabe nos campos do tipo é uma violação.
+fn layout_violations(message_type: &MessageType, bytes: &[u8], counters: &mut CounterTracker) -> Vec<RuleViolation> {
+    match message_type.resolved(bytes) {
+        Some(resolved) => rule_violations(&resolved, bytes, counters),
+        None => vec![RuleViolation {
+            field: MESSAGE_FIELD.to_string(),
+            reason: "message does not fit the field layout of the type".to_string(),
+        }],
+    }
+}
+
 /// Mede quantas mensagens da captura a especificação explica. Os contadores são seguidos na ordem da captura.
 pub fn measure_coverage(spec: &Spec, messages: &[CapturedMessage]) -> CoverageReport {
     let mut counters = CounterTracker::default();
@@ -90,7 +102,7 @@ pub fn measure_coverage(spec: &Spec, messages: &[CapturedMessage]) -> CoverageRe
         let reason = match match_type(spec, message.direction, None, &message.bytes) {
             None => Some(UnexplainedReason::NoMatchingType),
             Some(message_type) => {
-                let violations = rule_violations(message_type, &message.bytes, &mut counters);
+                let violations = layout_violations(message_type, &message.bytes, &mut counters);
                 if violations.is_empty() {
                     match by_type.iter_mut().find(|entry| entry.message_type == message_type.id) {
                         Some(entry) => entry.messages += 1,
