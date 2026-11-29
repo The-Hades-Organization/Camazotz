@@ -20,6 +20,7 @@ mod detect_constant;
 mod detect_counter;
 mod detect_echo;
 mod detect_enumeration;
+mod detect_session;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;

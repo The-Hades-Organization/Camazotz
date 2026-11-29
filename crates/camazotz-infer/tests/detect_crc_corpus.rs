@@ -7,7 +7,7 @@ use camazotz_capture::{Capture, DeviceRole, Options};
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Flow, infer_spec};
 use camazotz_spec::{
     ChecksumAlgorithm, ChecksumPosition, CrcParams, DeviceRole as SpecRole, Endianness, FieldRule, Protocol,
-    SemanticClass, Spec, Transport,
+    SemanticClass, SessionIdRule, SessionOrigin, Spec, Transport,
 };
 
 fn build(name: &str, transport: Transport, port: u16) -> Spec {
@@ -87,12 +87,44 @@ fn given_the_other_corpus_protocols_when_inferring_then_no_field_is_a_checksum_o
             for field in &message.fields {
                 assert!(
                     !matches!(field.semantics, SemanticClass::Checksum | SemanticClass::SessionId),
-                    "{} {}: {:?} inventado",
+                    "{} {}: {:?} inventado em {} +{} ({}): {:?}",
                     spec.protocol.name,
                     message.id,
-                    field.semantics
+                    field.semantics,
+                    field.name,
+                    field.offset,
+                    field.width,
+                    field.evidence
                 );
             }
         }
     }
+}
+
+#[test]
+fn given_the_crcframe_corpus_when_inferring_then_the_session_id_is_assigned_by_the_device() {
+    let spec = crcframe();
+    let mut seen = 0;
+    for message in &spec.messages {
+        // O pedido de hello leva o id zero, igual em todas as mensagens: constante.
+        if message.id == "to_device.op_0x01" {
+            continue;
+        }
+        let field = message
+            .fields
+            .iter()
+            .find(|field| field.offset == 2 && field.width == 4)
+            .unwrap_or_else(|| panic!("{}: campo do id de sessão ausente", message.id));
+        assert_eq!(field.semantics, SemanticClass::SessionId, "{}", message.id);
+        assert_eq!(
+            field.rule,
+            Some(FieldRule::SessionId(SessionIdRule {
+                origin: SessionOrigin::Device
+            })),
+            "{}",
+            message.id
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 7);
 }
