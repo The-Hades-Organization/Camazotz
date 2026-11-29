@@ -103,7 +103,9 @@ fn dns_pairs_every_response_and_reaches_the_floors() {
 fn mqtt_reaches_the_n1_and_n2_floors_with_the_unpaired_exchanges_declared() {
     assert_floor("mqtt", N1_FLOOR_PERCENT);
     let (spec, capture) = infer("mqtt");
-    let (_, json) = report(&spec, &capture, &[]);
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["unclassified"].as_u64(), Some(0), "{json}");
     let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
     let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
     let applicable = json["total"]["n1"]["applicable"]

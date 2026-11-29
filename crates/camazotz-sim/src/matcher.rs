@@ -118,6 +118,10 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
             continue;
         }
         let score = constants_matching(message, bytes);
+        // O opcode sozinho não basta num tipo que declara constantes: se nenhuma confere, é um pedido malformado.
+        if score == 0 && constants(message).next().is_some() {
+            continue;
+        }
         if by_opcode.is_none_or(|(_, current)| score > current) {
             by_opcode = Some((index, score));
         }
@@ -204,6 +208,38 @@ mod tests {
         assert!(matches(&ty, &[0, 0xaa, 0x01, 0x02, 0x03]));
         assert!(!matches(&ty, &[0, 0xab, 0xbb, 0xcc, 0xdd]));
         assert_eq!(signature_len(&ty), 2);
+    }
+
+    /// Tipo com opcode no byte 0, uma região sem campo (nome de tamanho variável) e uma constante depois dela.
+    fn type_with_a_gap(id: &str, opcode_value: u64) -> MessageType {
+        message(
+            id,
+            Some(opcode(0, 1, None, opcode_value)),
+            vec![constant(0, &[opcode_value as u8]), constant(8, &[0xee])],
+        )
+    }
+
+    #[test]
+    fn a_constant_after_a_gap_between_fields_is_not_compared() {
+        let ty = type_with_a_gap("a", 0x10);
+        // A constante gravada no offset 8 não vale para uma mensagem em que o nome tem outro tamanho.
+        assert!(matches(&ty, &[0x10, 1, 2, 3, 0xee]));
+    }
+
+    #[test]
+    fn classify_picks_the_type_whose_opcode_and_constants_match_across_a_gap() {
+        let types = vec![type_with_a_gap("a", 0x10), type_with_a_gap("b", 0x20)];
+        assert_eq!(classify(&types, Direction::ClientToDevice, &[0x20, 9, 9]), Some(1));
+    }
+
+    #[test]
+    fn classify_does_not_accept_an_opcode_alone_when_no_declared_constant_matches() {
+        let ty = message(
+            "a",
+            Some(opcode(0, 1, None, 0x10)),
+            vec![constant(1, &[0x02]), constant(2, &[0x03])],
+        );
+        assert_eq!(classify(&[ty], Direction::ClientToDevice, &[0x10, 0x09, 0x09]), None);
     }
 
     #[test]

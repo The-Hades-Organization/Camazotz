@@ -22,12 +22,13 @@ fn given_the_mqtt_corpus_then_acknowledgements_are_paired_and_not_initiative() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let spec: Value = serde_json::from_slice(&std::fs::read(&spec_path).expect("read the spec")).expect("valid JSON");
     let messages = spec["messages"].as_array().expect("messages");
-    // CONNACK (0x20), SUBACK (0x90), PUBACK (0x40) e PINGRESP (0xd0) respondem ao pedido anterior.
+    // CONNACK (0x20), SUBACK (0x90), PUBACK (0x40) e PINGRESP (0xd0) respondem ao pedido anterior. O opcode guarda os
+    // bits de flag: o SUBSCRIBE é 0x82 e o PUBACK responde ao PUBLISH de QoS 1 (0x32), não ao de QoS 0 (0x30).
     let expected = [
         ("from_device.op_0x20", "to_device.op_0x10"),
-        ("from_device.op_0x90", "to_device.op_0x80"),
+        ("from_device.op_0x90", "to_device.op_0x82"),
         ("from_device.op_0xd0", "to_device.op_0xc0"),
-        ("from_device.op_0x40", "to_device.op_0x30"),
+        ("from_device.op_0x40", "to_device.op_0x32"),
     ];
     for (id, request) in expected {
         let message = messages
