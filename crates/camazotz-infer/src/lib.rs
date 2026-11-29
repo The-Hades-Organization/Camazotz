@@ -28,6 +28,7 @@ mod detect_session;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;
+mod detect_tlv;
 mod detect_variants;
 mod detect_volatile;
 mod entropy;
