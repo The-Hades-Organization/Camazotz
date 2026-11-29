@@ -318,6 +318,8 @@ fn split_clean(range: Range<usize>, columns: &[Column]) -> Vec<Piece> {
 }
 
 /// Passa os zeros constantes vizinhos de uma peça variável para ela quando completam um número em posição natural.
+// `usize::is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88: sem a supressão o job msrv não compila.
+#[allow(clippy::manual_is_multiple_of)]
 fn absorb_zeros(pieces: &mut Vec<Piece>, columns: &[Column]) {
     for index in 0..pieces.len() {
         if pieces[index].kind != Kind::Variable {
@@ -334,7 +336,7 @@ fn absorb_zeros(pieces: &mut Vec<Piece>, columns: &[Column]) {
             && pieces[index - 1].kind == Kind::Constant
             && pieces[index - 1].range.len() >= missing
             && range.end >= width
-            && (range.end - width).is_multiple_of(width)
+            && (range.end - width) % width == 0
             && (range.end - width..range.start).all(|column| is_zero_column(columns, column))
             && pieces[index - 1].range.end == range.start
         {
@@ -353,7 +355,7 @@ fn absorb_zeros(pieces: &mut Vec<Piece>, columns: &[Column]) {
             && index + 1 < pieces.len()
             && pieces[index + 1].kind == Kind::Constant
             && pieces[index + 1].range.len() >= missing
-            && range.start.is_multiple_of(width)
+            && range.start % width == 0
             && (range.end..range.start + width).all(|column| is_zero_column(columns, column))
         {
             let new_end = range.start + width;
@@ -388,7 +390,7 @@ struct KnownField {
     range: Range<usize>,
     endianness: Endianness,
     note: String,
-    /// Campo de tamanho do enquadramento: pode ser lido mais estreito (ver `trim_leading_zeros`).
+    /// Campo de tamanho do enquadramento: pode ser lido mais estreito (ver `trim_high_zeros`).
     framing: bool,
 }
 
@@ -430,16 +432,18 @@ fn known_fields(kind: &InferredType, framing: &Framing, width: usize) -> Vec<Kno
     kept
 }
 
-/// O enquadramento lê o campo de tamanho o mais largo possível (decisão do projeto); aqui os zeros constantes à
-/// esquerda saem dele, até a menor largura numérica que guarda os bytes restantes. Os bytes retirados viram campo
-/// próprio e a leitura larga fica na evidência como equivalente.
-fn trim_leading_zeros(known: &mut [KnownField], columns: &[Column]) {
+/// O enquadramento lê o campo de tamanho o mais largo possível (decisão do projeto); aqui os zeros constantes do byte
+/// alto saem dele (à esquerda em big-endian, à direita em little-endian), até a menor largura numérica que guarda os
+/// bytes restantes. Os bytes retirados viram campo próprio e a leitura larga fica na evidência como equivalente.
+fn trim_high_zeros(known: &mut [KnownField], columns: &[Column]) {
     for field in known.iter_mut().filter(|field| field.framing) {
-        let zeros = field
-            .range
-            .clone()
-            .take_while(|column| is_zero_column(columns, *column))
-            .count();
+        let little = field.endianness == Endianness::Little;
+        let is_zero = |column: &usize| is_zero_column(columns, *column);
+        let zeros = if little {
+            field.range.clone().rev().take_while(is_zero).count()
+        } else {
+            field.range.clone().take_while(is_zero).count()
+        };
         let remaining = field.range.len() - zeros;
         let Some(width) = NUMERIC_WIDTHS
             .iter()
@@ -452,9 +456,13 @@ fn trim_leading_zeros(known: &mut [KnownField], columns: &[Column]) {
             continue;
         }
         let wide = field.range.clone();
-        field.range.start = wide.end - width;
+        if little {
+            field.range.end = wide.start + width;
+        } else {
+            field.range.start = wide.end - width;
+        }
         field.note = format!(
-            "length field found by the framing stage; its equivalent {}-byte reading at bytes {}..{} has the same values, the {} constant zero byte(s) before it are a field of their own",
+            "length field found by the framing stage; its equivalent {}-byte reading at bytes {}..{} has the same values, the {} constant zero byte(s) beside it are a field of their own",
             wide.len(),
             wide.start,
             wide.end,
@@ -510,7 +518,7 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFi
     let width = alignment.width();
     let count_confidence = confidence_from_count(bytes.len());
     let mut known = known_fields(kind, framing, width);
-    trim_leading_zeros(&mut known, &columns);
+    trim_high_zeros(&mut known, &columns);
     let regions = if sizes_differ {
         align::unstable_regions(&alignment, MERGE_GAP_COLUMNS)
     } else {
@@ -623,6 +631,14 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
     let mut result = FieldAnalysis::default();
     for kind in &types.types {
         let Some(first) = kind.messages.first() else {
+            // Mantém a ordem de `TypeAnalysis::types`: tipo sem mensagens sai sem campos.
+            result.types.push(TypeFields {
+                type_id: kind.id.clone(),
+                fields: Vec::new(),
+                members: Vec::new(),
+                aligned: false,
+                starts: Vec::new(),
+            });
             continue;
         };
         let framing = &analyses[types.messages[*first].flow].framing.framing;
@@ -642,7 +658,8 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
                 &flows[message.flow].data[message.range.clone()]
             })
             .collect();
-        if bytes.iter().any(|message| message.len() > align::MAX_ALIGN_BYTES) {
+        let sizes_differ = bytes.iter().any(|message| message.len() != bytes[0].len());
+        if sizes_differ && bytes.iter().any(|message| message.len() > align::MAX_ALIGN_BYTES) {
             result.warnings.push(format!(
                 "type {}: bytes after the first {} of each message were not analysed",
                 kind.id,
