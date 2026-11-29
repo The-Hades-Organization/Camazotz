@@ -21,6 +21,13 @@ pub fn framing(framing: &Framing) -> String {
                 length.digits, length.trailer
             )
         }
+        Framing::HeaderBlock(block) => match &block.length_header {
+            Some(name) => format!(
+                "header block ending at an empty line, body sized by the `{}` header",
+                String::from_utf8_lossy(name)
+            ),
+            None => "header block ending at an empty line, no body".to_string(),
+        },
         Framing::FixedSize { size } => format!("fixed size, {size} bytes"),
         Framing::None => "none detected".to_string(),
         Framing::LengthPrefix(prefix) => {

@@ -35,6 +35,7 @@ mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
+mod framing_header;
 mod fsm;
 mod json_detect;
 mod json_fields;
@@ -60,13 +61,17 @@ pub use detect::{
 };
 pub use detect_checksum::ChecksumFinding;
 pub use detect_sensitive::{detect_sensitive, mark_sensitive};
-pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
+pub use entropy::{
+    EntropySpan, POOLED_MIN_BYTES, RELATIVE_THRESHOLD, WINDOW_BYTES, expected_uniform_entropy, find_high_entropy,
+    shannon_entropy,
+};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
-    AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
+    AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use framing_header::with_framing;
 pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use json_fields::infer_json_bodies;
 pub use message_types::{
@@ -76,5 +81,8 @@ pub use opcode::OpcodeField;
 pub use overrides::{OverrideError, OverrideWarning, apply_override, apply_overrides};
 pub use pairing::PairingMethod;
 pub use selector::with_selectors;
-pub use spec_build::{build_spec, build_spec_with_states, infer_spec, with_json_bodies, with_overrides, with_timing};
+pub use spec_build::{
+    InitiativeEvidence, build_spec, build_spec_with_evidence, build_spec_with_states, infer_spec, with_json_bodies,
+    with_overrides, with_timing,
+};
 pub use timing::{MIN_INTERVAL_SAMPLES, SessionClose, infer_timing};

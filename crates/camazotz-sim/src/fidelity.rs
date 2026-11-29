@@ -174,6 +174,11 @@ pub struct FidelityReport {
     pub mode: Mode,
     /// Pedidos enviados (trocas).
     pub exchanges: usize,
+    /// Trocas sem resposta gravada a que o simulador também não respondeu: não há o que comparar, então ficam fora do
+    /// denominador de N0 e N1 em vez de contar como acerto.
+    pub unpaired: usize,
+    /// Trocas cujo pedido nenhum tipo da especificação explica: contam como falha em N0 e N1.
+    pub unclassified: usize,
     pub total: Levels,
     pub by_type: Vec<TypeFidelity>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -217,6 +222,22 @@ impl FidelityReport {
             .reduce(f64::min)
     }
 
+    /// Nenhum nível se aplicou a nada: não há o que dizer sobre a fidelidade.
+    pub fn nothing_measured(&self) -> bool {
+        Level::ALL.iter().all(|level| self.total.get(*level).applicable == 0)
+    }
+
+    /// Nenhuma troca de pedido e resposta foi medida (N0 e N1 não se aplicaram).
+    pub fn no_exchange_measured(&self) -> bool {
+        self.total.n0.applicable == 0 && self.total.n1.applicable == 0
+    }
+
+    /// Por que o nível não foi medido, quando o relatório diz.
+    fn not_measured_reason(&self, level: Level) -> Option<&str> {
+        let prefix = format!("{} not measured: ", level.label());
+        self.notes.iter().find_map(|note| note.strip_prefix(prefix.as_str()))
+    }
+
     /// Algum nível do total caiu em relação à execução anterior.
     pub fn regressed(&self) -> bool {
         self.comparison
@@ -231,7 +252,28 @@ impl FidelityReport {
             Mode::Simulator => "simulator against the recording",
             Mode::Targets => "reference against candidate target",
         };
-        let _ = writeln!(out, "# Fidelity report\n\n{} exchange(s), {source}.\n", self.exchanges);
+        let _ = writeln!(out, "# Fidelity report\n\n{} exchange(s), {source}.", self.exchanges);
+        if self.no_exchange_measured() {
+            let _ = writeln!(
+                out,
+                "\nWarning: no request/response exchange was measured, so N0 and N1 say nothing about this case."
+            );
+        }
+        if self.unclassified > 0 {
+            let _ = writeln!(
+                out,
+                "\n{} exchange(s) had no message type and count as failed in N0 and N1.",
+                self.unclassified
+            );
+        }
+        if self.unpaired > 0 {
+            let _ = writeln!(
+                out,
+                "\n{} exchange(s) had no recorded response and no simulated one; they are left out of N0 and N1.",
+                self.unpaired
+            );
+        }
+        out.push('\n');
         let _ = writeln!(
             out,
             "## By level\n\n| Level | Check | Passed | Share |\n|---|---|---|---|"
@@ -243,7 +285,7 @@ impl FidelityReport {
                 level.label(),
                 level.describes(),
                 counts(self.total.get(level)),
-                percent_text(self.total.get(level).percent)
+                self.share_text(level)
             );
         }
         if !self.by_type.is_empty() {
@@ -256,14 +298,39 @@ impl FidelityReport {
                 let _ = writeln!(out, "| {} | {} |", entry.message_type, cells.join(" | "));
             }
         }
-        if let Some(keyed) = &self.request_keyed {
-            keyed.write_markdown(&mut out);
+        match &self.request_keyed {
+            Some(keyed) => keyed.write_markdown(&mut out),
+            None => {
+                let reason = self.not_measured_reason_keyed();
+                let _ = writeln!(
+                    out,
+                    "\n## Response for the right request (`request_keyed`)\n\nNot measured: {reason}."
+                );
+            }
         }
         self.write_details(&mut out);
         if let Some(comparison) = &self.comparison {
             comparison.write_markdown(&mut out);
         }
         out
+    }
+
+    /// A fatia de um nível; o que não se mediu diz "not measured" e o motivo, em vez de um "n/a" mudo.
+    fn share_text(&self, level: Level) -> String {
+        match self.total.get(level).percent {
+            Some(percent) => format!("{percent:.1}%"),
+            None => format!(
+                "not measured ({})",
+                self.not_measured_reason(level).unwrap_or("nothing to compare")
+            ),
+        }
+    }
+
+    fn not_measured_reason_keyed(&self) -> &str {
+        self.notes
+            .iter()
+            .find_map(|note| note.strip_prefix("request_keyed not measured: "))
+            .unwrap_or("nothing to compare")
     }
 
     fn write_details(&self, out: &mut String) {
@@ -383,6 +450,19 @@ fn cell(score: Score) -> String {
 pub(crate) struct Tally {
     by_type: BTreeMap<String, Levels>,
     total: Levels,
+    unpaired: usize,
+    unclassified: usize,
+}
+
+/// O que a comparação de uma troca diz sobre N0 e N1.
+pub(crate) struct ExchangeOutcome<'a> {
+    pub(crate) message_type: &'a str,
+    /// Algum tipo da especificação explica o pedido.
+    pub(crate) classified: bool,
+    /// Nem a gravação nem o candidato responderam.
+    pub(crate) both_silent: bool,
+    pub(crate) identical: bool,
+    pub(crate) equivalent: bool,
 }
 
 impl Tally {
@@ -398,6 +478,30 @@ impl Tally {
 
     pub(crate) fn record(&mut self, message_type: &str, level: Level, passed: bool) {
         self.add(message_type, level, 1, usize::from(passed));
+    }
+
+    /// Registra N0 e N1 de uma troca. Pedido sem tipo falha nos dois (sem tipo não há comparação campo a campo, e a
+    /// igualdade de bytes por replay não prova o que o nível promete); troca em que ninguém respondeu não tem o que
+    /// comparar e sai do denominador, contada à parte.
+    pub(crate) fn record_exchange(&mut self, outcome: &ExchangeOutcome) {
+        let name = outcome.message_type;
+        if outcome.both_silent {
+            self.unpaired += 1;
+            return;
+        }
+        if !outcome.classified {
+            self.unclassified += 1;
+            self.record(name, Level::N0, false);
+            self.record(name, Level::N1, false);
+            return;
+        }
+        self.record(name, Level::N0, outcome.identical);
+        self.record(name, Level::N1, outcome.identical || outcome.equivalent);
+    }
+
+    /// Trocas fora do denominador por falta de resposta, e trocas sem tipo contadas como falha.
+    pub(crate) fn exchange_counts(&self) -> (usize, usize) {
+        (self.unpaired, self.unclassified)
     }
 
     pub(crate) fn finish(self) -> (Levels, Vec<TypeFidelity>) {
@@ -639,6 +743,8 @@ mod tests {
         FidelityReport {
             mode: Mode::Simulator,
             exchanges: 0,
+            unpaired: 0,
+            unclassified: 0,
             total,
             by_type,
             state_deviations: Vec::new(),

@@ -160,6 +160,17 @@ pub async fn run(args: &FidelityArgs) -> Result<(), CliError> {
     } else {
         print!("{}", report.to_markdown());
     }
+    // Zero trocas medidas é aviso; nenhum nível medido é erro com código próprio, para o script não tomar o vazio por
+    // fidelidade perfeita.
+    if report.no_exchange_measured() {
+        eprintln!("warning: no request/response exchange was measured; N0 and N1 say nothing about this capture");
+    }
+    if report.nothing_measured() {
+        return Err(CliError::nothing_to_do(
+            "nothing was measured: no level applied to this capture (does it hold client requests with recorded \
+             responses, and does the specification describe them?)",
+        ));
+    }
     if args.fail_on_regression && report.regressed() {
         return Err(CliError::check_failed("a fidelity level fell against the baseline"));
     }

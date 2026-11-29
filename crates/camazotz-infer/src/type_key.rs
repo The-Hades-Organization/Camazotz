@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::SessionId;
+use camazotz_spec::TypeKey;
 
 use crate::framing::confidence_from_count;
 
@@ -17,8 +18,16 @@ pub(crate) const HEADER_REACH: usize = 128;
 /// Quantos tokens do cabeçalho são candidatos.
 pub(crate) const MAX_TOKENS: usize = 16;
 
-/// Separadores testados, em ordem de preferência: o NUL de cabeçalhos híbridos, o espaço e a barra.
-pub(crate) const SEPARATORS: [u8; 3] = [0x00, b' ', b'/'];
+/// Aspas: dividem um objeto JSON em tokens em que a chave e o valor de cada campo ficam em posições fixas
+/// (`{"id":7,"method":"x"}` dá `{`, `id`, `:7,`, `method`, `:`, `x`...), então o valor de um campo de método é um token.
+pub(crate) const JSON_QUOTE: u8 = b'"';
+
+/// Separadores testados, em ordem de preferência: o NUL de cabeçalhos híbridos, o espaço e a barra, e por último as
+/// aspas do JSON. Texto que é um objeto JSON por mensagem testa as aspas primeiro (ver `separator_order`).
+pub(crate) const SEPARATORS: [u8; 4] = [0x00, b' ', b'/', JSON_QUOTE];
+
+/// Fração mínima das mensagens que abrem um objeto JSON para as aspas virarem o separador preferido.
+const MIN_JSON_SHARE: f32 = 0.9;
 
 /// Mínimo de mensagens do sentido para procurar a chave: abaixo disso qualquer token parece recorrente.
 pub(crate) const MIN_MESSAGES: usize = 6;
@@ -146,15 +155,24 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
     if messages.len() < MIN_MESSAGES || messages.len() != sessions.len() {
         return None;
     }
-    if let Some(proposal) = preferred.and_then(|field| evaluate(field, messages, sessions)) {
-        return Some(proposal);
-    }
     // Vale o primeiro separador que tem algum token válido (o tipo vem antes do corpo, e um token do corpo com poucos
     // valores não desbanca o caminho do recurso). Dentro dele, o token que mais separa as mensagens: um endereço do
     // cliente com duas formas (`a.b.c.d:porta` e `::ffff:a.b.c.d:porta`) também tem poucos valores recorrentes, mas
     // separa menos que o caminho do recurso. Token só de dígitos (tamanho, contador) só vale se não houver outro: ele
     // tem muitos valores sem nomear nada. Empate fica com o token mais cedo.
-    SEPARATORS.into_iter().find_map(|separator| {
+    let order = separator_order(messages);
+    // Em JSON os campos de controle (método, resultado) abrem o objeto e o corpo vem depois: vale o token mais cedo,
+    // não o de mais valores (que seria um campo do corpo). E a posição do pedido não vale para a resposta: o pedido
+    // traz o método e a resposta traz o resultado, em posições e com chaves diferentes, e o token do pedido cairia num
+    // campo do corpo da resposta.
+    let earliest = order[0] == JSON_QUOTE;
+    if let Some(proposal) = preferred
+        .filter(|_| !earliest)
+        .and_then(|field| evaluate(field, messages, sessions))
+    {
+        return Some(proposal);
+    }
+    order.into_iter().find_map(|separator| {
         let found: Vec<Proposal> = (0..MAX_TOKENS)
             .filter_map(|index| evaluate(KeyField { separator, index }, messages, sessions))
             .collect();
@@ -163,13 +181,32 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
             .into_iter()
             .filter(|proposal| !named || !is_numeric(proposal))
             .reduce(|best, other| {
-                if named && other.groups.len() > best.groups.len() {
+                if named && !(earliest && separator == JSON_QUOTE) && other.groups.len() > best.groups.len() {
                     other
                 } else {
                     best
                 }
             })
     })
+}
+
+/// Ordem dos separadores. Numa mensagem que é um objeto JSON o espaço só aparece depois dos dois-pontos (e dentro de
+/// textos), então o token que ele isola não é o método: nesse caso as aspas vão na frente.
+fn separator_order(messages: &[&[u8]]) -> [u8; 4] {
+    let json = messages.iter().filter(|message| opens_json_object(message)).count();
+    if json as f32 >= MIN_JSON_SHARE * messages.len() as f32 {
+        [JSON_QUOTE, 0x00, b' ', b'/']
+    } else {
+        SEPARATORS
+    }
+}
+
+/// A mensagem começa com `{` (depois de espaço em branco): é um objeto JSON, não um cabeçalho de campos.
+fn opens_json_object(message: &[u8]) -> bool {
+    message
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b'{')
 }
 
 /// Todos os valores do grupo são só dígitos.
@@ -191,6 +228,11 @@ pub(crate) fn group_confidence(proposal: &Proposal, members: usize) -> f32 {
     } else {
         base
     }
+}
+
+/// O tipo de uma chave em JSON por linha mora nas aspas: o método só existe no pedido.
+pub(crate) fn is_json_key(key: &TypeKey) -> bool {
+    key.separator == JSON_QUOTE
 }
 
 #[cfg(test)]
@@ -291,5 +333,47 @@ mod tests {
         let messages: Vec<Vec<u8>> = (0..4).map(|i| message(i, paths[i % 2], 4000)).collect();
 
         assert_eq!(detect(&refs(&messages), &[SessionId(0); 4], None), None);
+    }
+
+    /// Pedido JSON por linha: o `method` é um valor entre aspas; `id` e `params` mudam a cada mensagem.
+    fn json_request(id: usize, method: &str, param: usize) -> Vec<u8> {
+        format!("{{\"id\":{id},\"method\":\"{method}\",\"params\":[{param}]}}\n").into_bytes()
+    }
+
+    #[test]
+    fn given_json_lines_when_detecting_then_the_method_is_the_key_with_the_quote_separator() {
+        let methods = ["get_status", "get_item", "set_item", "list_items"];
+        let messages: Vec<Vec<u8>> = (0..24).map(|n| json_request(n + 1, methods[n % 4], n * 7)).collect();
+        let sessions = vec![SessionId(0); 24];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.field.separator, JSON_QUOTE);
+        assert_eq!(proposal.groups.len(), 4);
+        assert_eq!(proposal.groups["get_status"].len(), 6);
+    }
+
+    #[test]
+    fn given_json_lines_with_the_method_late_in_the_object_when_detecting_then_the_key_still_names_the_method() {
+        // Pedido sem o campo `id` na frente: o método é o primeiro valor entre aspas e o tipo não cai no nome do campo.
+        let methods = ["ping", "info", "reset"];
+        let messages: Vec<Vec<u8>> = (0..18)
+            .map(|n| format!("{{\"method\":\"{}\",\"params\":[{n}]}}\n", methods[n % 3]).into_bytes())
+            .collect();
+
+        let proposal = detect(&refs(&messages), &[SessionId(0); 18], None).expect("a key");
+
+        assert_eq!(proposal.groups.len(), 3);
+        assert!(proposal.groups.contains_key("ping"));
+    }
+
+    #[test]
+    fn given_text_with_spaces_when_detecting_then_the_json_mode_is_not_used() {
+        let paths = ["/Status/Read", "/Config/Write", "/Status/Read"];
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, paths[i % 3], 4000)).collect();
+
+        let proposal = detect(&refs(&messages), &[SessionId(0); 30], None).expect("a key");
+
+        assert_ne!(proposal.field.separator, JSON_QUOTE);
     }
 }

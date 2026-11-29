@@ -79,14 +79,66 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
+/// Com as confirmações pareadas, o `mqtt` tem 102 das 147 trocas medidas (N1 em ~50%, não 100%). As 45 sem resposta
+/// gravada nem simulada saem do denominador e as 51 que nenhum tipo explica contam como falha: o relatório declara as
+/// duas contagens e o N1 real, sem esconder trocas. As 51 sem resposta do simulador são trabalho do pareamento.
 #[test]
-fn mqtt_reaches_the_n1_floor() {
-    assert_floor("mqtt", N1_FLOOR_PERCENT);
+fn mqtt_declares_the_exchanges_it_could_not_compare() {
+    let (spec, capture) = infer("mqtt");
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
+    let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
+    let unclassified = json["unclassified"].as_u64().expect("unclassified is a number");
+    let applicable = json["total"]["n1"]["applicable"]
+        .as_u64()
+        .expect("applicable is a number");
+    let n1_percent = json["total"]["n1"]["percent"].as_f64().expect("n1 is measured");
+    assert!(
+        unpaired > 0,
+        "exchanges with no response on either side are declared: {json}"
+    );
+    assert!(
+        unclassified > 0,
+        "exchanges no message type explains are declared: {json}"
+    );
+    assert_eq!(
+        applicable + unpaired,
+        exchanges,
+        "every exchange is either measured or declared: {json}"
+    );
+    assert!(
+        n1_percent < N1_FLOOR_PERCENT,
+        "N1 is not inflated by the exchanges left out: {json}"
+    );
 }
 
 #[test]
 fn crcframe_reaches_the_n1_floor() {
     assert_floor("crcframe", N1_FLOOR_PERCENT);
+}
+
+/// Dispositivo que fala primeiro: os pedidos são os do cliente, e a gravação tem o que reproduzir. N1 não é medido aqui
+/// (a ligação de respostas depende de outras unidades); o que fica fixo é o papel de cada sentido e o ritmo do reporte.
+#[test]
+fn bannerbin_keeps_the_client_direction_as_the_request_direction() {
+    let (spec, capture) = infer("bannerbin");
+    let spec_json: Value = serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    let messages = spec_json["messages"].as_array().expect("messages");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let expected = if message["direction"] == "client_to_device" {
+            "request"
+        } else {
+            "response"
+        };
+        assert_eq!(message["role"], expected, "{message}");
+    }
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["mode"], "simulator");
+    let n4 = percent(&json, "n4").unwrap_or_else(|| panic!("bannerbin: N4 was not measured"));
+    assert!(n4 >= 50.0, "bannerbin: N4 is {n4:.1}%");
 }
 
 #[test]

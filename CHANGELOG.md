@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `camazotz fidelity` no longer reports more than the simulator delivers. A request with no recorded response that the simulator also left unanswered is left out of the N0 and N1 denominators and counted apart (`unpaired`) instead of passing; a request no message type explains counts as failed in N0 and N1 (`unclassified`); the Markdown says how many of each. A level that was not measured now reads `not measured (<reason>)` in the table, and `request_keyed` appears as not measured with its reason when no exchange has a recorded response. A run with no request/response exchange prints a warning, and a run where no level applied exits with the new code `4` (it exited `0`). Two-target measurements (`--a/--b`) keep counting shared silence as identical. See `docs/fidelity.md`.
+- A constant field whose recorded value is longer than its width no longer stops the simulator from matching: the matcher compares the constant over the width of the field only, and the inference keeps a constant value within the width of its field.
+- A stream cipher over short text is now reported as encrypted. The entropy check compares a sample with the maximum entropy a sample of that size can reach (a fixed 7.0 bits per byte missed short JSON encrypted with a simple key), and messages shorter than the 256-byte window are judged together. New corpus protocol `xorlen` (generator `corpus/scripts/generate_xorlen.py`): a 4-byte length prefix and a JSON body encrypted with an XOR autokey cipher.
+- Request direction, framing and request separation for a binary protocol in which the device speaks first. When the device opens every session but sends more messages than the client, its first message is read as an unanswered greeting and the client direction carries the requests (a warning says so). A length prefix that fits only by chance (the steadiest header byte repeats less than four times per value) loses confidence, so start/end delimiters win. Short commands of varying length between the same start and end bytes are framed by those bytes, so several commands arriving in one buffer are answered one by one. New corpus protocol `bannerbin` (generator `corpus/scripts/generate_bannerbin.py`).
+- `infer` no longer turns recorded replies into spontaneous device messages: a device message that arrives right after a client message (in most of its occurrences) is not initiative even when no request type pairs with it, a periodic rhythm needs regular intervals without a client message before, and a specification with no request type infers no initiative at all.
+- `infer` prints a warning on stderr when it finds no request/response pair, and exits with the new code `4` when a capture with messages on both sides yields no request type (the specification is still written). `simulate` refuses a specification with no request type and no device initiative.
+### Added
+
+- New corpus protocol `jsonline` (generator `corpus/scripts/generate_jsonline.py`): a device that listens and speaks one JSON object per line, with 15 methods seen a few times each, an echoed id, errors and unsolicited notifications.
+
+### Fixed
+
+- In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
+### Added
+
+- Header-block framing: `camazotz-infer` detects a stream made of a start line, `Name: value` headers ended by CRLF, an empty line and a body whose size is declared in a header (the header name comes from the data; no body when it is absent) in both directions, and prefers it to a byte delimiter when it explains the boundaries better. The specification gets the optional `framing` object (`header_block`), the simulator separates the requests by it (the `to_device` direction; `from_device` only records what inference found), and the request type comes from the method and resource of the start line. New corpus protocol `headertext` (generator `corpus/scripts/generate_headertext.py`). Limits: binary frames interleaved in the same stream are not framed, `emit dissector` skips such a stream and `validate` does not frame it. See `docs/spec-format.md`.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

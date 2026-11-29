@@ -368,3 +368,49 @@ fn given_inferred_types_when_mapping_to_the_spec_then_direction_role_opcode_and_
         assert_eq!(mapped.direction, expected);
     }
 }
+
+fn greeting_session(device_extra: usize) -> Vec<Flow> {
+    let requests: Vec<Vec<u8>> = (0..12)
+        .map(|i| message(i as u8, opcode_cycle(i), i as u64 + 1))
+        .collect();
+    let mut replies: Vec<Vec<u8>> = vec![message(0, 0x7E, 0)];
+    replies.extend((0..12).map(|i| message(i as u8, opcode_cycle(i) | 0x40, i as u64 + 90)));
+    replies.extend((0..device_extra).map(|i| message(i as u8, 0x7E, i as u64)));
+    let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    vec![
+        Flow::datagrams(SessionId(0), Direction::FromDevice, &replies),
+        Flow::datagrams(SessionId(0), Direction::ToDevice, &requests),
+    ]
+}
+
+#[test]
+fn given_a_device_greeting_before_the_client_when_inferring_then_the_client_direction_carries_the_requests() {
+    let analysis = analyse(&greeting_session(0));
+    assert_eq!(analysis.request_direction, Some(Direction::ToDevice));
+}
+
+#[test]
+fn given_a_greeting_and_spontaneous_reports_when_inferring_then_the_client_direction_carries_the_requests() {
+    let analysis = analyse(&greeting_session(8));
+    assert_eq!(analysis.request_direction, Some(Direction::ToDevice));
+}
+
+#[test]
+fn given_a_device_that_opens_and_alternates_with_the_client_when_inferring_then_the_device_direction_carries_the_requests()
+ {
+    // Dispositivo e cliente com o mesmo número de mensagens, dispositivo primeiro: não é saudação, é quem pergunta.
+    let device: Vec<Vec<u8>> = (0..12)
+        .map(|i| message(i as u8, opcode_cycle(i), i as u64 + 1))
+        .collect();
+    let client: Vec<Vec<u8>> = (0..12)
+        .map(|i| message(i as u8, opcode_cycle(i) | 0x40, i as u64 + 90))
+        .collect();
+    let device: Vec<&[u8]> = device.iter().map(Vec::as_slice).collect();
+    let client: Vec<&[u8]> = client.iter().map(Vec::as_slice).collect();
+    let flows = vec![
+        Flow::datagrams(SessionId(0), Direction::FromDevice, &device),
+        Flow::datagrams(SessionId(0), Direction::ToDevice, &client),
+    ];
+    assert_eq!(analyse(&flows).request_direction, Some(Direction::FromDevice));
+}

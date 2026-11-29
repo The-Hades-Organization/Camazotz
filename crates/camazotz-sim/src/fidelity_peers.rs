@@ -9,7 +9,7 @@ use crate::diff_compare::Comparer;
 use crate::diff_link::{Link, Reply};
 use crate::diff_rules::match_type;
 use crate::diff_state::compare_states;
-use crate::fidelity::{FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
+use crate::fidelity::{ExchangeOutcome, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
 
 /// Pontua respostas já coletadas (uma por pedido) de dois alvos. `check_reference_echo` confere também o eco da
 /// referência contra o pedido, para quando os dois lados são dispositivos sob teste.
@@ -37,12 +37,14 @@ pub fn score_peer_replies(
         let recorded = reference.get(exchange).and_then(reply_bytes);
         let simulated = candidate.get(exchange).and_then(reply_bytes);
         let comparison = comparer.compare(exchange, request, recorded, simulated);
-        tally.record(&name, Level::N0, recorded == simulated);
-        tally.record(
-            &name,
-            Level::N1,
-            recorded == simulated || comparison.divergences.is_empty(),
-        );
+        tally.record_exchange(&ExchangeOutcome {
+            message_type: &name,
+            classified: name != UNMATCHED_TYPE,
+            // Os dois alvos foram sondados ao vivo: o silêncio dos dois é uma observação, não falta de gravação.
+            both_silent: false,
+            identical: recorded == simulated,
+            equivalent: comparison.divergences.is_empty(),
+        });
         divergences.extend(comparison.divergences);
         if spec.states.is_some() && request.is_some_and(|_| name != UNMATCHED_TYPE) {
             let diverged = state_divergences.iter().find(|found| found.exchange == exchange);
@@ -63,10 +65,14 @@ pub fn score_peer_replies(
     }
     notes.push("N3 not measured: needs the simulator plan (run against a capture)".to_string());
     notes.push("N4 not measured: needs the simulator plan (run against a capture)".to_string());
+    notes.push("request_keyed not measured: needs the simulator plan (run against a capture)".to_string());
+    let (unpaired, unclassified) = tally.exchange_counts();
     let (total, by_type) = tally.finish();
     FidelityReport {
         mode: Mode::Targets,
         exchanges,
+        unpaired,
+        unclassified,
         total,
         by_type,
         state_deviations: deviations,

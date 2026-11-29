@@ -69,6 +69,14 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
 
+### Initiative inference
+
+`infer` marks a device type with `initiative` only on evidence that the device speaks without being asked:
+
+- a device message that arrives right after a client message, in most of the occurrences of its type, is a response, even when no request type pairs with it (this needs the arrival order of the capture; without it only the pairing counts);
+- `unsolicited_repeated` also needs a rhythm that does not come from the client: the intervals between the type's messages in a session, with no client message in between, must be regular when there are enough of them to tell;
+- a specification with no request type carries no initiative inferred from responses. `infer` then warns on stderr and, when the capture has messages on both sides, exits with code `4` (the specification is still written); `simulate` refuses a specification with no request type and no initiative.
+
 ## Field
 
 | Key | Meaning |
@@ -290,6 +298,28 @@ Optional top-level array `selectors`: for a request type, the fields whose value
 **Simulator.** Among the recorded exchanges of the request type, the simulator keeps those with the same selector values as the request, then applies the usual criteria (non-dynamic fields, then state). A request with a known selector value but tokens or parameters never recorded is answered by the exchange with the same selector that shares the most tokens (logged `selector_nearest`; an exact match is logged `selector`); echo and width rules build the response as usual. When several exchanges share the selector values, each session takes them in turn, starting from the first.
 
 A type with no `selectors` entry (the detector needs values that repeat, so a type whose paths each appear once gets none) falls back, when no recorded request has the same content, to the exchanges whose header equals the request's once the body, the echoed fields and the fields that change by themselves are ignored; among them the one sharing the most equal fields (the resource path included) answers, logged `nearest`. No spec change is needed.
+
+## Framing
+
+The optional `framing` object says how the messages of a direction are separated in a TCP stream when the type alone does not tell. Each direction is optional (`to_device` for the requests of a device that serves, `from_device` for the responses); a direction without an entry follows the rules of each type, and a specification without `framing` behaves as before.
+
+```json
+"framing": {
+  "to_device": { "kind": "header_block", "length_header": "Body-Length" },
+  "from_device": { "kind": "header_block", "length_header": "Body-Length" }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `kind` | string | `header_block` (the only kind so far): a start line, headers `Name: value` ended by CRLF, an empty line and a body |
+| `length_header` | string, optional | Name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: the message ends at the empty line |
+
+**Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+
+**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, and builds the response with the right `length_header` when the body changes. The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+
+Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
 
 ## Validation
 

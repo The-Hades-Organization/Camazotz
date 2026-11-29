@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
     Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
-    SemanticClass, SessionOrigin, Spec,
+    SemanticClass, SessionOrigin, Spec, StreamFraming,
 };
 
 use crate::checksum;
@@ -21,7 +21,7 @@ use crate::dynamic::{
     without_dynamic_and,
 };
 use crate::error::SimError;
-use crate::framing::Delimiters;
+use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
@@ -44,6 +44,8 @@ enum FrameRule {
     Fixed(usize),
     /// Marcador de início e de fim: a mensagem vai do primeiro até o primeiro marcador de fim.
     Delimited(Delimiters),
+    /// Bloco de cabeçalhos e corpo de tamanho declarado, conforme `Spec::framing` (nome do cabeçalho de tamanho na spec).
+    HeaderBlock,
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -275,6 +277,11 @@ impl Plan {
             }
         }
 
+        let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
+        let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
+            Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
+            None => None,
+        });
         let types: Vec<TypePlan> = spec
             .messages
             .iter()
@@ -285,7 +292,18 @@ impl Plan {
                     .as_deref()
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
-                let (frame, frame_fallback) = derive_frame(&rules, samples);
+                let (mut frame, frame_fallback) = derive_frame(&rules, samples);
+                // Só o tipo cujas amostras são blocos de cabeçalhos inteiros troca a regra; outro formato no mesmo
+                // fluxo (um quadro binário, por exemplo) segue pela regra derivada dos próprios exemplos.
+                if request_header_block
+                    && message.direction == Direction::ClientToDevice
+                    && samples.iter().all(|sample| {
+                        crate::framing::header_block_frame(sample, request_length_header.as_deref())
+                            == Frame::Complete(sample.len())
+                    })
+                {
+                    frame = FrameRule::HeaderBlock;
+                }
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
                         Mode::Verbatim(fidelity.fallback_reason)
@@ -1048,6 +1066,13 @@ impl Plan {
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
         }
+        // Com bloco de cabeçalhos declarado, um pedido de tipo desconhecido ainda tem fim: sai inteiro do buffer.
+        if self.frames_requests_by_header_block() {
+            let frame = self.frame_by_rule(FrameRule::HeaderBlock, buffer);
+            if frame != Frame::Unrecognized {
+                return (None, frame);
+            }
+        }
         // Um byte que não abre nenhum pedido não vai ser completado por bytes que ainda cheguem.
         if self
             .request_starts
@@ -1077,6 +1102,7 @@ impl Plan {
         match rule {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
+            FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -1103,6 +1129,21 @@ impl Plan {
                 }
             }
         }
+    }
+
+    /// Nome do cabeçalho de tamanho dos pedidos, quando a spec declara o enquadramento por bloco de cabeçalhos.
+    fn request_length_header(&self) -> Option<&str> {
+        match self.spec.framing.as_ref()?.to_device.as_ref()? {
+            StreamFraming::HeaderBlock { length_header } => length_header.as_deref(),
+        }
+    }
+
+    /// A spec declara o enquadramento por bloco de cabeçalhos para os pedidos.
+    fn frames_requests_by_header_block(&self) -> bool {
+        self.spec
+            .framing
+            .as_ref()
+            .is_some_and(|framing| framing.to_device.is_some())
     }
 
     /// Tipo cujo enquadramento não devolve cada pedido gravado inteiro cai para "sem regra".
@@ -1318,14 +1359,40 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
     }
     // Marcadores de controle (SOH/EOT e afins) mostram texto delimitado: o tamanho das amostras é acaso, e um pedido
     // maior que a gravação seria cortado no tamanho dela.
+    let variable = variable_length_markers(samples);
     let primary = match (delimited, samples.split_first()) {
         (Some(rule @ FrameRule::Delimited(markers)), _) if markers.is_control_pair() => rule,
+        // Comandos curtos de tamanho variável entre os mesmos marcadores: sem eles, vários comandos chegados juntos
+        // no mesmo buffer virariam uma mensagem só.
+        _ if variable.is_some() => variable.map_or(fallback, FrameRule::Delimited),
         (_, Some((first, rest))) if rest.iter().all(|sample| sample.len() == first.len()) => {
             FrameRule::Fixed(first.len())
         }
         _ => fallback,
     };
     (primary, fallback)
+}
+
+/// Marcadores de início e de fim de mensagens curtas e de tamanhos diferentes: todas as amostras abrem com o mesmo byte,
+/// fecham com o mesmo (outro) byte e nenhum dos dois aparece no meio. Com tamanhos iguais o `Fixed` já separa; o
+/// tamanho variável sem campo de tamanho é o que só os marcadores resolvem.
+fn variable_length_markers(samples: &[&[u8]]) -> Option<Delimiters> {
+    let first = samples.first()?;
+    let markers = Delimiters {
+        start: *first.first()?,
+        end: *first.last()?,
+    };
+    let varies = samples.iter().any(|sample| sample.len() != first.len());
+    let fits = |sample: &&[u8]| match sample {
+        [start, interior @ .., end] => {
+            *start == markers.start
+                && *end == markers.end
+                && !interior.contains(&markers.start)
+                && !interior.contains(&markers.end)
+        }
+        _ => false,
+    };
+    (markers.start != markers.end && varies && samples.iter().all(fits)).then_some(markers)
 }
 
 /// Entre as candidatas, a do mesmo estado da conversa, e se essa escolha decidiu entre respostas diferentes.
@@ -1532,4 +1599,46 @@ fn recorded_states(spec: &Spec, classified: &[Option<usize>]) -> Vec<Option<Stri
             Some(from.to_owned())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STATUS: &[u8] = &[0xf0, b'S', 0xf7];
+    const LEVEL: &[u8] = &[0xf0, b'L', 0x05, 0xf7];
+    const READ: &[u8] = &[0xf0, b'R', 0x01, 0x02, 0xf7];
+
+    fn frames(rule: FrameRule, buffer: &[u8]) -> Vec<usize> {
+        let FrameRule::Delimited(markers) = rule else {
+            return vec![buffer.len()];
+        };
+        let mut sizes = Vec::new();
+        let mut rest = buffer;
+        while let Frame::Complete(len) = markers.frame(rest) {
+            sizes.push(len);
+            rest = &rest[len..];
+        }
+        sizes
+    }
+
+    #[test]
+    fn given_short_commands_of_varying_length_when_deriving_the_frame_then_markers_split_a_burst() {
+        let (rule, _) = derive_frame(&[], &[STATUS, LEVEL, READ]);
+        let burst = [STATUS, LEVEL, READ, STATUS].concat();
+        assert_eq!(frames(rule, &burst), vec![3, 4, 5, 3]);
+    }
+
+    #[test]
+    fn given_commands_of_one_length_when_deriving_the_frame_then_the_fixed_size_is_kept() {
+        let (rule, _) = derive_frame(&[], &[LEVEL, LEVEL]);
+        assert!(matches!(rule, FrameRule::Fixed(4)));
+    }
+
+    #[test]
+    fn given_a_marker_inside_a_command_when_deriving_the_frame_then_no_markers_are_used() {
+        let with_marker: &[u8] = &[0xf0, 0xf7, 0x01, 0xf7];
+        let (rule, _) = derive_frame(&[], &[STATUS, with_marker]);
+        assert!(matches!(rule, FrameRule::Unframed));
+    }
 }
