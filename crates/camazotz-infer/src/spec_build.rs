@@ -38,6 +38,7 @@ pub fn build_spec(
                 field.semantics = detection.semantics.clone();
                 field.confidence = Confidence::new(confidence.clamp(0.0, 1.0)).map_err(SpecError::Invalid)?;
                 field.evidence = detection.messages.clone();
+                field.rule = detection.rule;
             }
         }
         spec.messages.push(message);

@@ -33,8 +33,8 @@ mod spec_build;
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};
 pub use detect::{
-    Alternative, Candidate, CounterRule, DetectedRule, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES,
-    SizeRule, SizeSpan, TypeDetections, class_name, detect_fields,
+    Alternative, Candidate, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES, TypeDetections, class_name,
+    detect_fields,
 };
 pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};

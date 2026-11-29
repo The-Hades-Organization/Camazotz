@@ -16,6 +16,7 @@
 //! detector aceito: classe `Unknown`.
 
 use camazotz_capture::SessionId;
+pub(crate) use camazotz_spec::{CounterRule, FieldRule as DetectedRule, SizeRule, SizeSpan};
 use camazotz_spec::{Endianness, SemanticClass};
 
 use crate::detect_constant;
@@ -110,44 +111,6 @@ impl FieldSamples<'_> {
         let step = self.samples.len().div_ceil(MAX_EVIDENCE_MESSAGES).max(1);
         self.samples.iter().step_by(step).map(|sample| sample.message).collect()
     }
-}
-
-/// Como o campo de tamanho se mede.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SizeSpan {
-    /// A mensagem inteira.
-    WholeMessage,
-    /// Do fim do campo ao fim da mensagem.
-    AfterField,
-    /// O campo seguinte.
-    NextField,
-}
-
-/// Regra de um campo de tamanho: `valor * scale + delta` é o comprimento, em bytes, de `span`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SizeRule {
-    pub span: SizeSpan,
-    pub scale: u64,
-    pub delta: i64,
-}
-
-/// Regra de um contador, por sessão e sentido.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CounterRule {
-    /// Passo mais comum entre uma mensagem e a seguinte; `None` quando o passo varia (o contador também é incrementado
-    /// por mensagens de outros tipos).
-    pub step: Option<u64>,
-    /// O valor em que o contador volta a zero, quando a captura mostrou a volta.
-    pub wrap: Option<u64>,
-    /// Passa por mensagens de tipos diferentes (a sequência da família, não só a do tipo).
-    pub shared_across_types: bool,
-}
-
-/// Regra que acompanha a classe, para o simulador recalcular o campo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DetectedRule {
-    Size(SizeRule),
-    Counter(CounterRule),
 }
 
 /// O que um detector concluiu sobre um campo.

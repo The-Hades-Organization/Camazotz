@@ -78,6 +78,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
+| `rule` | Optional, only with `size` or `counter`: how to recompute the field, see below |
 
 ### Semantic classes
 
@@ -89,6 +90,15 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `enumeration` | `values`: array of integers | Small closed set of observed values |
 | `string` | `encoding`: `ascii` or `utf8` | Text |
 | `unknown` | none | No detector explained the field |
+
+### Field rule
+
+`rule` is an object tagged by `kind`. It is absent for every other class, and a reader that does not know it can ignore it.
+
+| `kind` | Keys | Meaning |
+|---|---|---|
+| `size` | `span`, `scale`, `delta` | `value * scale + delta` is the length in bytes of `span`. `span` is `whole_message`, `after_field` (from the end of the field to the end of the message) or `next_field` |
+| `counter` | `step`, `wrap`, `shared_across_types` | `step`: usual increment per message, absent when it varies. `wrap`: value at which the counter returns to zero, absent when the capture never showed it. `shared_across_types`: the sequence runs across message types of the same direction |
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
 

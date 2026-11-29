@@ -1,8 +1,9 @@
 //! Testes de ida e volta do formato JSON, com dados sintéticos gerados aqui.
 
 use camazotz_spec::{
-    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType,
-    Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION, SemanticClass, Spec, SpecError, StringEncoding, Transport,
+    Confidence, CounterRule, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
+    MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION, SemanticClass, SizeRule, SizeSpan,
+    Spec, SpecError, StringEncoding, Transport,
 };
 
 fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
@@ -14,6 +15,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         semantics,
         confidence: Confidence::new(0.9).unwrap(),
         evidence: vec![0, 3, 7],
+        rule: None,
     }
 }
 
@@ -40,7 +42,14 @@ fn request() -> MessageType {
                     value: vec![0xca, 0xfe],
                 },
             ),
-            field("seq", 2, 2, SemanticClass::Counter),
+            Field {
+                rule: Some(FieldRule::Counter(CounterRule {
+                    step: Some(1),
+                    wrap: Some(65536),
+                    shared_across_types: false,
+                })),
+                ..field("seq", 2, 2, SemanticClass::Counter)
+            },
         ],
     }
 }
@@ -54,7 +63,14 @@ fn response() -> MessageType {
         responds_to: Some("read-request".to_owned()),
         fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
         fields: vec![
-            field("length", 0, 2, SemanticClass::Size),
+            Field {
+                rule: Some(FieldRule::Size(SizeRule {
+                    span: SizeSpan::AfterField,
+                    scale: 1,
+                    delta: 0,
+                })),
+                ..field("length", 0, 2, SemanticClass::Size)
+            },
             field("status", 2, 1, SemanticClass::Enumeration { values: vec![0, 1, 7] }),
             field(
                 "label",
@@ -252,4 +268,18 @@ fn given_an_invalid_spec_when_serialized_then_nothing_is_written() {
 fn given_fidelity_levels_when_compared_then_order_follows_the_level_number() {
     assert!(FidelityLevel::Replay < FidelityLevel::DynamicFields);
     assert!(FidelityLevel::TimingAndEvents < FidelityLevel::Behavior);
+}
+
+#[test]
+fn field_without_rule_omits_the_key() {
+    let json = serde_json::to_string(&field("status", 0, 1, SemanticClass::Unknown)).unwrap();
+    assert!(!json.contains("rule"), "{json}");
+}
+
+#[test]
+fn field_written_before_the_rule_key_still_reads() {
+    let json =
+        r#"{"name":"seq","offset":0,"width":2,"endianness":"big","class":"counter","confidence":0.9,"evidence":[1]}"#;
+    let field: Field = serde_json::from_str(json).unwrap();
+    assert_eq!(field.rule, None);
 }
