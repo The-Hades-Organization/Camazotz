@@ -45,6 +45,7 @@ pub fn render_report(spec: &Spec, context: &ReportContext) -> String {
     write_title(&mut out, spec);
     write_overview(&mut out, spec, context);
     write_fidelity(&mut out, spec);
+    write_states(&mut out, spec);
     for message in &spec.messages {
         write_message(&mut out, spec, message, context);
     }
@@ -110,6 +111,32 @@ fn write_fidelity(out: &mut String, spec: &Spec) {
         );
     }
     out.push('\n');
+}
+
+fn write_states(out: &mut String, spec: &Spec) {
+    let Some(machine) = &spec.states else {
+        return;
+    };
+    out.push_str("## Conversation states\n\n");
+    let _ = writeln!(
+        out,
+        "{} states and {} transitions from {} session(s), k = {}, confidence {:.2}. The initial state is {}.\n",
+        machine.states.len(),
+        machine.transitions.len(),
+        machine.sessions,
+        machine.k,
+        machine.confidence.get(),
+        code(&machine.initial)
+    );
+    for note in &machine.notes {
+        let _ = writeln!(out, "- {note}");
+    }
+    if !machine.notes.is_empty() {
+        out.push('\n');
+    }
+    out.push_str("```mermaid\n");
+    out.push_str(&crate::diagram::mermaid(machine));
+    out.push_str("```\n\n");
 }
 
 fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: &ReportContext) {
