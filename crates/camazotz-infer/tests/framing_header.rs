@@ -55,8 +55,11 @@ fn given_the_detected_framing_when_splitting_then_every_message_has_its_exact_bo
     let parts = split(&decision.framing, &data);
     assert_eq!(parts.messages.len(), 20, "{decision:?}");
     assert!(parts.remainder.is_empty());
-    assert_eq!(parts.messages[0], request(0, "line one\nline two\n").as_slice());
-    assert_eq!(parts.messages[1], request(1, "").as_slice());
+    assert_eq!(
+        &data[parts.messages[0].clone()],
+        request(0, "line one\nline two\n").as_slice()
+    );
+    assert_eq!(&data[parts.messages[1].clone()], request(1, "").as_slice());
 }
 
 #[test]
@@ -71,11 +74,11 @@ fn given_a_stream_cut_inside_a_body_when_splitting_then_the_tail_stays_as_remain
 }
 
 #[test]
-fn given_headers_without_any_sized_body_when_detecting_then_messages_end_at_the_empty_line() {
+fn given_headers_without_any_sized_body_when_detecting_then_the_header_block_is_not_chosen() {
+    // Sem corpo de tamanho declarado não há o que provar: o enquadramento por bloco só entra com evidência de corpo.
     let data: Vec<u8> = (0..12).flat_map(|index| request(index, "")).collect();
     let decision = detect_stream_framing(&[&data]);
-    let parts = split(&decision.framing, &data);
-    assert_eq!(parts.messages.len(), 12, "{decision:?}");
+    assert!(!matches!(decision.framing, Framing::HeaderBlock(_)), "{decision:?}");
 }
 
 #[test]
@@ -92,12 +95,12 @@ fn given_a_length_that_disagrees_with_the_bytes_when_detecting_then_the_header_i
     let data: Vec<u8> = (0..12)
         .flat_map(|index| {
             let mut message = request(index, "payload-bytes");
-            // Declara três bytes a mais do que o corpo tem: a mensagem seguinte começaria no meio dela.
+            // Declara de um a cinco bytes a mais do que o corpo tem, variando: a mensagem seguinte começaria no meio dela.
             let at = message
                 .windows(2)
                 .position(|pair| pair == b"13")
                 .expect("declared size");
-            message[at..at + 2].copy_from_slice(b"16");
+            message[at..at + 2].copy_from_slice(format!("{}", 14 + index % 5).as_bytes());
             message
         })
         .collect();

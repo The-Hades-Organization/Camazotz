@@ -2,7 +2,7 @@
 //! uma linha vazia e um corpo. O tamanho do corpo vem de um cabeçalho de valor decimal; sem esse cabeçalho o corpo é
 //! vazio. O nome do cabeçalho de tamanho sai dos dados, nunca do código.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{Spec, SpecError, StreamFraming, StreamFramings};
 
@@ -103,7 +103,8 @@ fn read_head(data: &[u8], start: usize, length_header: Option<&[u8]>) -> Head {
     let mut declared = None;
     for (index, line) in lines.into_iter().enumerate() {
         if index == 0 {
-            if line.is_empty() {
+            // Linha inicial vazia ou começada por espaço não abre mensagem: é o resto de um corpo mal medido.
+            if line.is_empty() || matches!(line[0], b' ' | b'\t') {
                 return Head::Invalid;
             }
             continue;
@@ -179,6 +180,8 @@ struct Fit {
     with_body: usize,
     remainder_bytes: usize,
     partial_streams: usize,
+    /// Primeiras palavras distintas das linhas iniciais: cortes errados dão uma palavra nova a cada mensagem.
+    start_words: BTreeSet<Vec<u8>>,
 }
 
 fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
@@ -188,6 +191,7 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
         with_body: 0,
         remainder_bytes: 0,
         partial_streams: 0,
+        start_words: BTreeSet::new(),
     };
     for stream in streams {
         let parts = split(stream, &fit.header);
@@ -206,6 +210,11 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
             if range.len() > head {
                 fit.with_body += 1;
             }
+            let word = stream[range.clone()]
+                .split(|byte| matches!(byte, b' ' | b'\r'))
+                .next()
+                .unwrap_or_default();
+            fit.start_words.insert(word.to_vec());
         }
         fit.messages += parts.messages.len();
     }
@@ -227,6 +236,7 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         };
         if fit.messages < MIN_MESSAGES
             || fit.with_body < MIN_BODIES
+            || fit.start_words.len() * 2 > fit.messages
             || fit.remainder_bytes as f32 > MAX_REMAINDER_SHARE * total as f32
         {
             continue;
@@ -378,7 +388,7 @@ mod tests {
     fn given_a_lowercase_header_when_splitting_then_the_name_matches_ignoring_case() {
         let data = b"GET / X/1\r\nbody-size: 3\r\n\r\nabcGET / X/1\r\n\r\n";
         let parts = split(data, &header("Body-Size"));
-        assert_eq!(parts.messages, vec![0..data.len() - 14, data.len() - 14..data.len()]);
+        assert_eq!(parts.messages, vec![0..data.len() - 13, data.len() - 13..data.len()]);
     }
 
     #[test]

@@ -291,6 +291,28 @@ Optional top-level array `selectors`: for a request type, the fields whose value
 
 A type with no `selectors` entry (the detector needs values that repeat, so a type whose paths each appear once gets none) falls back, when no recorded request has the same content, to the exchanges whose header equals the request's once the body, the echoed fields and the fields that change by themselves are ignored; among them the one sharing the most equal fields (the resource path included) answers, logged `nearest`. No spec change is needed.
 
+## Framing
+
+The optional `framing` object says how the messages of a direction are separated in a TCP stream when the type alone does not tell. Each direction is optional (`to_device` for the requests of a device that serves, `from_device` for the responses); a direction without an entry follows the rules of each type, and a specification without `framing` behaves as before.
+
+```json
+"framing": {
+  "to_device": { "kind": "header_block", "length_header": "Body-Length" },
+  "from_device": { "kind": "header_block", "length_header": "Body-Length" }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `kind` | string | `header_block` (the only kind so far): a start line, headers `Name: value` ended by CRLF, an empty line and a body |
+| `length_header` | string, optional | Name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: the message ends at the empty line |
+
+**Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+
+**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, and builds the response with the right `length_header` when the body changes. The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+
+Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
