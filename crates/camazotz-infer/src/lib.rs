@@ -13,6 +13,12 @@ mod analyze;
 mod cluster;
 mod content;
 mod delimiter;
+mod detect;
+mod detect_constant;
+mod detect_counter;
+mod detect_enumeration;
+mod detect_size;
+mod detect_string;
 mod entropy;
 mod fields;
 mod fixed_size;
@@ -22,9 +28,14 @@ mod length_prefix;
 mod message_types;
 mod opcode;
 mod pairing;
+mod spec_build;
 
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};
+pub use detect::{
+    Alternative, Candidate, CounterRule, DetectedRule, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES,
+    SizeRule, SizeSpan, TypeDetections, class_name, detect_fields,
+};
 pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
@@ -37,3 +48,4 @@ pub use message_types::{
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
+pub use spec_build::{build_spec, infer_spec};
