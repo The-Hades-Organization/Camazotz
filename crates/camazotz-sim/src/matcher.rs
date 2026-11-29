@@ -19,10 +19,15 @@ pub fn signature_len(message: &MessageType) -> usize {
         .unwrap_or(0)
 }
 
-/// Campos constantes com o fim do intervalo e o valor esperado.
+/// Campos constantes com o fim do intervalo e o valor esperado. O campo só responde pela própria largura: um valor
+/// gravado mais longo (campo de largura aberta cujas amostras tinham todas os mesmos bytes) é comparado só no trecho
+/// que o campo ocupa, senão o pedido legítimo nunca casaria.
 fn constants(message: &MessageType) -> impl Iterator<Item = (&Field, usize, &[u8])> {
     message.fields.iter().filter_map(|field| match &field.semantics {
-        SemanticClass::Constant { value } => Some((field, field.offset.checked_add(field.width)?, value.as_slice())),
+        SemanticClass::Constant { value } => {
+            let compared = &value[..value.len().min(field.width)];
+            Some((field, field.offset.checked_add(compared.len())?, compared))
+        }
         _ => None,
     })
 }
@@ -139,6 +144,16 @@ mod tests {
         let ty = message("a", None, vec![constant(0, &[0xca, 0xfe])]);
         assert!(matches(&ty, &[0xca, 0xfe, 1]));
         assert!(!matches(&ty, &[0xca, 0xff, 1]));
+    }
+
+    #[test]
+    fn a_constant_value_longer_than_the_field_width_is_compared_over_the_width_only() {
+        let mut wide = constant(1, &[0xaa, 0xbb, 0xcc, 0xdd]);
+        wide.width = 1;
+        let ty = message("a", None, vec![wide]);
+        assert!(matches(&ty, &[0, 0xaa, 0x01, 0x02, 0x03]));
+        assert!(!matches(&ty, &[0, 0xab, 0xbb, 0xcc, 0xdd]));
+        assert_eq!(signature_len(&ty), 2);
     }
 
     #[test]
