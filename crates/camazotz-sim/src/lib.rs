@@ -13,6 +13,7 @@
 mod acceptance;
 mod checksum;
 mod coverage;
+mod data_plan;
 mod diff;
 mod diff_compare;
 mod diff_link;
@@ -32,6 +33,7 @@ mod schedule;
 mod session;
 mod session_id;
 mod state;
+mod store;
 mod timestamp;
 mod timing;
 mod wire;
@@ -58,3 +60,6 @@ pub use session::{Options, Simulator};
 pub use session_id::SessionIdGenerator;
 pub use state::{DeviationKind, StatePolicy};
 pub use timing::TimingMode;
+pub use store::{
+    DEFAULT_DEVICE, DeviceStore, StoreError, Values, devices_in, reset as reset_store, show as show_store,
+};

@@ -4,8 +4,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use camazotz_sim::{EventScript, Options, Plan, SessionLog, Simulator, StatePolicy, TimingMode};
+use camazotz_sim::{DEFAULT_DEVICE, DeviceStore, EventScript, Options, Plan, SessionLog, Simulator, StatePolicy, TimingMode};
 use camazotz_spec::{Spec, Transport};
 use clap::Args;
 use tokio::net::{TcpListener, UdpSocket};
@@ -47,6 +48,10 @@ pub struct SimulateArgs {
     /// Scripted device-initiated messages (TOML, or JSON when the file ends in `.json`).
     #[arg(long, value_name = "FILE")]
     pub events: Option<PathBuf>,
+    /// Directory that keeps the device's data between runs, one editable JSON file per device. Without it the
+    /// state lives in memory and is lost on exit.
+    #[arg(long, value_name = "DIR")]
+    pub state_dir: Option<PathBuf>,
     #[command(flatten)]
     pub target: TargetArgs,
 }
@@ -71,9 +76,15 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         .shape(Dataset::load(&args.recording, &profile)?.recording()?)
         .map_err(|err| CliError::failure(err.to_string()))?;
     let transport = spec.protocol.transport;
-    let plan = Plan::build(spec, &recording)
+    let mut plan = Plan::build(spec, &recording)
         .map_err(|err| CliError::failure(err.to_string()))?
         .with_state_policy(args.state_policy);
+    if let Some(dir) = &args.state_dir {
+        let store = DeviceStore::in_dir(dir, DEFAULT_DEVICE).map_err(|err| CliError::failure(err.to_string()))?;
+        plan = plan
+            .with_store(Arc::new(store))
+            .map_err(|err| CliError::failure(err.to_string()))?;
+    }
     let unreproduced = plan.unreproduced_types();
     if !unreproduced.is_empty() {
         eprintln!(

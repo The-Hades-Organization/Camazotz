@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::body::{JsonClass, MessageBody};
+use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::{ChecksumAlgorithm, Field, FieldRule};
@@ -35,6 +36,10 @@ pub struct Spec {
     /// captura não tem horários.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TimingModel>,
+    /// Dados com estado (N3): leituras, escritas e a ligação entre o campo escrito e o lido; ausente quando a captura
+    /// não mostra escrita que mude uma leitura posterior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataModel>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -55,6 +60,7 @@ impl Spec {
             bodies: Vec::new(),
             sensitive: Vec::new(),
             timing: None,
+            data: None,
         }
     }
 
@@ -114,6 +120,9 @@ impl Spec {
         }
         if let Some(timing) = &self.timing {
             timing.validate(|id| ids.contains(id))?;
+        }
+        if let Some(data) = &self.data {
+            validate_data(data, &self.messages, &self.bodies)?;
         }
         Ok(())
     }
@@ -237,6 +246,51 @@ fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(
                     field.path
                 )));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Cada referência de `data` aponta para um tipo, campo ou caminho que existe; a escrita é pedido e a leitura, resposta.
+fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBody]) -> Result<(), SpecError> {
+    let check = |reference: &DataRef, role: MessageRole| -> Result<(), SpecError> {
+        let id = &reference.message;
+        let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
+            return Err(invalid(format!("data section names unknown message type `{id}`")));
+        };
+        if message.role != role {
+            return Err(invalid(format!("data section uses `{id}` with the wrong role")));
+        }
+        match &reference.target {
+            DataTarget::Field { index } if *index >= message.fields.len() => Err(invalid(format!(
+                "data section points at field {index} of `{id}`, which does not exist"
+            ))),
+            DataTarget::Json { path } => {
+                let known = bodies
+                    .iter()
+                    .filter(|body| &body.message == id)
+                    .any(|body| body.schema.json_fields().iter().any(|field| &field.path == path));
+                if known {
+                    Ok(())
+                } else {
+                    Err(invalid(format!(
+                        "data section points at path `{path}` of `{id}`, which is not in its body"
+                    )))
+                }
+            }
+            DataTarget::Field { .. } => Ok(()),
+        }
+    };
+    for link in &data.links {
+        check(&link.write, MessageRole::Request)?;
+        check(&link.read, MessageRole::Response)?;
+    }
+    for access in &data.access {
+        if !messages.iter().any(|message| message.id == access.message) {
+            return Err(invalid(format!(
+                "data section classifies unknown message type `{}`",
+                access.message
+            )));
         }
     }
     Ok(())

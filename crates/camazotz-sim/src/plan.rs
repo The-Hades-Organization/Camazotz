@@ -10,20 +10,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
-    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, SemanticClass,
-    SessionOrigin, Spec,
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
+    SemanticClass, SessionOrigin, Spec,
 };
 
 use crate::checksum;
+use crate::data_plan::DataPlan;
 use crate::dynamic::{
-    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic,
+    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic_and,
 };
 use crate::error::SimError;
-use crate::json_body::{JsonBodyPlan, shift_rules};
+use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
+use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
 use crate::wire::Place;
 
@@ -217,6 +219,13 @@ pub struct Plan {
     assigned_sessions: Arc<Sequence>,
     state_policy: StatePolicy,
     timing: TimingPlan,
+    /// Ligações escrita -> leitura da spec; `None` quando o simulador não guarda estado.
+    data: Option<DataPlan>,
+    store: Arc<DeviceStore>,
+    /// Valores que as leituras gravadas mostram: o último de cada chave semeia o estado do dispositivo e o primeiro
+    /// é o ponto de partida da conferência da reprodução.
+    initial_last: Values,
+    initial_first: Values,
 }
 
 impl Plan {
@@ -277,6 +286,13 @@ impl Plan {
             return Err(SimError::NothingToReplay);
         }
         let timing = TimingPlan::build(&spec, &initiated);
+        let data = DataPlan::build(&spec);
+        let (initial_first, initial_last) = data
+            .as_ref()
+            .map(|data| recorded_values(data, recording, &classified))
+            .unwrap_or_default();
+        let store = DeviceStore::in_memory();
+        store.seed(&initial_last)?;
         let mut plan = Self {
             spec,
             types,
@@ -287,6 +303,10 @@ impl Plan {
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
             state_policy: StatePolicy::default(),
+            data,
+            store: Arc::new(store),
+            initial_first,
+            initial_last,
         };
         plan.check_framing();
         plan.check_reproduction();
@@ -313,6 +333,14 @@ impl Plan {
 
     pub fn state_policy(&self) -> StatePolicy {
         self.state_policy
+    }
+
+    /// Troca o armazenamento do estado do dispositivo (por padrão, em memória). Semeia as chaves que faltam com os
+    /// últimos valores gravados; o que o armazenamento já tem, inclusive editado à mão, é mantido.
+    pub fn with_store(mut self, store: Arc<DeviceStore>) -> Result<Self, SimError> {
+        store.seed(&self.initial_last)?;
+        self.store = store;
+        Ok(self)
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -467,8 +495,15 @@ impl Plan {
         if exchange.is_none() {
             state.unknown_requests += 1;
         }
-        let mut response =
-            exchange.map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request)));
+        // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
+        let mut response = exchange.map(|exchange| {
+            let write_failure = kind.and_then(|index| self.store_write(index, request));
+            let mut response = self.render(state, exchange.response_type, &exchange.response, Some(request));
+            if write_failure.is_some() {
+                response.rewrite_reason = write_failure;
+            }
+            response
+        });
         if let (Some(response), Some(trace)) = (response.as_mut(), trace.as_mut()) {
             trace.state_dependent = dependent;
             // A resposta escolhida pelo estado é N2; a que caiu para replay por falha do plano mantém o motivo.
@@ -526,6 +561,19 @@ impl Plan {
         }
     }
 
+    /// Guarda os valores que o pedido de escrita traz; devolve o motivo para o log quando o armazenamento falha.
+    fn store_write(&self, kind: usize, request: &[u8]) -> Option<String> {
+        let data = self.data.as_ref().filter(|data| data.writes(kind))?;
+        let values = data.written(kind, request);
+        if values.is_empty() {
+            return None;
+        }
+        self.store
+            .put(values)
+            .err()
+            .map(|err| format!("state store not updated: {err}"))
+    }
+
     /// Guarda o id de sessão que o pedido traz: o do cliente vale sempre; o atribuído pelo dispositivo só quando a
     /// conexão ainda não tem um (o cliente o repete depois).
     fn adopt_session_id(&self, state: &mut SessionState, kind: usize, request: &[u8]) {
@@ -580,16 +628,22 @@ impl Plan {
         let candidates = if exact.is_empty() {
             let ty = &self.spec.messages[kind];
             let echoed = self.echoed_request_fields(&ty.id);
-            let wanted = ty
-                .resolved(request)
-                .map(|layout| without_dynamic(&layout, request, &echoed));
+            // Os valores que o pedido escreve no estado mudam de uma escrita para outra: não distinguem o pedido.
+            let comparable = |layout: &MessageType, bytes: &[u8]| {
+                let written = self
+                    .data
+                    .as_ref()
+                    .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
+                without_dynamic_and(layout, bytes, &echoed, &written)
+            };
+            let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
             self.exchanges
                 .iter()
                 .filter(|exchange| {
                     exchange.request_type == kind
                         && wanted.as_ref().is_some_and(|wanted| {
                             ty.resolved(&exchange.request)
-                                .is_some_and(|layout| &without_dynamic(&layout, &exchange.request, &echoed) == wanted)
+                                .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
                         })
                 })
                 .collect()
@@ -659,13 +713,21 @@ impl Plan {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() => {
+            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() && !self.reads_state(kind) => {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
-                let rules = self.rules_for(kind, recorded, request).and_then(|rules| match shift {
-                    Some((boundary, delta)) => shift_rules(&rules, boundary, delta).ok(),
-                    None => Some(rules),
+                let (patch, store_note) = if shift.is_some() {
+                    (None, None)
+                } else {
+                    self.stored_patch(kind, recorded)
+                };
+                let base: &[u8] = patch.as_ref().map_or(recorded, |patch| &patch.bytes);
+                // Os trechos que o valor guardado (ou o deslocamento do evento) moveu valem antes do corpo JSON.
+                let rules = self.rules_for(kind, recorded, request).and_then(|rules| match (&patch, shift) {
+                    (Some(patch), _) => shift_rules(&rules, patch.boundary, patch.delta).ok(),
+                    (None, Some((boundary, delta))) => shift_rules(&rules, boundary, delta).ok(),
+                    (None, None) => Some(rules),
                 });
                 if let Some(rules) = &rules {
                     self.assign_session_id(state, rules);
@@ -680,21 +742,22 @@ impl Plan {
                     // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
                     match &plan.json {
                         Some(json) => {
-                            let patched = json.apply(recorded, request, emitted, context.now)?;
+                            let patched = json.apply(base, request, emitted, context.now)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
-                        None => assemble(&rules, &self.spec.messages[kind], recorded, &context),
+                        None => assemble(&rules, &self.spec.messages[kind], base, &context),
                     }
                 });
                 match applied {
                     Ok(assembled) => {
-                        let reason = self.describe_rewrites(kind, &assembled.rewrites);
-                        (
-                            assembled.bytes,
-                            ResponseFidelity::at(FidelityLevel::DynamicFields),
-                            reason,
-                        )
+                        let reason = self.describe_rewrites(kind, &assembled.rewrites).or(store_note);
+                        let level = if patch.is_some() {
+                            FidelityLevel::StatefulData
+                        } else {
+                            FidelityLevel::DynamicFields
+                        };
+                        (assembled.bytes, ResponseFidelity::at(level), reason)
                     }
                     Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
@@ -706,6 +769,25 @@ impl Plan {
             fidelity,
             rewrite_reason,
             state_step: None,
+        }
+    }
+
+    fn reads_state(&self, kind: usize) -> bool {
+        self.data.as_ref().is_some_and(|data| data.reads(kind))
+    }
+
+    /// A mensagem gravada com os valores guardados no lugar dos gravados, e o motivo para o log quando o
+    /// armazenamento não pôde ser lido (a resposta segue com os valores gravados).
+    fn stored_patch(&self, kind: usize, recorded: &[u8]) -> (Option<Patched>, Option<String>) {
+        let Some(data) = self.data.as_ref().filter(|data| data.reads(kind)) else {
+            return (None, None);
+        };
+        match self.store.load() {
+            Ok(stored) => (data.patched(kind, recorded, &stored), None),
+            Err(err) => (
+                None,
+                Some(format!("state store unreadable, recorded values used: {err}")),
+            ),
         }
     }
 
@@ -894,8 +976,15 @@ impl Plan {
 
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
     fn check_reproduction(&mut self) {
+        // Conferência com estado novo: parte dos primeiros valores gravados e acompanha as escritas da conversa.
+        let fresh = DeviceStore::in_memory();
+        let seeded = fresh.seed(&self.initial_first).is_ok();
+        let original = std::mem::replace(&mut self.store, Arc::new(fresh));
         let mut state = self.new_session();
         let mut failing = BTreeSet::new();
+        if !seeded {
+            failing.extend((0..self.types.len()).filter(|&kind| self.reads_state(kind)));
+        }
         for item in &self.initiated {
             let rendered = self.render(&mut state, item.message_type, &item.bytes, None);
             if !self.reproduces(item.message_type, &rendered.bytes, &item.bytes) {
@@ -918,12 +1007,28 @@ impl Plan {
                 failing.insert(exchange.response_type);
             }
         }
+        self.store = original;
         for kind in failing {
             if self.types[kind].mode == Mode::Dynamic {
                 self.types[kind].mode = Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce));
             }
         }
     }
+}
+
+/// Os primeiros e os últimos valores que as leituras gravadas mostram, por chave.
+fn recorded_values(data: &DataPlan, recording: &Recording, classified: &[Option<usize>]) -> (Values, Values) {
+    let (mut first, mut last) = (Values::new(), Values::new());
+    for (message, kind) in recording.messages().iter().zip(classified) {
+        let Some(kind) = kind.filter(|&kind| data.reads(kind)) else {
+            continue;
+        };
+        for (key, value) in data.shown(kind, &message.bytes) {
+            first.entry(key.clone()).or_insert_with(|| value.clone());
+            last.insert(key, value);
+        }
+    }
+    (first, last)
 }
 
 fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {

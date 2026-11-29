@@ -78,7 +78,7 @@ fn field_bytes<'a>(
 }
 
 /// Lê o corpo JSON de uma mensagem. Só valores escalares são decodificados (objeto e lista guardam a contagem).
-fn parse_body(bytes: &[u8], message: usize, session: SessionId) -> Option<ParsedBody> {
+pub(crate) fn parse_body(bytes: &[u8], message: usize, session: SessionId) -> Option<ParsedBody> {
     let scan = scan_json_prefix(bytes)?;
     let mut body = ParsedBody::default();
     for node in &scan.nodes {

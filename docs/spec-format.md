@@ -211,6 +211,31 @@ A text or hybrid message may carry a JSON body: the field holds an object or a l
 
 **Simulator.** For `timestamp`, `counter` and `echo` paths the simulator rewrites only the span of the value in the recorded body: the current time in the recorded format and unit (epoch seconds with the recorded decimals, milliseconds, ISO 8601 with the recorded separator, fraction and `Z` or `+00:00`, `dd/mm/yyyy`, `hh:mm:ss`), the counter advanced by its step per emitted message, and the request value copied verbatim. Key order, spacing and space padding of strings stay as recorded, and the size field of the message is recomputed on the new body by the existing size rule. Other classes (`constant`, `enumeration`, `list_length`, `volatile`) come out as recorded. A body whose dynamic path no longer has the type of its class falls back to replay with `plan_did_not_reproduce`.
 
+## Data
+
+Optional `data` section: which message types read or write the device's data, and which written field shows up in which read. It is what lets the simulator reach N3 (stateful data). Omitted when `infer` finds no link.
+
+```json
+"data": {
+  "access": [{ "message": "set", "kind": "write", "confidence": 0.9, "evidence": [0, 2] }],
+  "links": [{
+    "write": { "message": "set", "target": "json", "path": "$.setpoint" },
+    "read":  { "message": "val", "target": "json", "path": "$.setpoint" },
+    "confidence": 0.9,
+    "evidence": [0, 3]
+  }]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `access[].message`, `kind` | A message `id` and `write` (a request whose fields change what a later read returns) or `read` (a request or response that shows stored values). |
+| `access[].confidence`, `evidence` | Confidence 0–1 and the capture message indices behind the classification. |
+| `links[].write`, `links[].read` | The two ends of a link: a message `id` plus `target`: `json` with a `path` (see [JSON bodies](#json-bodies)) or `field` with the `index` of the field in the type's `fields`. |
+| `links[].confidence`, `evidence` | As in `access`; the evidence is the write and the later read that shows its value. |
+
+**Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `camazotz state show|reset --state-dir DIR` prints or clears the files.
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:

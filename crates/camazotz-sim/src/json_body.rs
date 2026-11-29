@@ -291,6 +291,40 @@ pub(crate) fn shift_rules(rules: &[Rule], boundary: usize, delta: isize) -> Resu
         .collect()
 }
 
+/// Intervalo (aspas incluídas) do escalar de `path` no corpo JSON de `bytes`; `None` sem corpo legível ou sem o caminho.
+pub(crate) fn scalar_span(message: &MessageType, field: usize, bytes: &[u8], path: &str) -> Option<Range<usize>> {
+    let BodyScan { start, scan } = scan_body(message, field, bytes)?;
+    let node = scan.nodes.iter().find(|node| is_scalar(node) && node.path == path)?;
+    Some(shifted(&node.span, start))
+}
+
+/// Troca o texto dos escalares indicados (caminho, texto novo) no corpo JSON de `recorded`. `None` quando o corpo não é
+/// legível ou algum caminho não existe nele.
+pub(crate) fn replace_scalars(
+    message: &MessageType,
+    field: usize,
+    recorded: &[u8],
+    edits: &[(&str, Vec<u8>)],
+) -> Option<Patched> {
+    let BodyScan { start, scan } = scan_body(message, field, recorded)?;
+    let mut spans: Vec<(Range<usize>, &[u8])> = Vec::with_capacity(edits.len());
+    for (path, text) in edits {
+        let node = scan.nodes.iter().find(|node| is_scalar(node) && node.path == *path)?;
+        spans.push((shifted(&node.span, start), text));
+    }
+    spans.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut bytes = recorded.to_vec();
+    for (range, text) in spans {
+        bytes.splice(range, text.iter().copied());
+    }
+    let delta = isize::try_from(bytes.len()).ok()? - isize::try_from(recorded.len()).ok()?;
+    Some(Patched {
+        bytes,
+        boundary: start + scan.root.end,
+        delta,
+    })
+}
+
 /// Onde o corpo começa em `bytes` e o que há nele; `None` quando o campo não existe ou o corpo não é JSON.
 pub(crate) fn scan_body(message: &MessageType, field: usize, bytes: &[u8]) -> Option<BodyScan> {
     let layout = message.resolved(bytes)?;

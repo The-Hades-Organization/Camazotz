@@ -3,6 +3,8 @@ use std::io;
 
 use camazotz_spec::SpecError;
 
+use crate::store::StoreError;
+
 /// Falha ao montar o plano de resposta ou ao servir uma sessão.
 #[derive(Debug)]
 pub enum SimError {
@@ -18,6 +20,8 @@ pub enum SimError {
     InvalidEvents(String),
     /// Falha de rede ou de escrita do log de sessão.
     Io(io::Error),
+    /// Falha ao ler ou gravar o armazenamento de estado do dispositivo.
+    Store(StoreError),
 }
 
 impl fmt::Display for SimError {
@@ -34,6 +38,7 @@ impl fmt::Display for SimError {
             }
             Self::InvalidEvents(reason) => write!(f, "invalid event script: {reason}"),
             Self::Io(err) => write!(f, "i/o error: {err}"),
+            Self::Store(err) => write!(f, "{err}"),
         }
     }
 }
@@ -43,6 +48,7 @@ impl std::error::Error for SimError {
         match self {
             Self::Spec(err) => Some(err),
             Self::Io(err) => Some(err),
+            Self::Store(err) => Some(err),
             Self::InvalidRecording(_)
             | Self::NothingToReplay
             | Self::MessageTooLarge { .. }
@@ -60,5 +66,11 @@ impl From<SpecError> for SimError {
 impl From<io::Error> for SimError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
+    }
+}
+
+impl From<StoreError> for SimError {
+    fn from(err: StoreError) -> Self {
+        Self::Store(err)
     }
 }

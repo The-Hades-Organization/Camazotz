@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{emit, infer, mask, relay, simulate, validate};
+use crate::commands::{emit, infer, mask, relay, simulate, state, validate};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -35,6 +35,9 @@ pub enum Command {
     Emit(emit::EmitCommand),
     /// Replace sensitive values (credentials, serials, MACs, IPs) in a capture, recording or specification.
     Mask(mask::MaskArgs),
+    /// Inspect or clear the data a simulated device keeps between runs.
+    #[command(subcommand)]
+    State(state::StateCommand),
     /// Export a capture in another form (currently: a sanitized `pcap`).
     Export(mask::ExportArgs),
 }
@@ -49,6 +52,7 @@ pub async fn dispatch(command: &Command) -> Result<(), CliError> {
         Command::Accept(args) => validate::accept(args).await,
         Command::Emit(command) => emit::run(command),
         Command::Mask(args) => mask::mask(args),
+        Command::State(command) => state::run(command),
         Command::Export(args) => mask::export(args),
     }
 }

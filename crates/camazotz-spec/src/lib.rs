@@ -8,6 +8,7 @@
 
 mod body;
 mod checksum;
+mod data;
 mod error;
 mod fidelity;
 mod field;
@@ -24,6 +25,7 @@ pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };
 pub use checksum::encode_value;
+pub use data::{AccessKind, DataAccess, DataLink, DataModel, DataRef, DataTarget};
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{

@@ -14,6 +14,7 @@ mod analyze;
 mod ascii_length;
 mod cluster;
 mod content;
+mod data;
 mod delimiter;
 mod detect;
 mod detect_checksum;
@@ -42,12 +43,14 @@ mod length_prefix;
 mod message_types;
 mod opcode;
 mod pairing;
+mod rw_link;
 mod spec_build;
 mod timing;
 mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};
+pub use data::with_data;
 pub use detect::{
     Alternative, Candidate, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES, TypeDetections, class_name,
     detect_fields,

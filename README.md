@@ -82,6 +82,11 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
 
+# Stateful data: keep what the client writes in editable files, and inspect or clear them
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state
+camazotz state show --state-dir ./state
+camazotz state reset --state-dir ./state
+
 # Report in Markdown
 camazotz emit report --spec spec.json --capture capture.pcap -o report.md
 
