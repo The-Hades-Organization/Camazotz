@@ -4,6 +4,8 @@
 - Transport: TCP, server port 7400. The device is the TCP client (it dials the server) and the server sends the requests. Addresses are from the documentation ranges (RFC 5737); MACs are locally administered.
 - Content: 8 sessions, 158 request/response pairs (316 messages), 12 resource paths, requests repeated with different transaction ids and varied JSON bodies, about 5% error responses. The client's ephemeral port changes in each session.
 
+The `/Time/Sync` response body carries `epoch` (seconds) and `at` (ISO 8601, UTC), deterministic and fictitious, so JSON body inference has a timestamp in seconds and one in text.
+
 ## Message layout
 
 ```

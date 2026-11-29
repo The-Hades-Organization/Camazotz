@@ -123,6 +123,12 @@ fn given_a_spec_with_json_bodies_when_round_tripping_then_it_comes_back_equal() 
     let spec = textrpc_spec();
     let json = spec.to_json().expect("serializar");
     let back = Spec::from_json(&json).expect("ler de volta");
+    assert_eq!(back.bodies.len(), spec.bodies.len());
+    for (a, b) in back.bodies.iter().zip(&spec.bodies) {
+        for (fa, fb) in a.schema.json_fields().iter().zip(b.schema.json_fields()) {
+            assert_eq!(fa, fb, "campo {}", fb.path);
+        }
+    }
     assert_eq!(back, spec);
     assert_eq!(back.to_json().expect("serializar de novo"), json);
 }

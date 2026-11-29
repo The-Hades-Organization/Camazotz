@@ -122,6 +122,42 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 | `level` | `replay`, `dynamic_fields`, `conversation_state`, `stateful_data`, `timing_and_events`, `behavior` (N0–N5 in [fidelity.md](fidelity.md)) |
 | `fallback_reason` | Optional, only with `level: replay`: `unknown_request`, `plan_did_not_reproduce`, `unlinked_write` |
 
+## JSON bodies
+
+A text or hybrid message may carry a JSON body: the field holds an object or a list, framed by its length field or by balanced braces. The optional top-level array `bodies` describes it by JSON path instead of leaving it an opaque block. A specification without `bodies` loads and behaves as before.
+
+```json
+"bodies": [
+  {
+    "message": "time-sync-response",
+    "field": 4,
+    "kind": "json",
+    "fields": [
+      { "path": "$.epoch", "json_type": "integer", "range": { "min": 1700000000, "max": 1700000090 },
+        "class": "timestamp", "format": "epoch_seconds", "confidence": 0.95, "evidence": [3, 9] },
+      { "path": "$.args.channel", "json_type": "string", "optional": true,
+        "class": "echo", "request_path": "$.args.channel", "confidence": 0.9, "evidence": [4] }
+    ]
+  }
+]
+```
+
+| Key | Meaning |
+|---|---|
+| `message` | `id` of the message type. |
+| `field` | Index, in the type's `fields`, of the field that holds the body. The body starts at that field's offset and ends where the braces balance. |
+| `kind` | `json`. |
+| `fields[].path` | Stable identifier of the value (see below). |
+| `fields[].json_type` | `null`, `bool`, `integer`, `number`, `string`, `array`, `object` or `mixed`. |
+| `fields[].optional` | Present only when the path is absent from part of the messages of the type. |
+| `fields[].range`, `length` | Numeric range of a number, or length range of a string, list or object. |
+| `fields[].class` | `constant` (`value`), `enumeration` (`values`), `counter` (`step`), `timestamp` (`format`: `epoch_seconds`, `epoch_milliseconds`, `date_dmy`, `time_hms`, `iso8601`), `volatile`, `echo` (`request_path`, a path in the paired request body), `list_length` (`of`) or `unknown`. |
+| `fields[].confidence`, `evidence` | As in a message field. |
+
+**Paths.** `$` is the root, `.key` descends into an object, `["key"]` is used when the key is not a plain identifier, and `[]` descends into the items of a list without an index, because lists vary in length. Examples: `$.args.channel`, `$["odd key"]`, `$.rows[].v`. A path is the stable identifier of a body field: the data waves (`data-rw`) read and write the body by it, so a path is never renamed once published.
+
+**Simulator.** For `timestamp`, `counter` and `echo` paths the simulator rewrites only the span of the value in the recorded body: the current time in the recorded format and unit (epoch seconds with the recorded decimals, milliseconds, ISO 8601 with the recorded separator, fraction and `Z` or `+00:00`, `dd/mm/yyyy`, `hh:mm:ss`), the counter advanced by its step per emitted message, and the request value copied verbatim. Key order, spacing and space padding of strings stay as recorded, and the size field of the message is recomputed on the new body by the existing size rule. Other classes (`constant`, `enumeration`, `list_length`, `volatile`) come out as recorded. A body whose dynamic path no longer has the type of its class falls back to replay with `plan_did_not_reproduce`.
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
@@ -130,5 +166,6 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
+- a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
 - a field has width 0 or an `offset + width` that overflows;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

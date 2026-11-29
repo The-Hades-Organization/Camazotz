@@ -17,6 +17,7 @@ use crate::dynamic::{
     Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
 };
 use crate::error::SimError;
+use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
 use crate::wire::Place;
@@ -44,6 +45,8 @@ enum Mode {
 #[derive(Debug, Clone)]
 struct TypePlan {
     rules: Vec<Rule>,
+    /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
+    json: Option<JsonBodyPlan>,
     frame: FrameRule,
     mode: Mode,
 }
@@ -185,7 +188,21 @@ impl Plan {
                     }
                     _ => Mode::Dynamic,
                 };
-                TypePlan { rules, frame, mode }
+                let json = spec
+                    .bodies
+                    .iter()
+                    .find(|body| body.message == message.id)
+                    .and_then(|body| {
+                        let parent_body = request
+                            .and_then(|parent| spec.bodies.iter().find(|candidate| candidate.message == parent.id));
+                        JsonBodyPlan::build(body, message, samples, request.zip(parent_body))
+                    });
+                TypePlan {
+                    rules,
+                    json,
+                    frame,
+                    mode,
+                }
             })
             .collect();
 
@@ -362,7 +379,9 @@ impl Plan {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
+            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() => {
+                verbatim(ResponseFidelity::at(FidelityLevel::Replay))
+            }
             Mode::Dynamic => {
                 let mut bytes = recorded.to_vec();
                 let context = Context {
@@ -373,7 +392,17 @@ impl Plan {
                 let applied = self
                     .rules_for(kind, recorded, request)
                     .ok_or(RuleError)
-                    .and_then(|rules| apply_rules(&rules, &mut bytes, &context));
+                    .and_then(|rules| {
+                        let rules = match &plan.json {
+                            Some(json) => {
+                                let patched = json.apply(recorded, request, emitted, context.now)?;
+                                bytes = patched.bytes;
+                                shift_rules(&rules, patched.boundary, patched.delta)?
+                            }
+                            None => rules,
+                        };
+                        apply_rules(&rules, &mut bytes, &context)
+                    });
                 match applied {
                     Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
                     Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
@@ -463,6 +492,14 @@ impl Plan {
 
     /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
     fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        match &self.types[kind].json {
+            // Os caminhos dinâmicos do corpo JSON mudam de valor e de largura: compara sem eles.
+            Some(json) => self.reproduces_flat(kind, &json.neutralize(generated), &json.neutralize(recorded)),
+            None => self.reproduces_flat(kind, generated, recorded),
+        }
+    }
+
+    fn reproduces_flat(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
         let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
             return generated == recorded;
         };

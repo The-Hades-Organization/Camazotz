@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- JSON bodies as fields by path. `camazotz-infer` unions the JSON objects of each message type into a schema (path, JSON type, required or optional, value range, enumeration) and classifies each path as constant, enumeration, counter, timestamp (epoch in seconds or milliseconds, ISO 8601, `dd/mm/yyyy`, `hh:mm:ss`), volatile, echo of the paired request body or list length. The specification gains the optional top-level `bodies` (additive; documented in `docs/spec-format.md`, with the path syntax as the stable field identifier for `data-rw`). The simulator rewrites the timestamp, counter and echo paths of the recorded body in place, keeping key order and spacing, and the size field follows the new body; `emit report` gets a "JSON body" table per type. The `textrpc` time resource carries an epoch and an ISO timestamp in its response body.
+
 ### Fixed
 
 - `camazotz-infer` cuts a text token that glues a transaction id to the next token with no separator (an id followed by an endpoint in the request, by a serial in the response): when the digit run has the same width in every message of the direction, the id becomes its own field (counter in the request, echo in the response) and the rest keeps its shape (an endpoint stays volatile and echoed). A digit run of varying width, with nothing after it, shorter than three digits or in a token that never changes is left alone; the cut is decided over the whole direction, so a type seen once is cut like its siblings. The cut also covers an alphanumeric id: when the values of a token share a constant suffix of four bytes or more and differ only in a fixed-width alphanumeric head of five or more characters (or the mirror, a constant prefix and a fixed-width alphanumeric tail of four or more), the token is split there; a token of equal width with a date or time shape is not. A fixed-width alphanumeric field that grows in base-62 order (0-9, a-z, A-Z) within each session is volatile, so a type seen once inherits it.

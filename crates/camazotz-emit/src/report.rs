@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use camazotz_spec::{
-    Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType, Opcode, SemanticClass, Spec,
-    StringEncoding, Transport,
+    Direction, Endianness, FallbackReason, FidelityLevel, Field, JsonClass, JsonField, MessageRole, MessageType,
+    Opcode, SemanticClass, Spec, StringEncoding, Transport,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
@@ -127,6 +127,7 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
     }
     out.push('\n');
     write_field_table(out, &message.fields);
+    write_json_body(out, spec, message);
     write_examples(out, message, context);
 }
 
@@ -175,6 +176,54 @@ fn write_field_table(out: &mut String, fields: &[Field]) {
         );
     }
     out.push('\n');
+}
+
+/// O esquema do corpo JSON do tipo, um caminho por linha; sem corpo JSON, nada.
+fn write_json_body(out: &mut String, spec: &Spec, message: &MessageType) {
+    let Some(body) = spec.bodies.iter().find(|body| body.message == message.id) else {
+        return;
+    };
+    let field_name = message.fields.get(body.field).map_or("?", |field| field.name.as_str());
+    let _ = writeln!(out, "### JSON body in field {}\n", code(field_name));
+    out.push_str("| Path | Type | Required | Range | Class | Confidence |\n|---|---|---|---|---|---|\n");
+    for field in body.schema.json_fields() {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {:.2} |",
+            code(&field.path),
+            field.json_type.as_str(),
+            if field.optional { "no" } else { "yes" },
+            cell(&json_range_text(field)),
+            cell(&json_class_text(&field.semantics)),
+            field.confidence.get()
+        );
+    }
+    out.push('\n');
+}
+
+fn json_range_text(field: &JsonField) -> String {
+    match (field.range, field.length) {
+        (Some(range), _) => format!("{} to {}", range.min, range.max),
+        (None, Some(length)) => format!("length {} to {}", length.min, length.max),
+        (None, None) => "-".to_string(),
+    }
+}
+
+fn json_class_text(class: &JsonClass) -> String {
+    match class {
+        JsonClass::Constant { value } => format!("constant `{value}`"),
+        JsonClass::Enumeration { values } => {
+            let list: Vec<String> = values.iter().map(|value| format!("`{value}`")).collect();
+            format!("enumeration {{{}}}", list.join(", "))
+        }
+        JsonClass::Counter { step: Some(step) } => format!("counter (step {step})"),
+        JsonClass::Counter { step: None } => "counter".to_string(),
+        JsonClass::Timestamp { format } => format!("timestamp ({})", format.as_str()),
+        JsonClass::Volatile => "volatile".to_string(),
+        JsonClass::Echo { request_path } => format!("echo of {}", code(request_path)),
+        JsonClass::ListLength { of } => format!("length of {}", code(of)),
+        JsonClass::Unknown => "unknown".to_string(),
+    }
 }
 
 fn write_examples(out: &mut String, message: &MessageType, context: &ReportContext) {

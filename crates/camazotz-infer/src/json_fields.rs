@@ -196,11 +196,14 @@ fn schema_of(found: &TypeBodies, request: Option<&RequestBodies<'_>>) -> Vec<Jso
             };
             let verdict = json_detect::classify(&samples);
             let evidence: Vec<usize> = present.iter().copied().take(MAX_EVIDENCE).collect();
-            let confidence = f64::from(
+            // Quatro casas: o arquivo da especificação guarda o decimal curto, que volta idêntico na leitura.
+            let confidence = (f64::from(
                 verdict
                     .confidence
                     .min(crate::framing::confidence_from_count(present.len())),
-            );
+            ) * CONFIDENCE_SCALE)
+                .round()
+                / CONFIDENCE_SCALE;
             JsonField {
                 path: path.to_string(),
                 json_type,
@@ -217,6 +220,8 @@ fn schema_of(found: &TypeBodies, request: Option<&RequestBodies<'_>>) -> Vec<Jso
         })
         .collect()
 }
+
+const CONFIDENCE_SCALE: f64 = 10_000.0;
 
 /// Os corpos do tipo de pedido ao qual um tipo de resposta responde, e os pares (pedido, resposta).
 pub(crate) struct RequestBodies<'a> {
