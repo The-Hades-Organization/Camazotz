@@ -1319,20 +1319,22 @@ fn pair_up(
                         .as_ref()
                         .is_none_or(|target| *target == spec.messages[request_kind].id)
                 };
-                let position = if let Some(link) = &correlations[kind] {
-                    // Resposta que ecoa um id único do pedido fecha o pedido de mesmo id, não o mais antigo.
-                    let echoed = field_bytes(ty, &message.bytes, link.response_field);
-                    echoed.and_then(|echoed| {
-                        pending.iter().position(|entry| {
-                            let (request_index, request_kind) = *entry;
-                            matches(entry)
-                                && field_bytes(
-                                    &spec.messages[request_kind],
-                                    &messages[request_index].bytes,
-                                    link.request_field,
-                                ) == Some(echoed)
-                        })
+                // Resposta que ecoa um id único do pedido fecha o pedido de mesmo id, não o mais antigo.
+                let correlated = correlations[kind].as_ref().and_then(|link| {
+                    let echoed = field_bytes(ty, &message.bytes, link.response_field)?;
+                    pending.iter().position(|entry| {
+                        let (request_index, request_kind) = *entry;
+                        matches(entry)
+                            && field_bytes(
+                                &spec.messages[request_kind],
+                                &messages[request_index].bytes,
+                                link.request_field,
+                            ) == Some(echoed)
                     })
+                });
+                // Sem id correspondente (resposta truncada, id desconhecido) vale o pareamento por ordem.
+                let position = if correlated.is_some() {
+                    correlated
                 } else if burst {
                     pending.iter().position(matches)
                 } else {

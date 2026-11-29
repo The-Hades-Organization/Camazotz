@@ -264,6 +264,33 @@ fn given_responses_recorded_out_of_order_when_pairing_then_the_transaction_id_pa
 }
 
 #[test]
+fn given_a_response_with_an_unknown_transaction_id_when_pairing_then_it_pairs_by_order() {
+    let paths = [(path(1), 1), (path(2), 2), (path(3), 3)];
+    let ids = ["000001", "000002", "000003"];
+    let mut messages: Vec<RecordedMessage> = ids
+        .iter()
+        .zip(&paths)
+        .map(|(id, (path, _))| message(Direction::ClientToDevice, request(id, path, "")))
+        .collect();
+    // A segunda resposta ecoa um id que nenhum pedido tem.
+    for (at, id) in ["000001", "999999", "000003"].iter().enumerate() {
+        let (path, reading) = &paths[at];
+        messages.push(message(
+            Direction::DeviceToClient,
+            response(id, path, &body(path, *reading)),
+        ));
+    }
+    let plan = Plan::build(spec(false), &Recording::new(messages).unwrap()).unwrap();
+    let mut state = plan.new_session();
+
+    let (path, reading) = &paths[1];
+    let reply = plan.respond(&mut state, &request(ids[1], path, ""));
+    // O id gravado (desconhecido) não importa aqui: o que prova o pareamento é o corpo do caminho pedido.
+    let recorded = response("999999", path, &body(path, *reading));
+    assert_eq!(bytes(&reply), recorded);
+}
+
+#[test]
 fn given_a_spec_without_selectors_when_responding_then_the_choice_does_not_use_them() {
     let plan = Plan::build(spec(false), &ordered_recording()).unwrap();
     let mut state = plan.new_session();

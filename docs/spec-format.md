@@ -287,7 +287,7 @@ Optional top-level array `selectors`: for a request type, the fields whose value
 
 **Inference.** A field is a selector when the response body (or response type) is a function of its value in the paired exchanges, with enough repeated values and a purity above chance. Pairing uses a request field that the response echoes and that is unique per exchange (a transaction id) when there is one, and the order otherwise.
 
-**Simulator.** Among the recorded exchanges of the request type, the simulator keeps those with the same selector values as the request, then applies the usual criteria (non-dynamic fields, then state). A request with a known selector value but tokens or parameters never recorded is answered by the exchange with the same selector that shares the most tokens (logged `selector_nearest`; an exact match is logged `selector`); echo and width rules build the response as usual. When several exchanges share the selector values, each session takes them in turn, starting from the first (or from a position drawn by `--seed`).
+**Simulator.** Among the recorded exchanges of the request type, the simulator keeps those with the same selector values as the request, then applies the usual criteria (non-dynamic fields, then state). A request with a known selector value but tokens or parameters never recorded is answered by the exchange with the same selector that shares the most tokens (logged `selector_nearest`; an exact match is logged `selector`); echo and width rules build the response as usual. When several exchanges share the selector values, each session takes them in turn, starting from the first.
 
 ## Validation
 
