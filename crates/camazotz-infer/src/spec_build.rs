@@ -549,6 +549,7 @@ pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError>
     let detections = detect_fields(flows, &types, &fields);
     let spec = build_spec(protocol, &types, &fields, &detections)?;
     let spec = with_json_bodies(spec, flows, &types, &fields)?;
+    let spec = crate::structure_build::with_structures(spec, flows, &types)?;
     let spec = crate::data::with_data(spec, flows, &types, None)?;
     crate::selector::with_selectors(spec, flows, &types)
 }

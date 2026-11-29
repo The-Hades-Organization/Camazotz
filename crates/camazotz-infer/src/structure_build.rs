@@ -1,0 +1,254 @@
+//! Monta a seção `structures` da especificação a partir dos detectores de estrutura: para cada tipo de mensagem sem
+//! corpo JSON, procura um trecho TLV a partir de algum início de campo e descreve a árvore por caminho.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use camazotz_spec::{
+    Confidence, Endianness, Field, NodeClass, Occurs, SemanticClass, Spec, SpecError, Structure, StructureNode,
+    StructureShape, ValueLengthRange,
+};
+
+use crate::detect_tlv::{self, Fitted, Path};
+use crate::flow::Flow;
+use crate::framing::confidence_from_count;
+use crate::message_types::TypeAnalysis;
+
+/// Quantos campos, do começo do tipo, são candidatos a iniciar a estrutura.
+const MAX_START_FIELD: usize = 8;
+
+/// Folhas distintas que uma sequência plana de blocos precisa ter para valer como estrutura.
+const MIN_FLAT_LEAVES: usize = 4;
+
+/// Mensagens em que uma folha precisa aparecer para contar como recorrente.
+const MIN_RECURRENCE: usize = 3;
+
+/// Quantas mensagens ficam como evidência do campo da estrutura.
+const MAX_FIELD_EVIDENCE: usize = 8;
+
+/// Uma estrutura TLV achada para um tipo, antes de resolver os ecos.
+struct Found {
+    type_index: usize,
+    start_field: usize,
+    start_offset: usize,
+    width: usize,
+    fitted: Fitted,
+}
+
+/// Acrescenta à especificação as estruturas aninhadas dos tipos de mensagem. Tipo que já tem corpo JSON fica como está;
+/// tipo em que nenhuma codificação vale (ou que estoura o teto de nós) fica plano. Sem estrutura a especificação sai
+/// igual.
+pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Result<Spec, SpecError> {
+    let bytes = |message: usize| -> &[u8] {
+        let reference = &types.messages[message];
+        &flows[reference.flow].data[reference.range.clone()]
+    };
+    let sessions = |message: usize| types.messages[message].session;
+    let message_len = |message: usize| bytes(message).len();
+
+    let mut found: Vec<Found> = Vec::new();
+    for (type_index, kind) in types.types.iter().enumerate() {
+        let Some(message_type) = spec.messages.iter().find(|candidate| candidate.id == kind.id) else {
+            continue;
+        };
+        if spec.bodies.iter().any(|body| body.message == kind.id) {
+            continue;
+        }
+        let shortest = kind.messages.iter().map(|message| bytes(*message).len()).min().unwrap_or(0);
+        for (index, field) in message_type.fields.iter().enumerate().take(MAX_START_FIELD) {
+            if field.offset >= shortest || field.delimiter.is_some() {
+                continue;
+            }
+            let regions: Vec<(usize, &[u8])> = kind
+                .messages
+                .iter()
+                .filter_map(|message| Some((*message, bytes(*message).get(field.offset..)?)))
+                .collect();
+            let Some(fitted) = detect_tlv::best_fit(&regions, &sessions, &message_len).filter(describes_a_structure)
+            else {
+                continue;
+            };
+            let reference = fitted.members.first().map_or(0, |message| bytes(*message).len());
+            found.push(Found {
+                type_index,
+                start_field: index,
+                start_offset: field.offset,
+                width: reference.saturating_sub(field.offset).max(1),
+                fitted,
+            });
+            break;
+        }
+    }
+
+    // Cada estrutura entra sozinha e só fica se a especificação continua válida (um eco de outro tipo pode apontar
+    // para um campo que a fusão apaga); a que não passa deixa o tipo plano.
+    for item in &found {
+        let kind = &types.types[item.type_index];
+        let echoes = echoes_of(item, &found, types);
+        let mut candidate = spec.clone();
+        candidate.structures.push(Structure {
+            message: kind.id.clone(),
+            field: item.start_field,
+            shape: StructureShape::Tlv {
+                tag: item.fitted.encoding.tag,
+                length: item.fitted.encoding.length,
+                max_depth: item.fitted.depth.clamp(1, camazotz_spec::MAX_STRUCTURE_DEPTH),
+                nodes: nodes_of(item, &echoes, &sessions, &message_len, kind.direction),
+            },
+        });
+        let message_type = candidate
+            .messages
+            .iter_mut()
+            .find(|message_type| message_type.id == kind.id)
+            .expect("tipo já conferido");
+        merge_fields(&mut message_type.fields, item);
+        if candidate.validate().is_ok() {
+            spec = candidate;
+        }
+    }
+    Ok(spec)
+}
+
+/// A leitura descreve uma estrutura de verdade: há bloco dentro de bloco com duas folhas recorrentes, ou ao menos
+/// `MIN_FLAT_LEAVES` folhas recorrentes numa sequência plana. Um cabeçalho de comprimento variável seguido de dois ou três campos também fecha como "TLV" por acaso.
+fn describes_a_structure(fitted: &Fitted) -> bool {
+    // Folha que reaparece em várias mensagens: tag que carrega significado, não coincidência de bytes aleatórios.
+    let recurring = fitted
+        .leaves
+        .values()
+        .filter(|samples| samples.iter().map(|leaf| leaf.message).collect::<BTreeSet<_>>().len() >= MIN_RECURRENCE)
+        .count();
+    let nested = fitted.constructed.iter().any(|path| path.len() >= 2);
+    recurring >= if nested { 2 } else { MIN_FLAT_LEAVES }
+}
+
+/// Funde os campos de `start_field` até o fim num só campo, que carrega a estrutura.
+fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
+    fields.truncate(item.start_field);
+    let step = item.fitted.members.len().div_ceil(MAX_FIELD_EVIDENCE).max(1);
+    fields.push(Field {
+        name: format!("field_{:02}", item.start_field),
+        offset: item.start_offset,
+        width: item.width,
+        endianness: Endianness::Big,
+        semantics: SemanticClass::Unknown,
+        confidence: Confidence::new(f64::from(confidence_from_count(item.fitted.members.len())))
+            .expect("confiança em 0..=1"),
+        evidence: item.fitted.members.iter().copied().step_by(step).collect(),
+        rule: None,
+        delimiter: None,
+    });
+}
+
+/// O eco de cada folha da resposta: caminho (no texto da especificação) da folha do pedido que ela repete.
+fn echoes_of(item: &Found, all: &[Found], types: &TypeAnalysis) -> BTreeMap<Path, (String, f32, Vec<usize>)> {
+    let mut echoes = BTreeMap::new();
+    let kind = &types.types[item.type_index];
+    let Some(pairing) = &kind.responds_to else {
+        return echoes;
+    };
+    let Some(request) = all
+        .iter()
+        .find(|candidate| types.types[candidate.type_index].id == pairing.request_type)
+    else {
+        return echoes;
+    };
+    let pairs: BTreeMap<usize, usize> = pairing.pairs.iter().map(|(ask, answer)| (*answer, *ask)).collect();
+    for (path, samples) in &item.fitted.leaves {
+        if let Some((request_path, confidence, evidence)) =
+            detect_tlv::find_echo(samples, &request.fitted.leaves, &pairs)
+        {
+            echoes.insert(path.clone(), (path_text(&request.fitted, &request_path), confidence, evidence));
+        }
+    }
+    echoes
+}
+
+/// O caminho como a especificação o escreve: um passo por nível em hexadecimal minúsculo, com `[]` nos passos
+/// ancestrais cuja tag se repete no nível. O último passo nunca leva `[]`.
+fn path_text(fitted: &Fitted, path: &Path) -> String {
+    let mut text = String::new();
+    for (depth, tag) in path.iter().enumerate() {
+        text.push('/');
+        for byte in tag {
+            text.push_str(&format!("{byte:02x}"));
+        }
+        let repeats = depth + 1 < path.len()
+            && fitted
+                .shape
+                .get(&path[..=depth].to_vec())
+                .is_some_and(|(_, _, most)| *most > 1);
+        if repeats {
+            text.push_str("[]");
+        }
+    }
+    text
+}
+
+fn occurs_of(fitted: &Fitted, path: &Path) -> Option<Occurs> {
+    let (with, total, most) = *fitted.shape.get(path)?;
+    Some(if most > 1 {
+        Occurs::Many
+    } else if with < total {
+        Occurs::Optional
+    } else {
+        Occurs::One
+    })
+}
+
+fn nodes_of(
+    item: &Found,
+    echoes: &BTreeMap<Path, (String, f32, Vec<usize>)>,
+    sessions: &dyn Fn(usize) -> camazotz_capture::SessionId,
+    message_len: &dyn Fn(usize) -> usize,
+    direction: camazotz_capture::Direction,
+) -> Vec<StructureNode> {
+    let fitted = &item.fitted;
+    let to_device = direction == camazotz_capture::Direction::ToDevice;
+    let mut nodes: Vec<(Path, StructureNode)> = Vec::new();
+    for path in &fitted.constructed {
+        nodes.push((
+            path.clone(),
+            StructureNode {
+                path: path_text(fitted, path),
+                constructed: true,
+                occurs: occurs_of(fitted, path),
+                class: None,
+                length_range: None,
+                confidence: None,
+                evidence: Vec::new(),
+            },
+        ));
+    }
+    for (path, samples) in &fitted.leaves {
+        let mut class = detect_tlv::classify(samples, sessions, message_len, to_device);
+        let mut confidence = class.confidence;
+        let mut evidence = class.evidence.clone();
+        if let Some((request_path, echo_confidence, echo_evidence)) = echoes.get(path) {
+            class.class = NodeClass::Echo {
+                request_path: Some(request_path.clone()),
+                request_field: None,
+            };
+            confidence = *echo_confidence;
+            evidence = echo_evidence.clone();
+        }
+        let occurs = occurs_of(fitted, path).filter(|occurs| *occurs != Occurs::One);
+        nodes.push((
+            path.clone(),
+            StructureNode {
+                path: path_text(fitted, path),
+                constructed: false,
+                occurs,
+                class: Some(class.class),
+                length_range: Some(ValueLengthRange {
+                    min: class.min,
+                    max: class.max,
+                }),
+                confidence: Confidence::new(f64::from(confidence.clamp(0.0, 1.0))).ok(),
+                evidence,
+            },
+        ));
+    }
+    // Ordem dos caminhos (pai antes dos filhos), estável entre execuções.
+    nodes.sort_by(|left, right| left.0.cmp(&right.0));
+    nodes.into_iter().map(|(_, node)| node).collect()
+}
