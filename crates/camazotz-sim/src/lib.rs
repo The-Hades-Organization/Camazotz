@@ -23,6 +23,7 @@ mod matcher;
 mod plan;
 mod recording;
 mod session;
+mod timestamp;
 mod wire;
 
 pub use acceptance::{AcceptanceReport, Expectation, ScriptStep, StepFailure, evaluate_script, run_acceptance};
@@ -30,11 +31,11 @@ pub use coverage::{
     CapturedMessage, CoverageReport, FieldViolation, TypeCoverage, UnexplainedMessage, UnexplainedReason,
     measure_coverage,
 };
-pub use diff::{DiffConfig, DiffError, DiffReport, FieldDivergences, compare_replies, run_diff};
+pub use diff::{DiffConfig, DiffError, DiffReport, FieldDivergences, compare_replies, compare_replies_to, run_diff};
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
 pub use diff_link::{Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, Reply as PlanReply, Response, SessionState};
+pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};

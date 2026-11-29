@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- `camazotz-sim` matches a request to a recorded one by type and non-dynamic fields only (counter, echo, timestamp, volatile and size fields are ignored, so an ephemeral port or a new transaction id still matches) and builds the response from the rules: echo fields are copied from the request being answered, timestamps are rendered from the current UTC time in the rule's format (injectable clock via `Plan::with_clock`), and size and counter fields written as fixed-width ASCII decimal are recomputed at their width. `diff` and `accept` check an echo against the request (`compare_replies_to`), a timestamp by format and a 5 s tolerance, ignore volatile fields with a warning and read an ASCII decimal size.
 - Roadmap phases renamed to versions: MVP is v0.1.0, v1 is v0.2.0, v2 is v0.3.0.
 - `camazotz-sim` diff: a counter field is equivalent when the candidate follows the reference's rule (same value, or same step from the previous response of that type), instead of requiring an absolute advance. Two simulators of the same recording now diff as 100% equivalent.
 

@@ -85,8 +85,15 @@ pub(crate) fn reply_bytes(reply: &Reply) -> Option<&[u8]> {
     }
 }
 
-/// Compara duas sequências de respostas já coletadas (uma por pedido). Pura: é o que o teste exercita sem rede.
+/// Compara duas sequências de respostas já coletadas (uma por pedido). Pura: é o que o teste exercita sem rede. Sem os
+/// pedidos, o eco é conferido por igualdade com a referência; use [`compare_replies_to`] quando os tiver.
 pub fn compare_replies(spec: &Spec, reference: &[Reply], candidate: &[Reply]) -> DiffReport {
+    compare_replies_to(spec, &[], reference, candidate)
+}
+
+/// Como [`compare_replies`], com os pedidos que geraram as respostas: o eco do candidato tem que repetir o campo do
+/// pedido da mesma posição. `requests` pode ser mais curta que as respostas.
+pub fn compare_replies_to(spec: &Spec, requests: &[Vec<u8>], reference: &[Reply], candidate: &[Reply]) -> DiffReport {
     let mut comparer = Comparer::new(spec);
     let total = reference.len().max(candidate.len());
     let mut divergences = Vec::new();
@@ -94,6 +101,7 @@ pub fn compare_replies(spec: &Spec, reference: &[Reply], candidate: &[Reply]) ->
     for exchange in 0..total {
         let comparison = comparer.compare(
             exchange,
+            requests.get(exchange).map(Vec::as_slice),
             reference.get(exchange).and_then(reply_bytes),
             candidate.get(exchange).and_then(reply_bytes),
         );
@@ -149,5 +157,5 @@ pub async fn run_diff(spec: &Spec, requests: &[Vec<u8>], config: &DiffConfig) ->
         collect_replies(reference, requests),
         collect_replies(candidate, requests),
     );
-    Ok(compare_replies(spec, &reference, &candidate))
+    Ok(compare_replies_to(spec, requests, &reference, &candidate))
 }

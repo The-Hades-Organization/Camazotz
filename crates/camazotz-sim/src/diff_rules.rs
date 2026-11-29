@@ -121,10 +121,25 @@ impl CounterTracker {
     }
 }
 
+/// Menor largura em que um campo todo em dígitos ASCII é lido como decimal em texto (e não como binário).
+const MIN_DECIMAL_TEXT_WIDTH: usize = 3;
+
+/// O campo lido como decimal ASCII de largura fixa; `None` quando é curto demais ou tem outro byte além de dígitos.
+fn decimal_text(bytes: &[u8], field: &Field) -> Option<u64> {
+    if field.width < MIN_DECIMAL_TEXT_WIDTH || field.width > 19 {
+        return None;
+    }
+    field_bytes(bytes, field)?.iter().try_fold(0u64, |acc, byte| {
+        byte.is_ascii_digit().then(|| acc * 10 + u64::from(byte - b'0'))
+    })
+}
+
 /// Checa o tamanho pela regra: o valor é o tamanho da mensagem, o dela a partir do campo, ou o de um trecho que cabe
 /// depois do campo.
 fn size_holds(field: &Field, bytes: &[u8]) -> bool {
-    let Some(value) = field_value(bytes, field.offset, field.width, field.endianness) else {
+    let Some(value) =
+        decimal_text(bytes, field).or_else(|| field_value(bytes, field.offset, field.width, field.endianness))
+    else {
         return false;
     };
     let Ok(value) = usize::try_from(value) else {
