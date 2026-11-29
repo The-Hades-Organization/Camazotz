@@ -368,6 +368,7 @@ mod tests {
             role: MessageRole::Response,
             responds_to: None,
             fidelity: None,
+            initiative: None,
             fields,
         }
     }

@@ -98,6 +98,7 @@ impl InferredType {
             role: self.role,
             responds_to: self.responds_to.as_ref().map(|pairing| pairing.request_type.clone()),
             fidelity: None,
+            initiative: None,
             fields: Vec::new(),
         }
     }

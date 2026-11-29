@@ -9,8 +9,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use camazotz_sim::{Frame, Options, Plan, RecordedMessage, Recording, SessionLog, SimError, Simulator};
 use camazotz_spec::{
-    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType,
-    Opcode, Protocol, ResponseFidelity, SemanticClass, Spec, Transport,
+    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, Initiative, InitiativeBasis,
+    MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SemanticClass, Spec, Transport,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -68,6 +68,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
         },
         responds_to: request.map(str::to_owned),
         fidelity: None,
+        initiative: None,
         fields,
     }
 }
@@ -97,6 +98,11 @@ fn spec(device_role: DeviceRole, transport: Transport) -> Spec {
         message("ack-response", 0x83, Some("ack-request"), Vec::new()),
         message("hello", 0x90, None, Vec::new()),
     ];
+    // O hello é a primeira mensagem da sessão: só por isso a especificação o marca como iniciativa do dispositivo.
+    spec.messages.last_mut().unwrap().initiative = Some(Initiative {
+        basis: InitiativeBasis::FirstOfSession,
+        evidence: vec![0],
+    });
     spec
 }
 

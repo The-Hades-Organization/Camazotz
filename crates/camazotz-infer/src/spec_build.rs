@@ -1,12 +1,79 @@
 //! Montagem da especificação a partir do encadeamento enquadramento, tipos, campos e detectores.
 
-use camazotz_spec::{Confidence, Protocol, SemanticClass, Spec, SpecError};
+use std::collections::{BTreeMap, BTreeSet};
+
+use camazotz_capture::Direction;
+use camazotz_spec::{Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError};
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
-use crate::message_types::{TypeAnalysis, infer_types};
+use crate::message_types::{InferredType, TypeAnalysis, infer_types};
+
+/// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
+const MIN_UNSOLICITED_OCCURRENCES: usize = 2;
+
+/// O tipo só é iniciativa se ao menos 1 em cada `MIN_UNSOLICITED_RATIO` mensagens dele está sem pedido pendente
+/// (metade); abaixo disso ele é resposta, e as sobras são ruído.
+const MIN_UNSOLICITED_RATIO: usize = 2;
+
+/// Iniciativa de cada tipo de resposta do dispositivo, quando a captura mostra evidência: o tipo aparece sem pedido
+/// pendente (nenhum pareamento o liga a um pedido) em mais de uma ocasião, ou é a primeira mensagem do dispositivo
+/// na sessão e nenhum pedido a precede. A evidência são os índices das mensagens sem pedido.
+fn initiatives(types: &TypeAnalysis) -> BTreeMap<&str, Initiative> {
+    let answered: BTreeSet<usize> = types
+        .types
+        .iter()
+        .filter_map(|kind| kind.responds_to.as_ref())
+        .flat_map(|pairing| pairing.pairs.iter().map(|(_, response)| *response))
+        .collect();
+    let mut first_of_session: BTreeMap<_, usize> = BTreeMap::new();
+    for (index, message) in types.messages.iter().enumerate() {
+        if message.direction == Direction::FromDevice {
+            first_of_session.entry(message.session).or_insert(index);
+        }
+    }
+    let first_messages: BTreeSet<usize> = first_of_session.into_values().collect();
+
+    let mut found = BTreeMap::new();
+    for kind in &types.types {
+        if kind.role != MessageRole::Response || kind.direction != Direction::FromDevice {
+            continue;
+        }
+        if let Some(initiative) = initiative_of(kind, &answered, &first_messages) {
+            found.insert(kind.id.as_str(), initiative);
+        }
+    }
+    found
+}
+
+fn initiative_of(
+    kind: &InferredType,
+    answered: &BTreeSet<usize>,
+    first_messages: &BTreeSet<usize>,
+) -> Option<Initiative> {
+    let unsolicited: Vec<usize> = kind
+        .messages
+        .iter()
+        .copied()
+        .filter(|message| !answered.contains(message))
+        .collect();
+    if unsolicited.len() * MIN_UNSOLICITED_RATIO < kind.messages.len() {
+        return None;
+    }
+    let basis = if unsolicited.len() >= MIN_UNSOLICITED_OCCURRENCES {
+        InitiativeBasis::UnsolicitedRepeated
+    } else if unsolicited.iter().any(|message| first_messages.contains(message)) {
+        InitiativeBasis::FirstOfSession
+    } else {
+        return None;
+    };
+    Some(Initiative {
+        basis,
+        evidence: unsolicited,
+    })
+}
 
 /// Monta a especificação: tipos de mensagem com opcode, sentido e pareamento, e os campos de cada um com a classe
 /// semântica, a confiança e as mensagens de evidência. Campo que nenhum detector explicou fica `unknown`, com a
@@ -21,8 +88,10 @@ pub fn build_spec(
     detections: &DetectionAnalysis,
 ) -> Result<Spec, SpecError> {
     let mut spec = Spec::new(protocol);
+    let initiatives = initiatives(types);
     for kind in &types.types {
         let mut message = kind.to_message_type();
+        message.initiative = initiatives.get(kind.id.as_str()).cloned();
         let analysed = fields.types.iter().find(|candidate| candidate.type_id == kind.id);
         let detected = detections.types.iter().find(|candidate| candidate.type_id == kind.id);
         if let Some(analysed) = analysed {

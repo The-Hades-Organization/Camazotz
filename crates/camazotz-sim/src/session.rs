@@ -1,7 +1,8 @@
 //! Sessões em `tokio`: o simulador no papel declarado, servidor que escuta ou cliente que disca.
 //!
 //! Nos dois papéis o simulador faz o papel do dispositivo: recebe os pedidos (`client_to_device`) e manda as respostas
-//! gravadas. A abertura gravada (mensagens do dispositivo antes do primeiro pedido) sai assim que a sessão começa.
+//! gravadas. Por conta própria só sai o que a especificação marca com `initiative`, na ordem e no ritmo gravados; o
+//! resto espera o pedido.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -9,6 +10,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::time::{Instant, sleep_until};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -131,48 +134,86 @@ impl Simulator {
         }
     }
 
-    /// Papel cliente em UDP: `socket` já está conectado ao peer. Manda a abertura e responde até o peer ficar
-    /// ocioso.
+    /// Papel cliente em UDP: `socket` já está conectado ao peer. Manda o que a especificação marca como iniciativa do
+    /// dispositivo e responde até o peer ficar ocioso.
     pub async fn dial_udp(&self, socket: UdpSocket) -> Result<(), SimError> {
         let session = 1;
         let mut state = self.plan.new_session();
-        for response in self.plan.opening(&mut state) {
-            self.log.sent(session, &response)?;
-            self.send_datagram(&socket, None, &response).await?;
-        }
+        self.plan.begin(&mut state, Instant::now().into_std());
+        let result = self.udp_client_loop(session, &mut state, &socket).await;
+        self.log
+            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        result
+    }
+
+    async fn udp_client_loop(
+        &self,
+        session: u64,
+        state: &mut SessionState,
+        socket: &UdpSocket,
+    ) -> Result<(), SimError> {
         let mut buffer = vec![0u8; self.options.max_message_bytes];
+        let mut idle_until = Instant::now() + self.options.idle_timeout;
         loop {
-            let Ok(received) = timeout(self.options.idle_timeout, socket.recv(&mut buffer)).await else {
-                return Ok(());
+            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                self.log.sent_unprompted(session, &unprompted)?;
+                self.send_datagram(socket, None, &unprompted.response).await?;
+            }
+            let received = tokio::select! {
+                received = socket.recv(&mut buffer) => received?,
+                () = sleep_until(self.next_wake(state)), if self.plan.next_initiative_at(state).is_some() => continue,
+                () = sleep_until(idle_until) => return Ok(()),
             };
-            let length = received?;
-            if let Some(response) = self.answer(session, &mut state, &buffer[..length])? {
+            idle_until = Instant::now() + self.options.idle_timeout;
+            if let Some(response) = self.answer(session, state, &buffer[..received])? {
                 self.log.sent(session, &response)?;
-                self.send_datagram(&socket, None, &response).await?;
+                self.send_datagram(socket, None, &response).await?;
             }
         }
     }
 
-    /// Uma sessão sobre qualquer fluxo de bytes. Termina quando o peer fecha, fica ocioso ou falha.
+    /// Quando a próxima mensagem espontânea fica devida (`now` se não há nenhuma: o ramo que usa isto fica desligado).
+    fn next_wake(&self, state: &SessionState) -> Instant {
+        self.plan
+            .next_initiative_at(state)
+            .map_or_else(Instant::now, Instant::from_std)
+    }
+
+    /// Uma sessão sobre qualquer fluxo de bytes. Termina quando o peer fecha, fica ocioso ou falha. O resumo da
+    /// sessão (pedidos sem gravação, mensagens espontâneas) vai para o log em qualquer desfecho.
     pub async fn run_stream<S>(&self, session: u64, mut stream: S) -> Result<(), SimError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let mut state = self.plan.new_session();
-        for response in self.plan.opening(&mut state) {
-            self.write_stream(&mut stream, session, &response).await?;
-        }
+        self.plan.begin(&mut state, Instant::now().into_std());
+        let result = self.stream_loop(session, &mut state, &mut stream).await;
+        self.log
+            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        result
+    }
+
+    async fn stream_loop<S>(&self, session: u64, state: &mut SessionState, stream: &mut S) -> Result<(), SimError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let mut buffer: Vec<u8> = Vec::new();
         let mut chunk = [0u8; READ_CHUNK_BYTES];
+        let mut idle_until = Instant::now() + self.options.idle_timeout;
         loop {
-            let Ok(read) = timeout(self.options.idle_timeout, stream.read(&mut chunk)).await else {
-                return Ok(());
+            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                self.log.sent_unprompted(session, &unprompted)?;
+                self.write_bytes(stream, &unprompted.response).await?;
+            }
+            let read = tokio::select! {
+                read = stream.read(&mut chunk) => read?,
+                () = sleep_until(self.next_wake(state)), if self.plan.next_initiative_at(state).is_some() => continue,
+                () = sleep_until(idle_until) => return Ok(()),
             };
-            let read = read?;
+            idle_until = Instant::now() + self.options.idle_timeout;
             if read == 0 {
                 if !buffer.is_empty() {
-                    self.handle_stream_message(session, &mut state, &mut stream, &buffer)
-                        .await?;
+                    self.handle_stream_message(session, state, stream, &buffer).await?;
                 }
                 return Ok(());
             }
@@ -184,8 +225,7 @@ impl Simulator {
                     Frame::Unrecognized => buffer.len(),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
-                self.handle_stream_message(session, &mut state, &mut stream, &message)
-                    .await?;
+                self.handle_stream_message(session, state, stream, &message).await?;
             }
             if buffer.len() > self.options.max_message_bytes {
                 return Err(SimError::MessageTooLarge {
@@ -227,6 +267,9 @@ impl Simulator {
     /// Registra a mensagem recebida e decide a resposta.
     fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Response>, SimError> {
         let reply = self.plan.respond(state, message);
+        if reply.request_type.is_some() {
+            self.plan.note_request(state, Instant::now().into_std());
+        }
         let unanswered = reply
             .response
             .is_none()
@@ -243,6 +286,13 @@ impl Simulator {
         // O log vem antes da escrita: quem lê a resposta já encontra a entrada, e uma escrita que falha deixa o erro
         // logo depois dela.
         self.log.sent(session, response)?;
+        self.write_bytes(stream, response).await
+    }
+
+    async fn write_bytes<S>(&self, stream: &mut S, response: &Response) -> Result<(), SimError>
+    where
+        S: AsyncWrite + Unpin,
+    {
         timeout(self.options.write_timeout, async {
             stream.write_all(&response.bytes).await?;
             stream.flush().await

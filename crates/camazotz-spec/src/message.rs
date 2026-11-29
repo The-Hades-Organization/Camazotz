@@ -64,6 +64,35 @@ impl TypeKey {
     }
 }
 
+/// Por que o tipo é considerado iniciado pelo dispositivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitiativeBasis {
+    /// É a primeira mensagem do dispositivo na sessão e nenhum pedido a precede.
+    FirstOfSession,
+    /// Aparece sem pedido pendente em mais de uma ocasião.
+    UnsolicitedRepeated,
+}
+
+impl InitiativeBasis {
+    /// O nome da base como aparece no arquivo e no log.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FirstOfSession => "first_of_session",
+            Self::UnsolicitedRepeated => "unsolicited_repeated",
+        }
+    }
+}
+
+/// Evidência de que o dispositivo manda o tipo por conta própria, sem esperar pedido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Initiative {
+    pub basis: InitiativeBasis,
+    /// Índices das mensagens da captura que mostram a iniciativa (mesma numeração de `Field::evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<usize>,
+}
+
 /// Um tipo de mensagem: o grupo de mensagens que compartilham opcode, sentido e estrutura de campos.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageType {
@@ -83,6 +112,10 @@ pub struct MessageType {
     /// Nível e motivo de fallback da resposta que o simulador dá para este tipo. Só faz sentido em respostas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<ResponseFidelity>,
+    /// Presente só quando a gravação mostra o dispositivo mandando o tipo sem pedido; o simulador só envia por
+    /// conta própria os tipos marcados assim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initiative: Option<Initiative>,
     pub fields: Vec<Field>,
 }
 
@@ -186,6 +219,7 @@ mod resolved_tests {
             role: MessageRole::Request,
             responds_to: None,
             fidelity: None,
+            initiative: None,
             fields,
         }
     }
