@@ -2,8 +2,9 @@
 
 use camazotz_spec::{
     Confidence, CounterRule, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
-    Initiative, InitiativeBasis, MessageActions, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION,
-    SemanticClass, SizeRule, SizeSpan, Spec, SpecError, State, StateMachine, StringEncoding, Transition, Transport,
+    Initiative, InitiativeBasis, MessageActions, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity,
+    SCHEMA_VERSION, SemanticClass, SizeRule, SizeSpan, Spec, SpecError, State, StateMachine, StringEncoding,
+    Transition, Transport,
 };
 
 fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {

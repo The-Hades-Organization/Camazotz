@@ -106,7 +106,7 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         }
     }
     if !dataset.labels.actions.is_empty() {
-        let _ = writeln!(out, "Actions: {}", dataset.labels.actions.join(", "));
+        writeln!(out, "Actions: {}", dataset.labels.actions.join(", ")).ok(); // escrever em String não falha
     }
     let requests = spec.messages.iter().filter(|m| m.role == MessageRole::Request).count();
     let _ = writeln!(
