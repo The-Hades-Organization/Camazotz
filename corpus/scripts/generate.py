@@ -596,6 +596,8 @@ def real_transaction_id(session, count):
 REAL_BASE_TIME_NS = 1_700_000_000_000_000_000
 REAL_BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
 # (caminho, token extra antes do tamanho: None = ausente, "" = vazio, "0" = um dígito, endereço ::ffff:, corpo da resposta min-max)
+REAL_PARAMS_PATH = "/Param/Query"
+REAL_PARAMS = "params"  # marca do recurso com dois tokens de parâmetro
 REAL_RESOURCES = [
     ("/Device/Info", "0", True, (60, 160)),
     ("/Device/Status", None, False, (50, 140)),
@@ -616,6 +618,8 @@ REAL_RESOURCES = [
     ("/Alarm/Ack", None, True, (50, 90)),
     ("/Calibration/Table", "0", True, (2500, 4500)),
     ("/Reboot", None, False, (50, 80)),
+    # Dois tokens de parâmetro de um caractere; vazios no primeiro pedido da sessão depois do handshake.
+    (REAL_PARAMS_PATH, REAL_PARAMS, True, (60, 160)),
 ]
 REAL_REQUEST_ARGS = ["channel", "limit", "offset", "filter", "unit", "scope"]
 REAL_REQUEST_VALUES = ["ch0", "ch1", "ch2", "ch3", 10, 50, 100, "all", "mm", "main", "recent"]
@@ -642,7 +646,7 @@ def real_response_body(rng, path, size_range):
     return encoded
 
 
-def real_message(role, ident, serial, endpoint, resource, body, when):
+def real_message(role, ident, serial, endpoint, resource, body, when, empty_params=False):
     path, extra, _, _ = resource
     msg = Msg()
     sep_count = 0
@@ -668,7 +672,11 @@ def real_message(role, ident, serial, endpoint, resource, body, when):
     if path != REAL_HANDSHAKE:
         msg.ascii("scope", REAL_SCOPE, "constant")
         sep()
-    if extra is not None:
+    if extra == REAL_PARAMS:
+        for number in (1, 2):
+            msg.ascii(f"param{number}", "" if empty_params else "0", "string")
+            sep()
+    elif extra is not None:
         msg.ascii("extra", extra, "constant")
         sep()
     msg.ascii("body_length", f"{len(body):0{TEXTRPC_SIZE_DIGITS}d}", "size")
@@ -741,25 +749,32 @@ def generate_textrpc_real_file(name, sessions, requests_per_session):
         # Todo recurso aparece ao menos uma vez por rodada; o resto é sorteio, então a frequência varia.
         order = REAL_RESOURCES[:]
         rng.shuffle(order)
+        params = next(item for item in REAL_RESOURCES if item[0] == REAL_PARAMS_PATH)
+        order = [item for item in order if item is not params]
+        queue.append(params)  # o primeiro pedido depois do handshake traz os parâmetros vazios
         while len(queue) < requests_per_session:
-            queue.append(order[(len(queue) - 1) % len(order)] if len(queue) <= len(order) else rng.choice(REAL_RESOURCES))
+            queue.append(order[(len(queue) - 2) % len(order)] if len(queue) <= len(order) else rng.choice(REAL_RESOURCES))
+        queue[len(queue) // 2] = params  # e o recurso volta, na forma cheia
+        empty_next = True
         while queue:
             burst = 1 if queue[0] is handshake or rng.random() >= REAL_BURST_RATE else rng.randrange(2, 4)
             batch, queue = queue[:burst], queue[burst:]
             requests, responses = [], []
             for resource in batch:
+                empty = resource[0] == REAL_PARAMS_PATH and empty_next
+                empty_next = empty_next and resource[0] != REAL_PARAMS_PATH
                 count += 1
                 ident = real_transaction_id(session, count + 1)
                 seconds += rng.randrange(1, 6)
                 path, _, mapped, size_range = resource
                 endpoint = f"::ffff:{client}:{port}" if mapped else f"{client}:{port}"
                 when = REAL_BASE_TIME + datetime.timedelta(seconds=seconds)
-                requests.append((path, real_message("REQ", ident, REAL_SERIAL, endpoint, resource, real_request_body(rng, ident), when)))
+                requests.append((path, real_message("REQ", ident, REAL_SERIAL, endpoint, resource, real_request_body(rng, ident), when, empty)))
                 response_body = real_response_body(rng, path, size_range)
                 if path != REAL_HANDSHAKE and rng.random() < REAL_ERROR_RATE:
                     response_body = textrpc_json({"status": "error", "reason": rng.choice(["busy", "unsupported", "bad_request"]), "retry": True})
                 when += datetime.timedelta(seconds=rng.randrange(0, 2))
-                responses.append((path, real_message("RSP", ident, REAL_SERIAL, endpoint, resource, response_body, when)))
+                responses.append((path, real_message("RSP", ident, REAL_SERIAL, endpoint, resource, response_body, when, empty)))
             recording.send(session, REAL_DIR_TO_DEVICE, requests)
             recording.send(session, REAL_DIR_FROM_DEVICE, responses)
     return recording

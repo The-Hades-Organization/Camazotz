@@ -14,7 +14,7 @@
 | Read blocks that do not follow messages | blocks end inside a message, and a block sometimes holds the end of one message and the start of the next (requests sent in a burst of 2 or 3) |
 | Id glued to the next token | there is no separator after the transaction id: in requests it runs straight into the server's own endpoint, constant (`<id><server endpoint>`; the client endpoint is a separate token), in responses into the serial, alphanumeric and ending in a digit (`<id><serial>`); the id is six alphanumeric characters, a prefix constant in the session and a two-character base-62 counter (0-9, a-z, A-Z) |
 | Handshake | the first request of every session is `/Session/Hello`, a path that appears nowhere else, with a layout of its own: it has neither the `scope` token nor the `extra` one that the other resources carry, and it is seen once per session |
-| One session only | `single-session.cmzrelay`: 1 session, 90 request/response pairs, 19 resources plus the handshake |
+| One session only | `single-session.cmzrelay`: 1 session, 90 request/response pairs, 20 resources plus the handshake |
 
 `multi-session.cmzrelay` has 6 sessions of 15 pairs each (180 messages), each opening with the handshake and a different ephemeral port.
 

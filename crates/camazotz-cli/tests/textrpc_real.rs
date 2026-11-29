@@ -15,7 +15,9 @@ use serde_json::Value;
 
 const RECORDING: &str = "../../corpus/textrpc-real/single-session.cmzrelay";
 /// Recursos distintos pedidos na sessão, sem o handshake.
-const RESOURCES: usize = 19;
+const RESOURCES: usize = 20;
+/// Recurso com dois tokens de parâmetro, vazios no primeiro pedido depois do handshake.
+const PARAMS_PATH: &str = "/Param/Query";
 /// O handshake é um caminho próprio, visto uma vez por sessão.
 const HANDSHAKE: usize = 1;
 const TARGET_COVERAGE_PERCENT: f64 = 95.0;
@@ -177,7 +179,7 @@ fn coverage_of_the_recording_by_its_own_spec_reaches_the_target() {
 
 #[test]
 fn recording_has_the_resources_the_corpus_promises() {
-    // Confere o arquivo, não a inferência: 19 recursos mais o handshake, cada um com o caminho entre separadores.
+    // Confere o arquivo, não a inferência: 20 recursos mais o handshake, cada um com o caminho entre separadores.
     let data = std::fs::read(recording()).expect("read the recording");
     let mut requests = Vec::new();
     let mut at = 10;
@@ -357,11 +359,16 @@ fn simulator_dials_stays_quiet_then_answers_the_handshake_and_every_resource() {
         "/Session/Hello",
         "the recording opens with the handshake"
     );
+    // O recurso com parâmetros aparece nas duas formas na gravação (tokens vazios logo depois do handshake, cheios
+    // depois); cada forma é pedida uma vez.
     let mut seen = BTreeSet::new();
+    let mut forms = BTreeSet::new();
     for (serial, request) in recorded.iter().enumerate() {
-        if !seen.insert(path_of(request)) {
+        let empty_form = path_of(request) == PARAMS_PATH && token(request, 4).is_empty();
+        if !forms.insert((path_of(request), empty_form)) {
             continue;
         }
+        seen.insert(path_of(request));
         let sent = renewed(request, serial);
         stream.write_all(&sent).expect("send the request");
         let response = read_message(&mut stream);
@@ -408,6 +415,10 @@ fn simulator_dials_stays_quiet_then_answers_the_handshake_and_every_resource() {
         let distance = at.abs_diff(now).min(86_400 - at.abs_diff(now));
         assert!(distance <= 30, "{name}: the time {at} is not the current time {now}");
     }
+    assert!(
+        forms.contains(&(PARAMS_PATH.to_string(), true)) && forms.contains(&(PARAMS_PATH.to_string(), false)),
+        "the parameter resource was asked in its empty and in its full form"
+    );
     assert_eq!(
         seen.len(),
         RESOURCES + HANDSHAKE,
