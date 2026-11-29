@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- `camazotz-infer` framing for text/hybrid protocols: start/end delimiter pairs are scored by the quality of the cut, so an end byte that closes every message beats a frequent internal separator, and a new detector finds a fixed-width ASCII decimal length field (fixed offset or after a separator, optional constant trailer). The chosen framing records the equivalent and discarded alternatives in its evidence; the binary corpus results are unchanged. `Framing` gains an `AsciiLength` variant.
 - Roadmap phases renamed to versions: MVP is v0.1.0, v1 is v0.2.0, v2 is v0.3.0.
 - `camazotz-sim` diff: a counter field is equivalent when the candidate follows the reference's rule (same value, or same step from the previous response of that type), instead of requiring an absolute advance. Two simulators of the same recording now diff as 100% equivalent.
 
