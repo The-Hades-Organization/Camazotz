@@ -13,7 +13,7 @@ A generated simulator is judged by one question: does the legitimate client beha
 | **N4 Timing and spontaneous events** | Honour intervals and timeouts; send messages nobody asked for | The client marks the device offline for lack of keepalive |
 | **N5 Behaviour** | React to new input like the original, through human-written hooks | Plausible values that do not follow the device's rules |
 
-N5 is never inferred. `emit simulator` generates the hooks (Rust traits); a human writes what goes in them.
+N5 is never inferred. `emit simulator` generates the hooks (Rust traits); a human writes what goes in them ([hooks.md](hooks.md)). A reply a hook changed is logged at level `behavior`.
 
 ## Conversation state (N2)
 

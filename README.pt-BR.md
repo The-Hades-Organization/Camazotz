@@ -81,6 +81,9 @@ camazotz emit report --spec spec.json --capture capture.pcap -o report.md
 
 # Máquina de estados da conversa como diagrama (Mermaid ou Graphviz DOT; `infer --states-k 1..4` ajusta a fusão)
 camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
+
+# Crate de simulador independente com ganchos para o comportamento próprio do dispositivo (N5; ver docs/hooks.md)
+camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz
 # Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]

@@ -337,3 +337,45 @@ fn readme(options: &SimulatorOptions, handlers: &Handlers) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_are_lowercase_snake_case_and_start_with_a_letter() {
+        assert_eq!(sanitize("Read-Holding.Request"), "read_holding_request");
+        assert_eq!(sanitize("0x03"), "t_0x03");
+        assert_eq!(sanitize("--"), "t_");
+    }
+
+    #[test]
+    fn only_the_hooks_file_is_write_once_and_a_bad_name_is_refused() {
+        let spec = camazotz_spec::Spec::new(camazotz_spec::Protocol {
+            name: "target-01".to_owned(),
+            transport: camazotz_spec::Transport::Tcp,
+            device_role: camazotz_spec::DeviceRole::Server,
+            port: None,
+        })
+        .to_json()
+        .unwrap();
+        let mut options = SimulatorOptions {
+            name: "device".to_owned(),
+            camazotz: CamazotzSource::Path("/src/camazotz/".to_owned()),
+            recording: String::new(),
+        };
+        let files = generate_simulator(&spec, &options).unwrap();
+        let once: Vec<&str> = files.iter().filter(|f| f.write_once).map(|f| f.path.as_str()).collect();
+        assert_eq!(once, ["src/hooks.rs"]);
+        let manifest = &files.iter().find(|f| f.path == "Cargo.toml").unwrap().contents;
+        assert!(
+            manifest.contains("path = \"/src/camazotz/crates/camazotz-sim\""),
+            "{manifest}"
+        );
+        options.name = "9x".to_owned();
+        assert!(matches!(
+            generate_simulator(&spec, &options),
+            Err(SimulatorError::Name(_))
+        ));
+    }
+}

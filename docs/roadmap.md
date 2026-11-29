@@ -58,7 +58,7 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Capture | Live capture from a network interface (without eBPF): `camazotz capture`, behind the `live` feature (libpcap) |
 | Simulator | **Own identity**: configurable fictitious serial and MAC; refuses to start with an identifier seen in a capture unless an explicit flag allows it |
 | Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
-| Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5) |
+| Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5); see [hooks.md](hooks.md) |
 | Output | State machine diagram (Graphviz/Mermaid) |
 | Output | Lua dissector for Wireshark |
 | Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
