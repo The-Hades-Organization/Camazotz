@@ -1,0 +1,63 @@
+//! Texto legível do enquadramento decidido pela inferência.
+
+use camazotz_infer::{Endianness, Framing, LengthCounts, LengthEncoding};
+
+use crate::hex;
+
+pub fn framing(framing: &Framing) -> String {
+    match framing {
+        Framing::Datagram => "datagram (one message per UDP datagram)".to_string(),
+        Framing::Delimiter { delimiter } => format!("delimiter 0x{}", hex::encode(delimiter)),
+        Framing::FixedSize { size } => format!("fixed size, {size} bytes"),
+        Framing::None => "none detected".to_string(),
+        Framing::LengthPrefix(prefix) => {
+            let counts = match prefix.counts {
+                LengthCounts::BytesAfterField => "counts the bytes after the field",
+                LengthCounts::WholeMessage => "counts the whole message",
+            };
+            let encoding = match prefix.encoding {
+                LengthEncoding::Varint => "variable-length integer".to_string(),
+                LengthEncoding::Fixed { width, endianness } => {
+                    let order = match endianness {
+                        Endianness::Big => "big-endian",
+                        Endianness::Little => "little-endian",
+                    };
+                    format!("{width} byte(s), {order}")
+                }
+            };
+            format!("length prefix at offset {}, {encoding}, {counts}", prefix.offset)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camazotz_infer::LengthPrefix;
+
+    #[test]
+    fn describes_a_fixed_width_length_prefix() {
+        let prefix = LengthPrefix {
+            offset: 4,
+            encoding: LengthEncoding::Fixed {
+                width: 2,
+                endianness: Endianness::Big,
+            },
+            counts: LengthCounts::BytesAfterField,
+        };
+        assert_eq!(
+            framing(&Framing::LengthPrefix(prefix)),
+            "length prefix at offset 4, 2 byte(s), big-endian, counts the bytes after the field"
+        );
+    }
+
+    #[test]
+    fn describes_a_delimiter_in_hex() {
+        assert_eq!(
+            framing(&Framing::Delimiter {
+                delimiter: vec![13, 10]
+            }),
+            "delimiter 0x0d0a"
+        );
+    }
+}

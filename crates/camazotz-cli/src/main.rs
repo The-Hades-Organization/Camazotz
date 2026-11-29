@@ -1,16 +1,25 @@
-//! Linha de comando `camazotz`. Por enquanto só lista os subcomandos planejados.
+//! Linha de comando `camazotz`.
 
-const USAGE: &str = "\
-camazotz: protocol reverse engineering from traffic, and simulators from the result
+use std::process::ExitCode;
 
-Planned commands (none implemented yet, see docs/roadmap.md):
-  infer      infer a specification from a capture
-  relay      record a conversation between a legitimate client and a device
-  simulate   serve a specification as a simulated device
-  diff       send the same sequence to a real target and a simulator and compare
-  emit       generate a report, a dissector or a simulator crate
-";
+use camazotz_cli::cli::{Cli, dispatch};
+use camazotz_cli::error::EXIT_FAILURE;
+use clap::Parser;
 
-fn main() {
-    print!("{USAGE}");
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: cannot start the async runtime: {err}");
+            return ExitCode::from(EXIT_FAILURE);
+        }
+    };
+    match runtime.block_on(dispatch(&cli.command)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            err.exit_code()
+        }
+    }
 }
