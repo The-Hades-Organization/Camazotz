@@ -1,0 +1,413 @@
+//! Etapa de tipos: agrupa as mensagens separadas pelo enquadramento em tipos, acha o campo de opcode, registra o
+//! sentido de cada tipo e pareia pedidos com respostas.
+//!
+//! Índice de mensagem: posição na concatenação das mensagens de `FlowAnalysis::messages`, na ordem dos fluxos.
+//! É o que todas as evidências citam; `TypeAnalysis::messages` diz onde cada índice mora.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use camazotz_capture::{Direction, SessionId};
+use camazotz_spec::{MessageRole, MessageType};
+
+use crate::analyze::FlowAnalysis;
+use crate::cluster::{Clustering, cluster};
+use crate::flow::Flow;
+use crate::framing::{Framing, LengthEncoding, confidence_from_count};
+use crate::opcode::{self, OpcodeField, Proposal};
+use crate::pairing::{self, PairingMethod, PairingResult, SessionMessages};
+
+/// Parcela mínima das respostas de um tipo ligadas ao mesmo tipo de pedido para registrar a ligação.
+const MIN_LINK_SHARE: f32 = 0.5;
+
+/// Se o segundo tipo de pedido leva esta parcela das respostas, a ligação é ambígua.
+const AMBIGUOUS_LINK_SHARE: f32 = 0.3;
+
+/// Onde uma mensagem está: no fluxo e na faixa dentro de `Flow::data`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRef {
+    pub flow: usize,
+    pub range: Range<usize>,
+    pub session: SessionId,
+    pub direction: Direction,
+}
+
+/// O campo de opcode de um sentido, com a nota de confiança e a evidência.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpcodeDecision {
+    pub direction: Direction,
+    pub field: OpcodeField,
+    pub confidence: f32,
+    pub evidence: Vec<String>,
+}
+
+/// Valor de opcode de um tipo, com a posição onde é lido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpcodeValue {
+    pub field: OpcodeField,
+    pub value: u64,
+}
+
+/// A que tipo de pedido um tipo de resposta responde.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pairing {
+    /// `id` do tipo de pedido.
+    pub request_type: String,
+    pub confidence: f32,
+    /// Pares (pedido, resposta) que sustentam a ligação, como índices de mensagem.
+    pub pairs: Vec<(usize, usize)>,
+    pub evidence: Vec<String>,
+}
+
+/// Um tipo de mensagem inferido.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InferredType {
+    pub id: String,
+    pub direction: Direction,
+    pub role: MessageRole,
+    /// Ausente quando o tipo vem só da estrutura (nenhum campo de opcode).
+    pub opcode: Option<OpcodeValue>,
+    /// Presente só em respostas, quando o pareamento aponta um tipo de pedido.
+    pub responds_to: Option<Pairing>,
+    /// Índices das mensagens do tipo: a evidência da decisão.
+    pub messages: Vec<usize>,
+    pub confidence: f32,
+    pub evidence: Vec<String>,
+}
+
+impl InferredType {
+    /// O tipo no modelo de `camazotz-spec`. Os campos ficam vazios: a divisão em campos é de outra etapa.
+    pub fn to_message_type(&self) -> MessageType {
+        MessageType {
+            id: self.id.clone(),
+            opcode: self.opcode.map(|opcode| camazotz_spec::Opcode {
+                offset: opcode.field.offset,
+                width: opcode.field.width,
+                endianness: opcode.field.endianness,
+                mask: opcode.field.mask,
+                value: opcode.value,
+            }),
+            direction: match self.direction {
+                Direction::ToDevice => camazotz_spec::Direction::ClientToDevice,
+                Direction::FromDevice => camazotz_spec::Direction::DeviceToClient,
+            },
+            role: self.role,
+            responds_to: self.responds_to.as_ref().map(|pairing| pairing.request_type.clone()),
+            fidelity: None,
+            fields: Vec::new(),
+        }
+    }
+}
+
+/// Como os pedidos foram ligados às respostas na captura inteira.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairingSummary {
+    pub method: PairingMethod,
+    pub confidence: f32,
+    pub evidence: Vec<String>,
+}
+
+/// O que a etapa concluiu.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TypeAnalysis {
+    pub messages: Vec<MessageRef>,
+    /// Ordenados por sentido (para o dispositivo primeiro) e pela primeira mensagem.
+    pub types: Vec<InferredType>,
+    pub opcodes: Vec<OpcodeDecision>,
+    /// Sentido em que as sessões começam a conversa: o dos pedidos. `None` sem mensagens.
+    pub request_direction: Option<Direction>,
+    pub pairing: Option<PairingSummary>,
+    /// Mensagens que não couberam em nenhum tipo (valor de opcode raro, grupo minúsculo): ruído provável.
+    pub unassigned: Vec<usize>,
+    pub warnings: Vec<String>,
+}
+
+impl TypeAnalysis {
+    /// Os tipos no modelo de `camazotz-spec`.
+    pub fn to_message_types(&self) -> Vec<MessageType> {
+        self.types.iter().map(InferredType::to_message_type).collect()
+    }
+}
+
+/// Faixa de bytes do campo de tamanho do enquadramento: ele explica o tamanho por construção, não é um tipo.
+fn framing_field(framing: &Framing) -> Range<usize> {
+    match framing {
+        Framing::LengthPrefix(prefix) => match prefix.encoding {
+            LengthEncoding::Fixed { width, .. } => prefix.offset..prefix.offset + usize::from(width),
+            LengthEncoding::Varint => prefix.offset..prefix.offset + 1,
+        },
+        _ => 0..0,
+    }
+}
+
+fn direction_label(direction: Direction) -> &'static str {
+    match direction {
+        Direction::ToDevice => "to_device",
+        Direction::FromDevice => "from_device",
+    }
+}
+
+/// Sentido em que a maioria das sessões começa: o dos pedidos. Empate fica com o sentido para o dispositivo.
+fn request_direction(flows: &[Flow]) -> Option<Direction> {
+    let mut initiators: BTreeMap<SessionId, Direction> = BTreeMap::new();
+    for flow in flows {
+        initiators.entry(flow.session).or_insert(flow.direction);
+    }
+    let from_device = initiators.values().filter(|d| **d == Direction::FromDevice).count();
+    let to_device = initiators.len() - from_device;
+    if initiators.is_empty() {
+        None
+    } else if from_device > to_device {
+        Some(Direction::FromDevice)
+    } else {
+        Some(Direction::ToDevice)
+    }
+}
+
+fn collect_messages<'a>(
+    flows: &'a [Flow],
+    analyses: &[FlowAnalysis],
+    warnings: &mut Vec<String>,
+) -> (Vec<MessageRef>, Vec<&'a [u8]>) {
+    let mut refs = Vec::new();
+    let mut bytes = Vec::new();
+    for (index, (flow, analysis)) in flows.iter().zip(analyses).enumerate() {
+        if analysis.messages.is_empty() && !flow.data.is_empty() {
+            warnings.push(format!(
+                "flow {index} (session {}) has no separated messages and was left out of the type analysis",
+                flow.session.0
+            ));
+        }
+        for range in &analysis.messages {
+            refs.push(MessageRef {
+                flow: index,
+                range: range.clone(),
+                session: flow.session,
+                direction: flow.direction,
+            });
+            bytes.push(&flow.data[range.clone()]);
+        }
+    }
+    (refs, bytes)
+}
+
+/// Um grupo de mensagens que virou tipo, antes de receber id e papel.
+struct Group {
+    opcode: Option<OpcodeValue>,
+    /// Índices globais de mensagem.
+    members: Vec<usize>,
+    confidence: f32,
+    evidence: Vec<String>,
+}
+
+fn groups_from_opcode(proposal: &Proposal, indexes: &[usize], total: usize) -> Vec<Group> {
+    proposal
+        .groups
+        .iter()
+        .map(|(value, members)| {
+            let per_type = confidence_from_count(members.len());
+            Group {
+                opcode: Some(OpcodeValue {
+                    field: proposal.field,
+                    value: *value,
+                }),
+                members: members.iter().map(|member| indexes[*member]).collect(),
+                confidence: proposal.confidence * per_type,
+                evidence: vec![format!(
+                    "value {value:#x} at bytes {}..{} in {} of {total} message(s)",
+                    proposal.field.offset,
+                    proposal.field.offset + proposal.field.width,
+                    members.len()
+                )],
+            }
+        })
+        .collect()
+}
+
+fn groups_from_clusters(clustering: &Clustering, indexes: &[usize], total: usize) -> Vec<Group> {
+    let single = clustering.clusters.len() == 1;
+    clustering
+        .clusters
+        .iter()
+        .map(|cluster| {
+            let mut evidence = vec![format!(
+                "{} of {total} message(s) share the same header structure and a similar size ({:.0}% similarity)",
+                cluster.members.len(),
+                cluster.cohesion * 100.0
+            )];
+            if single {
+                evidence.push("no byte position separates the messages into more than one type".to_string());
+            }
+            Group {
+                opcode: None,
+                members: cluster.members.iter().map(|member| indexes[*member]).collect(),
+                confidence: cluster.cohesion * confidence_from_count(cluster.members.len()),
+                evidence,
+            }
+        })
+        .collect()
+}
+
+/// Infere os tipos a partir dos fluxos e da análise de mensagens (`analyses[i]` é a análise de `flows[i]`).
+pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
+    let mut result = TypeAnalysis::default();
+    let (refs, bytes) = collect_messages(flows, analyses, &mut result.warnings);
+    result.request_direction = request_direction(flows);
+    let request_direction = result.request_direction.unwrap_or(Direction::ToDevice);
+
+    for direction in [Direction::ToDevice, Direction::FromDevice] {
+        let indexes: Vec<usize> = (0..refs.len())
+            .filter(|index| refs[*index].direction == direction)
+            .collect();
+        if indexes.is_empty() {
+            continue;
+        }
+        let members: Vec<&[u8]> = indexes.iter().map(|index| bytes[*index]).collect();
+        let excluded = indexes
+            .first()
+            .map(|first| framing_field(&analyses[refs[*first].flow].framing.framing))
+            .unwrap_or(0..0);
+        let role = if direction == request_direction {
+            MessageRole::Request
+        } else {
+            MessageRole::Response
+        };
+        let mut groups = match opcode::detect(&members, &excluded) {
+            Some(proposal) => {
+                let mut evidence = vec![format!(
+                    "the value at bytes {}..{} explains {:.0}% of the variation in other header bytes or in the message size, with {} distinct value(s)",
+                    proposal.field.offset,
+                    proposal.field.offset + proposal.field.width,
+                    proposal.gain * 100.0,
+                    proposal.groups.len()
+                )];
+                for alternative in &proposal.alternatives {
+                    evidence.push(format!(
+                        "also plausible: bytes {}..{}",
+                        alternative.offset,
+                        alternative.offset + alternative.width
+                    ));
+                }
+                result.opcodes.push(OpcodeDecision {
+                    direction,
+                    field: proposal.field,
+                    confidence: proposal.confidence,
+                    evidence,
+                });
+                result
+                    .unassigned
+                    .extend(proposal.noise.iter().map(|noise| indexes[*noise]));
+                groups_from_opcode(&proposal, &indexes, members.len())
+            }
+            None => {
+                let clustering = cluster(&members);
+                result
+                    .unassigned
+                    .extend(clustering.noise.iter().map(|noise| indexes[*noise]));
+                groups_from_clusters(&clustering, &indexes, members.len())
+            }
+        };
+        groups.sort_by_key(|group| group.members[0]);
+        for (position, group) in groups.into_iter().enumerate() {
+            let id = match group.opcode {
+                Some(opcode) => format!("{}.op_{:#04x}", direction_label(direction), opcode.value),
+                None => format!("{}.t{:02}", direction_label(direction), position + 1),
+            };
+            result.types.push(InferredType {
+                id,
+                direction,
+                role,
+                opcode: group.opcode,
+                responds_to: None,
+                messages: group.members,
+                confidence: group.confidence,
+                evidence: group.evidence,
+            });
+        }
+    }
+    result.unassigned.sort_unstable();
+    link_requests(&mut result, &refs, &bytes, request_direction);
+    result.messages = refs;
+    result
+}
+
+/// Pareia pedidos e respostas por sessão e liga cada tipo de resposta ao tipo de pedido mais frequente.
+fn link_requests(result: &mut TypeAnalysis, refs: &[MessageRef], bytes: &[&[u8]], request_direction: Direction) {
+    let mut sessions: BTreeMap<SessionId, SessionMessages> = BTreeMap::new();
+    for (index, message) in refs.iter().enumerate() {
+        let session = sessions.entry(message.session).or_default();
+        if message.direction == request_direction {
+            session.requests.push(index);
+        } else {
+            session.responses.push(index);
+        }
+    }
+    let sessions: Vec<SessionMessages> = sessions.into_values().collect();
+    let Some(PairingResult {
+        pairs,
+        method,
+        confidence,
+        evidence,
+    }) = pairing::pair(&sessions, bytes)
+    else {
+        return;
+    };
+    result.pairing = Some(PairingSummary {
+        method,
+        confidence,
+        evidence,
+    });
+
+    let type_of: BTreeMap<usize, usize> = result
+        .types
+        .iter()
+        .enumerate()
+        .flat_map(|(type_index, kind)| kind.messages.iter().map(move |message| (*message, type_index)))
+        .collect();
+    for response_type in 0..result.types.len() {
+        if result.types[response_type].role != MessageRole::Response {
+            continue;
+        }
+        // Pares cuja resposta é deste tipo, agrupados pelo tipo do pedido.
+        let mut by_request: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        for (request, response) in &pairs {
+            if type_of.get(response) == Some(&response_type)
+                && let Some(request_type) = type_of.get(request)
+            {
+                by_request.entry(*request_type).or_default().push((*request, *response));
+            }
+        }
+        let total: usize = by_request.values().map(Vec::len).sum();
+        let Some((best_type, best_pairs)) = by_request.iter().max_by_key(|(_, pairs)| pairs.len()) else {
+            continue;
+        };
+        let share = best_pairs.len() as f32 / total as f32;
+        if share < MIN_LINK_SHARE {
+            result.warnings.push(format!(
+                "responses of type {} are split among several request types: no link recorded",
+                result.types[response_type].id
+            ));
+            continue;
+        }
+        let ambiguous = by_request
+            .iter()
+            .any(|(other, pairs)| other != best_type && pairs.len() as f32 / total as f32 >= AMBIGUOUS_LINK_SHARE);
+        let mut link_evidence = vec![format!(
+            "{} of {total} paired response(s) of this type answer requests of type {}",
+            best_pairs.len(),
+            result.types[*best_type].id
+        )];
+        let mut link_confidence = share * confidence;
+        if ambiguous {
+            link_confidence *= 0.85;
+            link_evidence.push("another request type also accounts for a large share of the responses".to_string());
+        }
+        let pairing = Pairing {
+            request_type: result.types[*best_type].id.clone(),
+            confidence: link_confidence,
+            pairs: best_pairs.clone(),
+            evidence: link_evidence,
+        };
+        result.types[response_type].responds_to = Some(pairing);
+    }
+}

@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `camazotz-infer` type stage (`infer_types`): clusters the separated messages into types per direction (opcode field with offset, width, endianness and optional mask, or byte similarity when there is none), pairs requests with responses by an echoed field or by order, records the direction and role of each type and maps the result to the `camazotz-spec` message types. Every decision carries a confidence score and message indices as evidence. `camazotz-spec` gains an optional `mask` on `Opcode` (additive).
 - `camazotz-infer` message stage: groups captured messages into directional flows, detects framing (length prefix with width, endianness and varint, delimiter, fixed size, UDP datagram), splits messages, classifies each flow as text or binary and flags high-entropy spans as likely encrypted or compressed. Every decision carries a confidence score and evidence; flows with no framing evidence are reported as such.
 - Target manifest parser in `camazotz-cli` (`manifest` module): reads `manifest.toml` and validates id, channels (role, transport, port, expected level) and script, with clear errors. Format in `docs/targets.md`.
 - `relay` in `camazotz-capture`: TCP proxy between the legitimate client and the device for both device roles, recording every block of bytes with session, UTC timestamp and direction in a documented binary format and forwarding it unaltered.
