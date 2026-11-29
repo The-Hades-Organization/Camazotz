@@ -61,10 +61,10 @@ pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair, ListenedReplies
 pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use events::EventScript;
-pub use hooks::{Call, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
 pub use fidelity::{Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity};
 pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
 pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
+pub use hooks::{Call, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
 pub use identity::{Identity, IdentityError};
 pub use instances::{Fleet, FleetConfig, InstanceInfo};
 pub use log::{Clock, SessionLog, format_utc};

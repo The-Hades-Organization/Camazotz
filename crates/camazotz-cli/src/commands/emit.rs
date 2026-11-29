@@ -1,12 +1,13 @@
-//! `camazotz emit report`: o relatório em Markdown da especificação.
+//! `camazotz emit`: relatório em Markdown, diagrama de estados e dissector Lua da especificação.
 
 use std::path::PathBuf;
 
-use camazotz_capture::DeviceRole as CaptureRole;
+use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, DiagramFormat, EntropyFlag, ReportContext, SimulatorOptions, generate_simulator, render_diagram,
-    render_report,
+    CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, EntropyFlag,
+    ReportContext, SimulatorOptions, generate_simulator, render_diagram, render_dissector, render_report,
 };
+use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
 use camazotz_spec::DeviceRole;
 use clap::{Args, Subcommand, ValueEnum};
@@ -26,6 +27,8 @@ pub enum EmitCommand {
     Diagram(DiagramArgs),
     /// Generate a standalone Rust crate of the simulator, with a place for the device's own behavior (hooks).
     Simulator(SimulatorArgs),
+    /// Generate a Wireshark dissector (Lua) from the specification.
+    Dissector(DissectorArgs),
 }
 
 #[derive(Debug, Args)]
@@ -49,6 +52,40 @@ pub struct SimulatorArgs {
     pub camazotz_path: Option<String>,
     #[command(flatten)]
     pub target: TargetArgs,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum DissectorFormatArg {
+    Lua,
+}
+
+#[derive(Debug, Args)]
+pub struct DissectorArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Dissector language.
+    #[arg(long, value_enum, default_value = "lua")]
+    pub format: DissectorFormatArg,
+    /// Protocol name in Wireshark (default: the name in the specification). Pick another one when it clashes with a
+    /// protocol Wireshark already has.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Port to register the dissector on; repeat for several (default: the port in the specification).
+    #[arg(long = "port", value_name = "PORT")]
+    pub ports: Vec<u16>,
+    /// Also register a heuristic dissector that accepts a complete message of a known type on any port.
+    #[arg(long)]
+    pub heuristic: bool,
+    /// The capture the specification was inferred from (same filters as `infer`): the specification does not hold the
+    /// framing, so the dissector learns it from here. Without it TCP messages are not reassembled.
+    #[arg(long, value_name = "FILE")]
+    pub capture: Option<PathBuf>,
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// Where to write the dissector (default: standard output).
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -91,6 +128,7 @@ pub fn run(command: &EmitCommand) -> Result<(), CliError> {
         EmitCommand::Report(args) => report(args),
         EmitCommand::Diagram(args) => diagram(args),
         EmitCommand::Simulator(args) => simulator(args),
+        EmitCommand::Dissector(args) => dissector(args),
     }
 }
 
@@ -153,6 +191,72 @@ fn diagram(args: &DiagramArgs) -> Result<(), CliError> {
         None => print!("{text}"),
     }
     Ok(())
+}
+
+fn dissector(args: &DissectorArgs) -> Result<(), CliError> {
+    let DissectorFormatArg::Lua = args.format;
+    let spec = load_spec(&args.spec)?;
+    let mut options = DissectorOptions {
+        name: args.name.clone(),
+        ports: args.ports.clone(),
+        heuristic: args.heuristic,
+        ..DissectorOptions::default()
+    };
+    match &args.capture {
+        Some(capture) => {
+            let role = match spec.protocol.device_role {
+                DeviceRole::Server => CaptureRole::Server,
+                DeviceRole::Client => CaptureRole::Client,
+            };
+            let profile = args.target.resolve(role)?;
+            let dataset = Dataset::load(capture, &profile)?;
+            options.to_device = dataset
+                .framing(CaptureDirection::ToDevice)
+                .and_then(|decision| dissector_framing(&decision.framing));
+            options.from_device = dataset
+                .framing(CaptureDirection::FromDevice)
+                .and_then(|decision| dissector_framing(&decision.framing));
+        }
+        None => eprintln!("No --capture: the framing is unknown, so TCP messages are not reassembled."),
+    }
+    let text = render_dissector(&spec, &options).map_err(|err| CliError::failure(err.to_string()))?;
+    match &args.output {
+        Some(path) => {
+            std::fs::write(path, text).map_err(|err| CliError::context(path.display(), err))?;
+            println!("Wrote {}", path.display());
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
+/// Enquadramento detectado traduzido para o do dissector; `None` quando a análise não achou nenhum.
+fn dissector_framing(framing: &Framing) -> Option<DissectorFraming> {
+    Some(match framing {
+        Framing::None => return None,
+        Framing::Datagram => DissectorFraming::Datagram,
+        Framing::FixedSize { size } => DissectorFraming::FixedSize { size: *size },
+        Framing::Delimiter { delimiter } => DissectorFraming::Delimiter {
+            bytes: delimiter.clone(),
+        },
+        Framing::LengthPrefix(prefix) => DissectorFraming::LengthPrefix {
+            offset: prefix.offset,
+            length: match prefix.encoding {
+                LengthEncoding::Varint => DissectorLength::Varint,
+                LengthEncoding::Fixed { width, endianness } => DissectorLength::Fixed { width, endianness },
+            },
+            counts_whole: prefix.counts == LengthCounts::WholeMessage,
+        },
+        Framing::AsciiLength(length) => DissectorFraming::AsciiLength {
+            anchor: match length.anchor {
+                LengthAnchor::Fixed { offset } => DissectorAnchor::Fixed { offset },
+                LengthAnchor::AfterSeparator { byte, count } => DissectorAnchor::AfterSeparator { byte, count },
+                LengthAnchor::DigitToken { byte } => DissectorAnchor::DigitToken { byte },
+            },
+            digits: usize::from(length.digits),
+            trailer: length.trailer,
+        },
+    })
 }
 
 fn report(args: &ReportArgs) -> Result<(), CliError> {

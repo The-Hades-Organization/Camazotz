@@ -111,6 +111,8 @@ camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 
 # Standalone simulator crate with hooks for the device's own behaviour (N5; see docs/hooks.md)
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /path/to/camazotz
+# Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
+camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
