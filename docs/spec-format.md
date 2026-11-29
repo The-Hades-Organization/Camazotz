@@ -79,7 +79,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
-| `rule` | Optional, only with `size` or `counter`: how to recompute the field, see below |
+| `rule` | Optional, only with `size`, `counter`, `echo` or `timestamp`: how to recompute the field, see below |
 
 ### Semantic classes
 
@@ -90,15 +90,20 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `counter` | none | Grows with each message |
 | `enumeration` | `values`: array of integers | Small closed set of observed values |
 | `string` | `encoding`: `ascii` or `utf8` | Text |
+| `echo` | none | Copy of a field of the paired request; the rule names which |
+| `timestamp` | none | Date or time as text; the rule gives the format |
+| `volatile` | none | Text that changes per session and has no rule (for example an ephemeral `address:port` of the client). A simulator ignores it when matching a request |
 | `unknown` | none | No detector explained the field |
 
 ### Field rule
 
-`rule` is an object tagged by `kind`. It is absent for every other class, and a reader that does not know it can ignore it.
+`rule` is an object tagged by `kind`. It is absent for every other class (including `volatile`), and a reader that does not know it can ignore it.
 
 | `kind` | Keys | Meaning |
 |---|---|---|
 | `size` | `span`, `scale`, `delta` | `value * scale + delta` is the length in bytes of `span`. `span` is `whole_message`, `after_field` (from the end of the field to the end of the message) or `next_field` |
+| `echo` | `request_field` | The field repeats field number `request_field` (position in the `fields` list, from 0) of the request type the message `responds_to`. A specification is rejected if the type has no `responds_to` or the position does not exist |
+| `timestamp` | `format` | Text format: `date_dmy` (`dd/mm/yyyy`), `time_hms` (`hh:mm:ss`) or `iso8601` (date and time such as `2025-03-01T12:30:45`, fraction and zone optional) |
 | `counter` | `step`, `wrap`, `shared_across_types` | `step`: usual increment per message, absent when it varies. `wrap`: value at which the counter returns to zero, absent when the capture never showed it. `shared_across_types`: the sequence runs across message types of the same direction |
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.

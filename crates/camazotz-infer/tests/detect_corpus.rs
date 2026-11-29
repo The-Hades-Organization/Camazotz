@@ -60,6 +60,8 @@ enum Expected {
     Constant,
     Size,
     Counter,
+    /// Identificador de sessão repetido da requisição na resposta: o simulador copia, não recalcula.
+    Echo,
     Enumeration,
     String,
     Other,
@@ -71,6 +73,7 @@ impl Expected {
             Self::Constant => "constant",
             Self::Size => "size",
             Self::Counter => "counter",
+            Self::Echo => "echo",
             Self::Enumeration => "enumeration",
             Self::String => "string",
             Self::Other => "other",
@@ -145,7 +148,12 @@ impl Corpus {
         } else if ascii {
             Expected::String
         } else if is_counter_name(name) {
-            Expected::Counter
+            // Na resposta o identificador repete o do pedido pareado (eco); só no pedido ele é o contador.
+            if self.truth[members[0]]["direction"] == "server_to_client" {
+                Expected::Echo
+            } else {
+                Expected::Counter
+            }
         } else if is_enumeration_name(name) {
             Expected::Enumeration
         } else {
@@ -254,7 +262,8 @@ fn given_the_dns_capture_when_detecting_then_most_fields_get_the_class_of_the_tr
 }
 
 #[test]
-fn given_the_modbus_header_when_detecting_then_the_protocol_id_is_constant_and_the_transaction_id_a_counter() {
+fn given_the_modbus_header_when_detecting_then_the_protocol_id_is_constant_and_the_transaction_id_a_counter_in_requests_and_an_echo_in_responses()
+ {
     let corpus = Corpus::load("modbus");
     let mut checked = 0;
     for kind in corpus.fields.types.iter().filter(|kind| kind.members.len() >= 8) {
@@ -265,12 +274,13 @@ fn given_the_modbus_header_when_detecting_then_the_protocol_id_is_constant_and_t
             "{}",
             kind.type_id
         );
-        assert_eq!(
-            field_class(&corpus, &kind.type_id, 0),
-            &SemanticClass::Counter,
-            "{}",
-            kind.type_id
-        );
+        // Pedido: contador. Resposta: eco do identificador do pedido pareado.
+        let expected = if kind.type_id.starts_with("from_device") {
+            SemanticClass::Echo
+        } else {
+            SemanticClass::Counter
+        };
+        assert_eq!(field_class(&corpus, &kind.type_id, 0), &expected, "{}", kind.type_id);
         checked += 1;
     }
     assert!(checked >= 8, "tipos com mensagens suficientes: {checked}");
