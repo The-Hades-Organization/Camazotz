@@ -6,7 +6,7 @@ Synthetic binary management protocol over UDP (port 9161). The format is fictiti
 
 Request: `[version:1 = 1][request_id:4][opcode:1][table:1][row:2]`, followed by `[value_length:2][value]` on `SET` only.
 
-Response: `[request_id:4][status:1][value_length:2][value]`.
+Response: `[request_id:4][opcode:1][status:1][value_length:2][value]`. The opcode echoes the request, like the PDU type of management agents; without it a response has no header byte that tells its kind, and the first byte of the value is taken for one.
 
 - Opcodes: `GET` = 1, `SET` = 2, `GETNEXT` = 3. Two tables (1 and 2) of 8 rows each, seeded at the start.
 - The response echoes the request id. Status `0` is success, `2` is end of table (`GETNEXT` past the last row, empty value).

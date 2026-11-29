@@ -3,7 +3,7 @@
 
 O dispositivo escuta numa porta; dois clientes (portas de origem diferentes) fazem `GET`, `SET` e `GETNEXT` sobre duas
 tabelas de linhas. O cabeçalho do pedido leva versão, id (4 bytes, ecoado na resposta), opcode, tabela e linha. Um `SET`
-carrega valor com prefixo de 2 bytes; o `GET` seguinte da mesma linha devolve esse valor. Irregularidades de propósito:
+carrega valor com prefixo de 2 bytes; a resposta ecoa o id e o opcode (como o tipo de PDU de agentes de gerência); o `GET` seguinte da mesma linha devolve esse valor. Irregularidades de propósito:
 um pedido retransmitido com o mesmo id após 400 ms de silêncio (o dispositivo responde os dois), dois pedidos
 respondidos fora de ordem e um cliente calado por 90 s que volta depois (duas sessões no idle padrão).
 
@@ -65,7 +65,7 @@ class Device:
 
     @staticmethod
     def _value(rng):
-        return bytes(rng.randrange(0x20, 0x7F) for _ in range(rng.randrange(*VALUE_SIZE)))
+        return bytes(rng.randrange(0x100) for _ in range(rng.randrange(*VALUE_SIZE)))
 
     def next_row(self, table, row):
         later = [r for r in sorted(self.tables[table]) if r > row]
@@ -85,9 +85,10 @@ def request(ident, opcode, table, row, value=None):
     return msg
 
 
-def response(ident, status, value=b""):
+def response(ident, opcode, status, value=b""):
     msg = Msg()
     msg.uint("request_id", ident, 4)
+    msg.uint("opcode", opcode, 1)
     msg.uint("status", status, 1)
     msg.uint("value_length", len(value), 2)
     msg.raw("value", value)
@@ -98,13 +99,13 @@ def answer(device, ident, opcode, table, row, value):
     """Aplica o pedido ao estado e devolve a resposta."""
     if opcode == SET:
         device.tables[table][row] = value
-        return response(ident, STATUS_OK, value)
+        return response(ident, opcode, STATUS_OK, value)
     if opcode == GET:
-        return response(ident, STATUS_OK, device.tables[table][row])
+        return response(ident, opcode, STATUS_OK, device.tables[table][row])
     following = device.next_row(table, row)
     if following is None:
-        return response(ident, STATUS_END_OF_TABLE)
-    return response(ident, STATUS_OK, following.to_bytes(2, "big") + device.tables[table][following])
+        return response(ident, opcode, STATUS_END_OF_TABLE)
+    return response(ident, opcode, STATUS_OK, following.to_bytes(2, "big") + device.tables[table][following])
 
 
 class Script:
