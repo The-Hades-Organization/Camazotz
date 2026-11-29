@@ -25,6 +25,7 @@ mod error;
 mod events;
 mod fidelity;
 mod fidelity_measure;
+mod fidelity_peers;
 mod fidelity_rhythm;
 mod hex;
 mod identity;
@@ -54,7 +55,7 @@ pub use diff::{
 };
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
 pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
-pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
+pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair, ListenedReplies};
 pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use events::EventScript;
@@ -62,6 +63,7 @@ pub use fidelity::{
     Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity,
 };
 pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
+pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
 pub use identity::{Identity, IdentityError};
 pub use instances::{Fleet, FleetConfig, InstanceInfo};
 pub use log::{Clock, SessionLog, format_utc};

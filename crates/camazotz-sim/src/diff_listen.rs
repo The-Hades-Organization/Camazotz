@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::diff::{DiffError, DiffReport, collect_replies, compare_peer_replies};
-use crate::diff_link::{Link, LinkError, LinkOptions};
+use crate::diff_link::{Link, LinkError, LinkOptions, Reply};
 use crate::diff_rules::match_type;
 use crate::dynamic::place_of;
 use crate::wire::{NumberFormat, Place};
@@ -52,6 +52,16 @@ pub struct ListenOutcome {
     pub candidate_peer: SocketAddr,
 }
 
+/// As respostas coletadas dos dois dispositivos, com os pedidos que de fato foram enviados (ids renovados).
+#[derive(Debug, Clone)]
+pub struct ListenedReplies {
+    pub requests: Vec<Vec<u8>>,
+    pub first: Vec<Reply>,
+    pub second: Vec<Reply>,
+    pub reference_peer: SocketAddr,
+    pub candidate_peer: SocketAddr,
+}
+
 impl ListenConfig {
     /// Abre as duas portas depois de conferir o consentimento. Nada é aberto sem ele.
     pub async fn bind(self, spec: &Spec) -> Result<ListenedPair, DiffError> {
@@ -82,8 +92,8 @@ impl ListenedPair {
         Ok((reference, candidate))
     }
 
-    /// Espera os dois dispositivos, envia a eles os pedidos (com ids de transação novos) e compara as respostas.
-    pub async fn run(self, spec: &Spec, requests: &[Vec<u8>]) -> Result<ListenOutcome, DiffError> {
+    /// Espera os dois dispositivos, envia a eles os pedidos (com ids de transação novos) e devolve as respostas.
+    pub async fn collect(self, spec: &Spec, requests: &[Vec<u8>]) -> Result<ListenedReplies, DiffError> {
         let Self {
             reference,
             candidate,
@@ -97,10 +107,22 @@ impl ListenedPair {
             collect_replies(reference, &requests),
             collect_replies(candidate, &requests)
         );
-        Ok(ListenOutcome {
-            report: compare_peer_replies(spec, &requests, &first, &second),
+        Ok(ListenedReplies {
+            requests,
+            first,
+            second,
             reference_peer,
             candidate_peer,
+        })
+    }
+
+    /// Espera os dois dispositivos, envia a eles os pedidos (com ids de transação novos) e compara as respostas.
+    pub async fn run(self, spec: &Spec, requests: &[Vec<u8>]) -> Result<ListenOutcome, DiffError> {
+        let replies = self.collect(spec, requests).await?;
+        Ok(ListenOutcome {
+            report: compare_peer_replies(spec, &replies.requests, &replies.first, &replies.second),
+            reference_peer: replies.reference_peer,
+            candidate_peer: replies.candidate_peer,
         })
     }
 }
