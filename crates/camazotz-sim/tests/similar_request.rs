@@ -76,7 +76,10 @@ fn plan() -> Plan {
         "answer",
         Direction::DeviceToClient,
         MessageRole::Response,
-        vec![constant("body", 0, b"answer-xxxxx")],
+        vec![
+            constant("prefix", 0, b"answer-"),
+            field("which", 7, 5, SemanticClass::Unknown),
+        ],
     );
     response_type.responds_to = Some("get".to_owned());
     spec.messages = vec![request_type, response_type];

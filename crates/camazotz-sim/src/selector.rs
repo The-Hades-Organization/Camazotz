@@ -135,15 +135,7 @@ pub(crate) fn shared_fields(ty: &MessageType, first: &[u8], second: &[u8]) -> us
 /// Fração dos tokens (separados por espaço, fim de linha, `<`, `>`, aspas e `=`) do maior dos dois pedidos que os dois
 /// têm em comum, contando repetições. `1.0` para pedidos iguais, `0.0` sem token em comum ou sem token algum.
 pub(crate) fn similarity(first: &[u8], second: &[u8]) -> f32 {
-    let is_separator = |byte: &u8| matches!(byte, b' ' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b'=');
-    let tokens = |bytes: &'_ [u8]| -> Vec<&'_ [u8]> {
-        bytes
-            .split(is_separator)
-            .filter(|token| !token.is_empty())
-            .take(MAX_SIMILARITY_TOKENS)
-            .collect()
-    };
-    let (left, right) = (tokens(first), tokens(second));
+    let (left, right) = (similarity_tokens(first), similarity_tokens(second));
     let largest = left.len().max(right.len());
     if largest == 0 {
         return 0.0;
@@ -163,6 +155,14 @@ pub(crate) fn similarity(first: &[u8], second: &[u8]) -> f32 {
         })
         .count();
     shared as f32 / largest as f32
+}
+
+fn similarity_tokens(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
+        .split(|byte| matches!(byte, b' ' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b'='))
+        .filter(|token| !token.is_empty())
+        .take(MAX_SIMILARITY_TOKENS)
+        .collect()
 }
 
 fn token_separator(ty: &MessageType) -> Option<u8> {
