@@ -331,6 +331,29 @@ The optional `framing` object says how the messages of a direction are separated
 
 Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
 
+## Segmentation
+
+The optional `segmentation` object on a message type records where the two field segmenters disagreed. `infer` writes it only when `--segmenter consensus` or `--segmenter delta` is used and at least one boundary stayed out of the fields; a specification without it loads and behaves as before, and the simulator ignores it. It feeds `emit report` and `camazotz view`.
+
+```json
+"segmentation": {
+  "method": "consensus",
+  "agreement": 0.83,
+  "disputed": [
+    { "offset": 12, "proposed_by": "delta", "support": 0.71 },
+    { "offset": 30, "proposed_by": "alignment" }
+  ]
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `method` | string | `consensus` or `delta` |
+| `agreement` | number | Boundaries both segmenters proposed, divided by all distinct boundaries proposed for the type, 0 to 1 |
+| `disputed[].offset` | integer | Offset of the boundary in the reference message |
+| `disputed[].proposed_by` | string | `alignment` or `delta` |
+| `disputed[].support` | number, optional | `delta` only: share of messages that have the boundary, 0 to 1 |
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
@@ -343,6 +366,7 @@ Limits: binary frames interleaved in the same stream (marker byte, channel and 2
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
 - a field has width 0 or an `offset + width` that overflows;
+- a `segmentation` has an `agreement` outside 0–1, a disputed `offset` at or beyond the end of the longest field of the type, or a `support` on an `alignment` entry or outside 0–1;
 - a `states` section has a duplicate state `id`, an `initial` that does not exist, a transition to or from an unknown state, a `message_type` that is not a message `id` or whose `direction` differs from the type's, or two transitions for the same state and type;
 - `actions` names a message `id` that does not exist, names the same message twice, or has an empty list or an empty action name;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.
