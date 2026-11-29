@@ -197,7 +197,10 @@ mod tests {
         let mut cursor = Cursor::at(&machine, "s1");
         cursor.restart_if_ended(&machine, "req");
         assert_eq!(cursor.current(), "s1");
-        assert_eq!(cursor.check(&machine, "req"), Step::Deviation(DeviationKind::UnexpectedType));
+        assert_eq!(
+            cursor.check(&machine, "req"),
+            Step::Deviation(DeviationKind::UnexpectedType)
+        );
     }
 
     #[test]

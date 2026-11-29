@@ -61,7 +61,11 @@ fn opcode_matches(message: &MessageType, bytes: &[u8]) -> Option<bool> {
         endianness: opcode.endianness,
         format: NumberFormat::Binary,
     };
-    Some(place.read(bytes).is_some_and(|raw| raw & opcode.mask.unwrap_or(u64::MAX) == opcode.value))
+    Some(
+        place
+            .read(bytes)
+            .is_some_and(|raw| raw & opcode.mask.unwrap_or(u64::MAX) == opcode.value),
+    )
 }
 
 /// O tipo casa quando o opcode (com máscara) confere e, com chave textual, ela confere; sem chave, todos os campos
@@ -109,9 +113,7 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
     }
     let mut by_opcode: Option<(usize, usize)> = None;
     for (index, message) in messages.iter().enumerate() {
-        if message.direction != direction
-            || message.type_key.is_some()
-            || opcode_matches(message, bytes) != Some(true)
+        if message.direction != direction || message.type_key.is_some() || opcode_matches(message, bytes) != Some(true)
         {
             continue;
         }
