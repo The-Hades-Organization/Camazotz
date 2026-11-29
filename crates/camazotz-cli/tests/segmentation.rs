@@ -187,6 +187,21 @@ fn given_every_corpus_when_inferring_with_alignment_then_the_specification_has_n
     }
 }
 
+/// Critério 3: os JSON em `snapshots/alignment` foram gerados pela v0.2.2, antes do segmentador novo.
+#[test]
+fn given_every_corpus_when_inferring_with_alignment_then_the_specification_is_byte_identical_to_the_one_before() {
+    for (protocol, role) in CORPORA {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/snapshots/alignment")
+            .join(format!("{protocol}.json"));
+        let expected = std::fs::read_to_string(&golden).expect("read the reference specification");
+        assert!(
+            infer_spec(protocol, role, "alignment") == expected,
+            "{protocol}: the alignment specification changed"
+        );
+    }
+}
+
 #[test]
 fn given_every_corpus_when_inferring_with_alignment_then_the_specification_is_identical_across_runs() {
     for (protocol, role) in CORPORA {

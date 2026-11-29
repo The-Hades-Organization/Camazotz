@@ -1,0 +1,5323 @@
+{
+  "schema_version": 1,
+  "protocol": {
+    "name": "unnamed",
+    "transport": "tcp",
+    "device_role": "server",
+    "port": 7700
+  },
+  "messages": [
+    {
+      "id": "to_device.op_0xd0",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 208
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8994463086128235,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.7995078563690186,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8994463086128235,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7995078563690186,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            213,
+            214
+          ],
+          "confidence": 0.8994463086128235,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 8,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5996308922767639,
+          "evidence": [
+            0,
+            2,
+            11,
+            15,
+            17,
+            18,
+            26,
+            27
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 33,
+          "width": 3,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            0,
+            1,
+            3,
+            16,
+            258,
+            32768,
+            8388624
+          ],
+          "confidence": 0.6396062970161438,
+          "evidence": [
+            0,
+            17,
+            30,
+            74,
+            162,
+            170,
+            192,
+            198
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 36,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5996308922767639,
+          "evidence": [
+            0,
+            2,
+            11,
+            15,
+            17,
+            18,
+            26,
+            27
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 37,
+          "width": 3,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.4477244019508362,
+          "evidence": [
+            0,
+            2,
+            11,
+            15,
+            17,
+            18,
+            26,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0xa0",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 160
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8822823166847229,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.7496516704559326,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8822823166847229,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7842509746551514,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "a5",
+          "confidence": 0.8822823166847229,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "368ce4",
+          "confidence": 0.7058258652687073,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 9,
+          "width": 3,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5881882309913635,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 33,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8822823166847229,
+          "evidence": [
+            1,
+            24,
+            46,
+            72,
+            179,
+            190
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 34,
+          "width": 2,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5489756464958191,
+          "evidence": [
+            1,
+            5,
+            20,
+            24,
+            31,
+            44,
+            46,
+            58
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 36,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5489756464958191,
+          "evidence": [
+            1,
+            5,
+            20,
+            24,
+            31,
+            44,
+            46,
+            58
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0x30",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 48
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.855354368686676,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.6579648852348328,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.855354368686676,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7603150010108948,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "3e",
+          "confidence": 0.855354368686676,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "e9a546",
+          "confidence": 0.6842834949493408,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 9,
+          "width": 6,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5702362656593323,
+          "evidence": [
+            3,
+            33,
+            42,
+            43,
+            47,
+            51,
+            54,
+            68
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 34,
+          "width": 4,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5322204828262329,
+          "evidence": [
+            3,
+            42,
+            47,
+            54,
+            172,
+            218,
+            221
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0xc0",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 192
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.888838529586792,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.7796829342842102,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.888838529586792,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7900787591934204,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "c0",
+          "confidence": 0.888838529586792,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 5,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5925590991973877,
+          "evidence": [
+            4,
+            21,
+            22,
+            29,
+            39,
+            41,
+            53,
+            66
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 31,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7900787591934204,
+          "evidence": [
+            4,
+            21,
+            22,
+            29,
+            39,
+            41,
+            53,
+            66
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 32,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.888838529586792,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 33,
+          "width": 2,
+          "endianness": "little",
+          "class": "enumeration",
+          "values": [
+            0,
+            128,
+            256,
+            513,
+            768,
+            4096
+          ],
+          "confidence": 0.5530551075935364,
+          "evidence": [
+            4,
+            29,
+            53,
+            73,
+            180,
+            203,
+            223
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 35,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5530551075935364,
+          "evidence": [
+            4,
+            21,
+            22,
+            29,
+            39,
+            41,
+            53,
+            66
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0xb0",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 176
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.896484375,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.796875,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.896484375,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.796875,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            181,
+            189
+          ],
+          "confidence": 0.896484375,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 7,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.59765625,
+          "evidence": [
+            6,
+            7,
+            8,
+            9,
+            10,
+            12,
+            32,
+            37
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.896484375,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 31,
+          "width": 2,
+          "endianness": "little",
+          "class": "enumeration",
+          "values": [
+            0,
+            128,
+            256,
+            513,
+            768,
+            4096
+          ],
+          "confidence": 0.557812511920929,
+          "evidence": [
+            6,
+            9,
+            32,
+            50,
+            64,
+            159,
+            191,
+            205
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 33,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.557812511920929,
+          "evidence": [
+            6,
+            7,
+            8,
+            9,
+            10,
+            12,
+            32,
+            37
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0x10",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 16
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8645646572113037,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.6861624717712402,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8645646572113037,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7685019373893738,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "1a",
+          "confidence": 0.8645646572113037,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "7cb689",
+          "confidence": 0.6916517615318298,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 9,
+          "width": 3,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5763764977455139,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 33,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8645646572113037,
+          "evidence": [
+            13,
+            28,
+            49,
+            167,
+            177,
+            207,
+            214
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 34,
+          "width": 2,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5379513502120972,
+          "evidence": [
+            13,
+            16,
+            28,
+            45,
+            49,
+            59,
+            167,
+            175
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 36,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5379513502120972,
+          "evidence": [
+            13,
+            16,
+            28,
+            45,
+            49,
+            59,
+            167,
+            175
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0x90",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 144
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8911411762237549,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "confidence": 0.7921255230903625,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8911411762237549,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7921255230903625,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            145,
+            159
+          ],
+          "confidence": 0.8911411762237549,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 6,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5940941572189331,
+          "evidence": [
+            14,
+            23,
+            25,
+            36,
+            40,
+            52,
+            55,
+            56
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 31,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8911411762237549,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 32,
+          "width": 2,
+          "endianness": "little",
+          "class": "enumeration",
+          "values": [
+            0,
+            128,
+            256,
+            513,
+            768,
+            4096
+          ],
+          "confidence": 0.5544878840446472,
+          "evidence": [
+            14,
+            36,
+            55,
+            62,
+            152,
+            189,
+            215
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 34,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5544878840446472,
+          "evidence": [
+            14,
+            23,
+            25,
+            36,
+            40,
+            52,
+            55,
+            56
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.op_0xe0",
+      "opcode": {
+        "offset": 5,
+        "width": 1,
+        "endianness": "big",
+        "mask": 240,
+        "value": 224
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8291293978691101,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3
+          ],
+          "confidence": 0.6700035929679871,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8291293978691101,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 1,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.7370039820671082,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ],
+          "rule": {
+            "kind": "counter",
+            "step": 1,
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_04",
+          "offset": 5,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "ee",
+          "confidence": 0.8291293978691101,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 6,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "b60a34",
+          "confidence": 0.663303554058075,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 9,
+          "width": 2,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5527529716491699,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 29,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7370039820671082,
+          "evidence": [
+            19,
+            34,
+            38,
+            155,
+            157,
+            160,
+            171,
+            186
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8291293978691101,
+          "evidence": [
+            19,
+            38,
+            157,
+            171,
+            206,
+            224
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 31,
+          "width": 2,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5159027576446533,
+          "evidence": [
+            19,
+            34,
+            38,
+            155,
+            157,
+            160,
+            171,
+            186
+          ]
+        },
+        {
+          "name": "field_10",
+          "offset": 33,
+          "width": 4,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.5159027576446533,
+          "evidence": [
+            19,
+            34,
+            38,
+            155,
+            157,
+            160,
+            171,
+            186
+          ]
+        }
+      ]
+    },
+    {
+      "id": "from_device.op_0x83",
+      "opcode": {
+        "offset": 2,
+        "width": 1,
+        "endianness": "big",
+        "value": 131
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "initiative": {
+        "basis": "unsolicited_repeated",
+        "evidence": [
+          75,
+          76,
+          80,
+          87,
+          90,
+          92,
+          106,
+          108,
+          109,
+          110,
+          119,
+          120,
+          128,
+          132,
+          133,
+          134,
+          137,
+          138,
+          139,
+          147,
+          149,
+          225,
+          227,
+          229,
+          236,
+          239,
+          240,
+          242,
+          251,
+          256,
+          258,
+          263,
+          271,
+          278,
+          287,
+          295,
+          296
+        ]
+      },
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "83",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 6,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            75,
+            76,
+            80,
+            87,
+            90,
+            92,
+            106,
+            108
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "000000",
+          "confidence": 0.7198604941368103,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 33,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_05",
+          "offset": 35,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 37,
+          "width": 2,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7998449802398682,
+          "evidence": [
+            75,
+            76,
+            80,
+            87,
+            90,
+            92,
+            106,
+            108
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 39,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "6553",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 41,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            75,
+            92,
+            119,
+            134,
+            149,
+            239,
+            258,
+            295
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "from_device.op_0x84",
+      "opcode": {
+        "offset": 2,
+        "width": 1,
+        "endianness": "big",
+        "value": 132
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "initiative": {
+        "basis": "unsolicited_repeated",
+        "evidence": [
+          77,
+          78,
+          81,
+          84,
+          85,
+          88,
+          91,
+          95,
+          96,
+          102,
+          105,
+          107,
+          112,
+          114,
+          115,
+          118,
+          126,
+          130,
+          135,
+          140,
+          142,
+          144,
+          228,
+          237,
+          238,
+          243,
+          252,
+          253,
+          257,
+          262,
+          267,
+          277,
+          279,
+          284,
+          288,
+          289,
+          298
+        ]
+      },
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "84",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 7,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 13,
+          "width": 6,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.44791316986083984,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 19,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 21,
+          "width": 4,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7998449802398682,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 25,
+          "width": 2,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            0,
+            12657,
+            12917,
+            29184,
+            29810,
+            30058,
+            30565
+          ],
+          "confidence": 0.5598914623260498,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 27,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 29,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 31,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_10",
+          "offset": 33,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_11",
+          "offset": 35,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_12",
+          "offset": 37,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_13",
+          "offset": 39,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_14",
+          "offset": 41,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_15",
+          "offset": 43,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_16",
+          "offset": 45,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_17",
+          "offset": 47,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_18",
+          "offset": 49,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_19",
+          "offset": 51,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_20",
+          "offset": 53,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_21",
+          "offset": 55,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_22",
+          "offset": 57,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_23",
+          "offset": 59,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_24",
+          "offset": 61,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_25",
+          "offset": 63,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_26",
+          "offset": 65,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_27",
+          "offset": 67,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_28",
+          "offset": 69,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_29",
+          "offset": 71,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_30",
+          "offset": 73,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_31",
+          "offset": 75,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_32",
+          "offset": 77,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_33",
+          "offset": 79,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_34",
+          "offset": 81,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_35",
+          "offset": 83,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_36",
+          "offset": 85,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_37",
+          "offset": 87,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_38",
+          "offset": 89,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_39",
+          "offset": 91,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_40",
+          "offset": 93,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_41",
+          "offset": 95,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_42",
+          "offset": 97,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_43",
+          "offset": 99,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_44",
+          "offset": 101,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_45",
+          "offset": 103,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_46",
+          "offset": 105,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_47",
+          "offset": 107,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_48",
+          "offset": 109,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_49",
+          "offset": 111,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_50",
+          "offset": 113,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_51",
+          "offset": 115,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_52",
+          "offset": 117,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_53",
+          "offset": 119,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_54",
+          "offset": 121,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_55",
+          "offset": 123,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_56",
+          "offset": 125,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_57",
+          "offset": 127,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_58",
+          "offset": 129,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_59",
+          "offset": 131,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_60",
+          "offset": 133,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_61",
+          "offset": 135,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_62",
+          "offset": 137,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_63",
+          "offset": 139,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_64",
+          "offset": 141,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_65",
+          "offset": 143,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_66",
+          "offset": 145,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_67",
+          "offset": 147,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_68",
+          "offset": 149,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_69",
+          "offset": 151,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_70",
+          "offset": 153,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_71",
+          "offset": 155,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_72",
+          "offset": 157,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_73",
+          "offset": 159,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_74",
+          "offset": 161,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_75",
+          "offset": 163,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_76",
+          "offset": 165,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_77",
+          "offset": 167,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_78",
+          "offset": 169,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_79",
+          "offset": 171,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_80",
+          "offset": 173,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_81",
+          "offset": 175,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_82",
+          "offset": 177,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_83",
+          "offset": 179,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_84",
+          "offset": 181,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_85",
+          "offset": 183,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_86",
+          "offset": 185,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_87",
+          "offset": 187,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_88",
+          "offset": 189,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_89",
+          "offset": 191,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_90",
+          "offset": 193,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_91",
+          "offset": 195,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_92",
+          "offset": 197,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_93",
+          "offset": 199,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_94",
+          "offset": 201,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_95",
+          "offset": 203,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_96",
+          "offset": 205,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_97",
+          "offset": 207,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_98",
+          "offset": 209,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_99",
+          "offset": 211,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_100",
+          "offset": 213,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_101",
+          "offset": 215,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_102",
+          "offset": 217,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_103",
+          "offset": 219,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_104",
+          "offset": 221,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_105",
+          "offset": 223,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_106",
+          "offset": 225,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_107",
+          "offset": 227,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_108",
+          "offset": 229,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_109",
+          "offset": 231,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_110",
+          "offset": 233,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_111",
+          "offset": 235,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_112",
+          "offset": 237,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_113",
+          "offset": 239,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_114",
+          "offset": 241,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_115",
+          "offset": 243,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.5998154282569885,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_116",
+          "offset": 245,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0001",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_117",
+          "offset": 247,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_118",
+          "offset": 248,
+          "width": 2,
+          "endianness": "little",
+          "class": "unknown",
+          "confidence": 0.7998449802398682,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        },
+        {
+          "name": "field_119",
+          "offset": 250,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8998255729675293,
+          "evidence": [
+            77,
+            88,
+            105,
+            118,
+            142,
+            243,
+            267,
+            289
+          ]
+        },
+        {
+          "name": "field_120",
+          "offset": 251,
+          "width": 3,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5998837351799011,
+          "evidence": [
+            77,
+            78,
+            81,
+            84,
+            85,
+            88,
+            91,
+            95
+          ]
+        }
+      ]
+    },
+    {
+      "id": "from_device.op_0x81",
+      "opcode": {
+        "offset": 2,
+        "width": 1,
+        "endianness": "big",
+        "value": 129
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "initiative": {
+        "basis": "unsolicited_repeated",
+        "evidence": [
+          79,
+          82,
+          86,
+          89,
+          93,
+          94,
+          98,
+          99,
+          101,
+          111,
+          117,
+          121,
+          124,
+          125,
+          129,
+          131,
+          145,
+          230,
+          232,
+          233,
+          234,
+          235,
+          244,
+          245,
+          246,
+          248,
+          249,
+          250,
+          265,
+          269,
+          272,
+          273,
+          275,
+          282,
+          283,
+          293,
+          294,
+          297
+        ]
+      },
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "81",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 5,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5999077558517456,
+          "evidence": [
+            79,
+            82,
+            86,
+            89,
+            93,
+            94,
+            98,
+            99
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 30,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "000000",
+          "confidence": 0.7198892831802368,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 33,
+          "width": 2,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7998769879341125,
+          "evidence": [
+            79,
+            82,
+            86,
+            89,
+            93,
+            94,
+            98,
+            99
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 35,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 37,
+          "width": 2,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7998769879341125,
+          "evidence": [
+            79,
+            82,
+            86,
+            89,
+            93,
+            94,
+            98,
+            99
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 39,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "6553",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 41,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.599853515625,
+          "evidence": [
+            79,
+            94,
+            117,
+            131,
+            234,
+            248,
+            272,
+            293
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "from_device.op_0x82",
+      "opcode": {
+        "offset": 2,
+        "width": 1,
+        "endianness": "big",
+        "value": 130
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "initiative": {
+        "basis": "unsolicited_repeated",
+        "evidence": [
+          83,
+          97,
+          100,
+          103,
+          104,
+          113,
+          116,
+          122,
+          123,
+          127,
+          136,
+          141,
+          143,
+          146,
+          148,
+          226,
+          231,
+          241,
+          247,
+          254,
+          255,
+          259,
+          260,
+          261,
+          264,
+          266,
+          268,
+          270,
+          274,
+          276,
+          280,
+          281,
+          285,
+          286,
+          290,
+          291,
+          292,
+          299
+        ]
+      },
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 2,
+          "endianness": "big",
+          "class": "size",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ],
+          "rule": {
+            "kind": "size",
+            "span": "after_field",
+            "scale": 1,
+            "delta": 0
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 2,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "82",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 3,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "00",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 4,
+          "width": 5,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.5999077558517456,
+          "evidence": [
+            83,
+            97,
+            100,
+            103,
+            104,
+            113,
+            116,
+            122
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 30,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "000000",
+          "confidence": 0.7198892831802368,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 33,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.599853515625,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        },
+        {
+          "name": "field_06",
+          "offset": 35,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0000",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 37,
+          "width": 2,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.7998769879341125,
+          "evidence": [
+            83,
+            97,
+            100,
+            103,
+            104,
+            113,
+            116,
+            122
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 39,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "6553",
+          "confidence": 0.8998615741729736,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 41,
+          "width": 2,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.599853515625,
+          "evidence": [
+            83,
+            113,
+            136,
+            226,
+            255,
+            266,
+            280,
+            291
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": false
+          }
+        }
+      ]
+    }
+  ],
+  "states": {
+    "initial": "s0",
+    "k": 2,
+    "sessions": 2,
+    "confidence": 0.37,
+    "states": [
+      {
+        "id": "s0"
+      },
+      {
+        "id": "s1",
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "id": "s2",
+        "tags": [
+          "loop",
+          "end"
+        ],
+        "ends": 2
+      }
+    ],
+    "transitions": [
+      {
+        "from": "s0",
+        "to": "s1",
+        "message_type": "to_device.op_0xd0",
+        "direction": "client_to_device",
+        "count": 1,
+        "evidence": [
+          0
+        ]
+      },
+      {
+        "from": "s0",
+        "to": "s1",
+        "message_type": "to_device.op_0x90",
+        "direction": "client_to_device",
+        "count": 1,
+        "evidence": [
+          150
+        ]
+      },
+      {
+        "from": "s1",
+        "to": "s2",
+        "message_type": "from_device.op_0x83",
+        "direction": "device_to_client",
+        "count": 37,
+        "evidence": [
+          75,
+          76,
+          80,
+          87,
+          90,
+          92,
+          106,
+          108
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s1",
+        "to": "s2",
+        "message_type": "from_device.op_0x84",
+        "direction": "device_to_client",
+        "count": 37,
+        "evidence": [
+          77,
+          78,
+          81,
+          84,
+          85,
+          88,
+          91,
+          95
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s1",
+        "to": "s2",
+        "message_type": "from_device.op_0x81",
+        "direction": "device_to_client",
+        "count": 38,
+        "evidence": [
+          79,
+          82,
+          86,
+          89,
+          93,
+          94,
+          98,
+          99
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s1",
+        "to": "s2",
+        "message_type": "from_device.op_0x82",
+        "direction": "device_to_client",
+        "count": 38,
+        "evidence": [
+          83,
+          97,
+          100,
+          103,
+          104,
+          113,
+          116,
+          122
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0xa0",
+        "direction": "client_to_device",
+        "count": 17,
+        "evidence": [
+          1,
+          5,
+          20,
+          24,
+          31,
+          44,
+          46,
+          58
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0xd0",
+        "direction": "client_to_device",
+        "count": 31,
+        "evidence": [
+          2,
+          11,
+          15,
+          17,
+          18,
+          26,
+          27,
+          30
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0x30",
+        "direction": "client_to_device",
+        "count": 13,
+        "evidence": [
+          3,
+          33,
+          42,
+          43,
+          47,
+          51,
+          54,
+          68
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0xc0",
+        "direction": "client_to_device",
+        "count": 19,
+        "evidence": [
+          4,
+          21,
+          22,
+          29,
+          39,
+          41,
+          53,
+          66
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0xb0",
+        "direction": "client_to_device",
+        "count": 24,
+        "evidence": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          12,
+          32,
+          37
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0x10",
+        "direction": "client_to_device",
+        "count": 14,
+        "evidence": [
+          13,
+          16,
+          28,
+          45,
+          49,
+          59,
+          167,
+          175
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0x90",
+        "direction": "client_to_device",
+        "count": 19,
+        "evidence": [
+          14,
+          23,
+          25,
+          36,
+          40,
+          52,
+          55,
+          56
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.op_0xe0",
+        "direction": "client_to_device",
+        "count": 11,
+        "evidence": [
+          19,
+          34,
+          38,
+          155,
+          157,
+          160,
+          171,
+          186
+        ],
+        "tags": [
+          "loop"
+        ]
+      }
+    ],
+    "notes": [
+      "only 2 sessions support the automaton"
+    ]
+  },
+  "timing": {
+    "types": [
+      {
+        "message": "to_device.op_0xd0",
+        "interval": {
+          "samples": 30,
+          "mean_ms": 275.66,
+          "stddev_ms": 302.236,
+          "min_ms": 33.935,
+          "max_ms": 1612.735
+        }
+      },
+      {
+        "message": "to_device.op_0xa0",
+        "interval": {
+          "samples": 15,
+          "mean_ms": 503.389,
+          "stddev_ms": 429.286,
+          "min_ms": 133.491,
+          "max_ms": 1838.655
+        }
+      },
+      {
+        "message": "to_device.op_0x30",
+        "interval": {
+          "samples": 11,
+          "mean_ms": 624.186,
+          "stddev_ms": 622.206,
+          "min_ms": 22.714,
+          "max_ms": 1786.487
+        }
+      },
+      {
+        "message": "to_device.op_0xc0",
+        "interval": {
+          "samples": 17,
+          "mean_ms": 497.437,
+          "stddev_ms": 398.85,
+          "min_ms": 60.702,
+          "max_ms": 1353.33
+        }
+      },
+      {
+        "message": "to_device.op_0xb0",
+        "interval": {
+          "samples": 22,
+          "mean_ms": 315.803,
+          "stddev_ms": 327.614,
+          "min_ms": 41.511,
+          "max_ms": 1330.459
+        }
+      },
+      {
+        "message": "to_device.op_0x10",
+        "interval": {
+          "samples": 12,
+          "mean_ms": 512.863,
+          "stddev_ms": 353.847,
+          "min_ms": 101.984,
+          "max_ms": 1335.122
+        }
+      },
+      {
+        "message": "to_device.op_0x90",
+        "interval": {
+          "samples": 18,
+          "mean_ms": 438.246,
+          "stddev_ms": 418.735,
+          "min_ms": 27.889,
+          "max_ms": 1783.78
+        }
+      },
+      {
+        "message": "to_device.op_0xe0",
+        "interval": {
+          "samples": 9,
+          "mean_ms": 624.736,
+          "stddev_ms": 392.932,
+          "min_ms": 149.478,
+          "max_ms": 1439.53
+        }
+      },
+      {
+        "message": "from_device.op_0x83",
+        "interval": {
+          "samples": 35,
+          "mean_ms": 253.968,
+          "stddev_ms": 206.671,
+          "min_ms": 17.874,
+          "max_ms": 727.634
+        }
+      },
+      {
+        "message": "from_device.op_0x84",
+        "interval": {
+          "samples": 35,
+          "mean_ms": 238.926,
+          "stddev_ms": 164.089,
+          "min_ms": 20.941,
+          "max_ms": 699.055
+        }
+      },
+      {
+        "message": "from_device.op_0x81",
+        "interval": {
+          "samples": 36,
+          "mean_ms": 225.881,
+          "stddev_ms": 220.137,
+          "min_ms": 25.339,
+          "max_ms": 899.036
+        }
+      },
+      {
+        "message": "from_device.op_0x82",
+        "interval": {
+          "samples": 36,
+          "mean_ms": 237.659,
+          "stddev_ms": 174.556,
+          "min_ms": 13.383,
+          "max_ms": 735.773
+        }
+      }
+    ],
+    "reconnect_delay": {
+      "samples": 1,
+      "mean_ms": 268.312,
+      "stddev_ms": 0.0,
+      "min_ms": 268.312,
+      "max_ms": 268.312
+    }
+  }
+}

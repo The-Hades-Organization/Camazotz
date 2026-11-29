@@ -1,0 +1,3304 @@
+{
+  "schema_version": 1,
+  "protocol": {
+    "name": "unnamed",
+    "transport": "tcp",
+    "device_role": "server",
+    "port": 7501
+  },
+  "messages": [
+    {
+      "id": "to_device.key_get_config",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_config"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f636f6e66696722",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 21,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ],
+          "delimiter": 10
+        },
+        {
+          "name": "field_05",
+          "offset": 52,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            0,
+            5,
+            90,
+            92
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_reset_counters",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "reset_counters"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 25,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a2272657365745f636f756e7465727322",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 34,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 35,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 47,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            1,
+            21,
+            84,
+            103
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_version",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_version"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 7,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        },
+        {
+          "name": "field_01",
+          "offset": 7,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 8,
+          "width": 22,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f76657273696f6e22",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            2,
+            6,
+            76,
+            80
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_sync_clock",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "sync_clock"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a2273796e635f636c6f636b22",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 22,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 53,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            3,
+            19,
+            75,
+            77
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_set_config",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "set_config"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a227365745f636f6e66696722",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 19,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_05",
+          "offset": 50,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 51,
+          "width": 10,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_07",
+          "offset": 61,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 62,
+          "width": 4,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ],
+          "delimiter": 10
+        },
+        {
+          "name": "field_09",
+          "offset": 66,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            4,
+            28,
+            88,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_reading",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_reading"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.6000000238418579,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.6749999523162842,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 22,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f72656164696e6722",
+          "confidence": 0.6000000238418579,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 31,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.6749999523162842,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 32,
+          "width": 13,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.6000000238418579,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 45,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.6749999523162842,
+          "evidence": [
+            7,
+            15,
+            25,
+            87,
+            89,
+            96
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_set_item",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "set_item"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 6,
+          "endianness": "big",
+          "class": "constant",
+          "value": "7b226964223a",
+          "confidence": 0.5399999618530273,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        },
+        {
+          "name": "field_01",
+          "offset": 6,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.45000001788139343,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 7,
+          "width": 1,
+          "endianness": "big",
+          "class": "unknown",
+          "confidence": 0.6000000238418579,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 8,
+          "width": 31,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c226d6574686f64223a227365745f6974656d222c22706172616d73223a5b",
+          "confidence": 0.5399999618530273,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 39,
+          "width": 1,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.45000001788139343,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "5d7d0a",
+          "confidence": 0.5399999618530273,
+          "evidence": [
+            8,
+            23,
+            26,
+            102,
+            104,
+            105
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_item",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_item"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.6740078926086426,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.7582588791847229,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 19,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f6974656d22",
+          "confidence": 0.6740078926086426,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 28,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.7582588791847229,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 29,
+          "width": 15,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.6740078926086426,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ],
+          "delimiter": 10
+        },
+        {
+          "name": "field_05",
+          "offset": 44,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.7582588791847229,
+          "evidence": [
+            9,
+            11,
+            17,
+            22,
+            78,
+            81,
+            93,
+            99
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_info",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_info"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 19,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f696e666f22",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 28,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 29,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 41,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            10,
+            14,
+            74,
+            95
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_factory_reset",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "factory_reset"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 24,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a22666163746f72795f726573657422",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 33,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 34,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 46,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            12,
+            30,
+            79,
+            94
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_status",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_status"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ],
+          "delimiter": 44
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f73746174757322",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            13,
+            32,
+            82,
+            86
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_list_peers",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "list_peers"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226c6973745f706565727322",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            16,
+            18,
+            100,
+            101
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_list_items",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "list_items"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226c6973745f6974656d7322",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            20,
+            24,
+            85,
+            98
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_get_stats",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "get_stats"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 20,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a226765745f737461747322",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 29,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 30,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.48251983523368835,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 42,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.5428347587585449,
+          "evidence": [
+            27,
+            29,
+            83,
+            106
+          ]
+        }
+      ]
+    },
+    {
+      "id": "to_device.key_reboot_now",
+      "type_key": {
+        "index": 5,
+        "separator": 34,
+        "value": "reboot_now"
+      },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 8,
+          "endianness": "big",
+          "class": "counter",
+          "confidence": 0.29603156447410583,
+          "evidence": [
+            31,
+            97
+          ],
+          "rule": {
+            "kind": "counter",
+            "shared_across_types": true
+          }
+        },
+        {
+          "name": "field_01",
+          "offset": 8,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.33303549885749817,
+          "evidence": [
+            31,
+            97
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 9,
+          "width": 21,
+          "endianness": "big",
+          "class": "constant",
+          "value": "226d6574686f64223a227265626f6f745f6e6f7722",
+          "confidence": 0.29603156447410583,
+          "evidence": [
+            31,
+            97
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 30,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "2c",
+          "confidence": 0.33303549885749817,
+          "evidence": [
+            31,
+            97
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 31,
+          "width": 12,
+          "endianness": "big",
+          "class": "constant",
+          "value": "22706172616d73223a5b5d7d",
+          "confidence": 0.29603156447410583,
+          "evidence": [
+            31,
+            97
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 43,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "0a",
+          "confidence": 0.33303549885749817,
+          "evidence": [
+            31,
+            97
+          ]
+        }
+      ]
+    },
+    {
+      "id": "from_device.key_id",
+      "type_key": {
+        "index": 1,
+        "separator": 34,
+        "value": "id"
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "responds_to": "to_device.key_get_item",
+      "responds_to_also": [
+        "to_device.key_factory_reset",
+        "to_device.key_get_config",
+        "to_device.key_get_info",
+        "to_device.key_get_reading",
+        "to_device.key_get_stats",
+        "to_device.key_get_status",
+        "to_device.key_get_version",
+        "to_device.key_list_items",
+        "to_device.key_list_peers",
+        "to_device.key_reboot_now",
+        "to_device.key_reset_counters",
+        "to_device.key_set_config",
+        "to_device.key_set_item",
+        "to_device.key_sync_clock"
+      ],
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 6,
+          "endianness": "big",
+          "class": "constant",
+          "value": "7b226964223a",
+          "confidence": 0.7199997901916504,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_01",
+          "offset": 6,
+          "width": 3,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5999999046325684,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 11,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "65",
+          "confidence": 0.899999737739563,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 12,
+          "width": 4,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5599998831748962,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 16,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "223a",
+          "confidence": 0.899999737739563,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 18,
+          "width": 13,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5999999046325684,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 171,
+          "width": 2,
+          "endianness": "big",
+          "class": "constant",
+          "value": "7d0a",
+          "confidence": 0.899999737739563,
+          "evidence": [
+            33,
+            46,
+            55,
+            67,
+            111,
+            122,
+            133,
+            144
+          ]
+        }
+      ]
+    },
+    {
+      "id": "from_device.key_method",
+      "type_key": {
+        "index": 1,
+        "separator": 34,
+        "value": "method"
+      },
+      "direction": "device_to_client",
+      "role": "response",
+      "initiative": {
+        "basis": "unsolicited_repeated",
+        "evidence": [
+          35,
+          38,
+          40,
+          45,
+          57,
+          60,
+          63,
+          69,
+          109,
+          112,
+          120,
+          125,
+          129,
+          141,
+          143,
+          146
+        ]
+      },
+      "fields": [
+        {
+          "name": "field_00",
+          "offset": 0,
+          "width": 11,
+          "endianness": "big",
+          "class": "constant",
+          "value": "7b226d6574686f64223a22",
+          "confidence": 0.7021417021751404,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_01",
+          "offset": 11,
+          "width": 2,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5851181149482727,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_02",
+          "offset": 20,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            97,
+            117,
+            121
+          ],
+          "confidence": 0.7801575064659119,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_03",
+          "offset": 21,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "6e",
+          "confidence": 0.8776771426200867,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_04",
+          "offset": 22,
+          "width": 1,
+          "endianness": "big",
+          "class": "enumeration",
+          "values": [
+            99,
+            103,
+            116
+          ],
+          "confidence": 0.7801575064659119,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_05",
+          "offset": 23,
+          "width": 1,
+          "endianness": "big",
+          "class": "constant",
+          "value": "65",
+          "confidence": 0.8776771426200867,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_06",
+          "offset": 24,
+          "width": 2,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5851181149482727,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_07",
+          "offset": 36,
+          "width": 3,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.4368882179260254,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_08",
+          "offset": 39,
+          "width": 15,
+          "endianness": "big",
+          "class": "string",
+          "encoding": "ascii",
+          "confidence": 0.5851181149482727,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        },
+        {
+          "name": "field_09",
+          "offset": 74,
+          "width": 3,
+          "endianness": "big",
+          "class": "constant",
+          "value": "5d7d0a",
+          "confidence": 0.7021417021751404,
+          "evidence": [
+            35,
+            40,
+            57,
+            63,
+            109,
+            120,
+            129,
+            143
+          ]
+        }
+      ]
+    }
+  ],
+  "states": {
+    "initial": "s0",
+    "k": 2,
+    "sessions": 2,
+    "confidence": 0.37,
+    "states": [
+      {
+        "id": "s0"
+      },
+      {
+        "id": "s1",
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "id": "s2",
+        "tags": [
+          "loop",
+          "end"
+        ],
+        "ends": 2
+      }
+    ],
+    "transitions": [
+      {
+        "from": "s0",
+        "to": "s1",
+        "message_type": "to_device.key_get_config",
+        "direction": "client_to_device",
+        "count": 1,
+        "evidence": [
+          0
+        ]
+      },
+      {
+        "from": "s0",
+        "to": "s1",
+        "message_type": "to_device.key_get_info",
+        "direction": "client_to_device",
+        "count": 1,
+        "evidence": [
+          74
+        ]
+      },
+      {
+        "from": "s1",
+        "to": "s2",
+        "message_type": "from_device.key_id",
+        "direction": "device_to_client",
+        "count": 66,
+        "evidence": [
+          33,
+          34,
+          36,
+          37,
+          39,
+          41,
+          42,
+          43
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_reset_counters",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          1,
+          21,
+          84,
+          103
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s2",
+        "message_type": "from_device.key_method",
+        "direction": "device_to_client",
+        "count": 16,
+        "evidence": [
+          35,
+          38,
+          40,
+          45,
+          57,
+          60,
+          63,
+          69
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_version",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          2,
+          6,
+          76,
+          80
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_sync_clock",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          3,
+          19,
+          75,
+          77
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_set_config",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          4,
+          28,
+          88,
+          91
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_config",
+        "direction": "client_to_device",
+        "count": 3,
+        "evidence": [
+          5,
+          90,
+          92
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_reading",
+        "direction": "client_to_device",
+        "count": 6,
+        "evidence": [
+          7,
+          15,
+          25,
+          87,
+          89,
+          96
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_set_item",
+        "direction": "client_to_device",
+        "count": 6,
+        "evidence": [
+          8,
+          23,
+          26,
+          102,
+          104,
+          105
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_item",
+        "direction": "client_to_device",
+        "count": 8,
+        "evidence": [
+          9,
+          11,
+          17,
+          22,
+          78,
+          81,
+          93,
+          99
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_info",
+        "direction": "client_to_device",
+        "count": 3,
+        "evidence": [
+          10,
+          14,
+          95
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_factory_reset",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          12,
+          30,
+          79,
+          94
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_status",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          13,
+          32,
+          82,
+          86
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_list_peers",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          16,
+          18,
+          100,
+          101
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_list_items",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          20,
+          24,
+          85,
+          98
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_get_stats",
+        "direction": "client_to_device",
+        "count": 4,
+        "evidence": [
+          27,
+          29,
+          83,
+          106
+        ],
+        "tags": [
+          "loop"
+        ]
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "message_type": "to_device.key_reboot_now",
+        "direction": "client_to_device",
+        "count": 2,
+        "evidence": [
+          31,
+          97
+        ],
+        "tags": [
+          "loop"
+        ]
+      }
+    ],
+    "notes": [
+      "only 2 sessions support the automaton"
+    ]
+  },
+  "bodies": [
+    {
+      "message": "from_device.key_id",
+      "field": 5,
+      "kind": "json",
+      "fields": [
+        {
+          "path": "$",
+          "json_type": "mixed",
+          "length": {
+            "min": 1,
+            "max": 2
+          },
+          "class": "unknown",
+          "confidence": 0.0,
+          "evidence": [
+            33,
+            34,
+            36,
+            37,
+            39,
+            41,
+            42,
+            43,
+            44,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            58,
+            59,
+            61,
+            62,
+            64,
+            65,
+            66,
+            67,
+            68,
+            70,
+            71,
+            72
+          ]
+        },
+        {
+          "path": "$[]",
+          "json_type": "mixed",
+          "optional": true,
+          "range": {
+            "min": 731.0,
+            "max": 731.0
+          },
+          "length": {
+            "min": 1,
+            "max": 6
+          },
+          "class": "enumeration",
+          "values": [
+            "2.4.1",
+            731
+          ],
+          "confidence": 0.8425,
+          "evidence": [
+            33,
+            34,
+            36,
+            37,
+            39,
+            41,
+            42,
+            44,
+            46,
+            47,
+            48,
+            50,
+            51,
+            52,
+            53,
+            55,
+            56,
+            58,
+            59,
+            62,
+            64,
+            65,
+            67,
+            68,
+            70,
+            73,
+            107,
+            108,
+            110,
+            111,
+            115,
+            117
+          ]
+        },
+        {
+          "path": "$[].mode",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 6,
+            "max": 6
+          },
+          "class": "constant",
+          "value": "static",
+          "confidence": 0.37,
+          "evidence": [
+            33,
+            127
+          ]
+        },
+        {
+          "path": "$[].mtu",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1.0,
+            "max": 1500.0
+          },
+          "class": "volatile",
+          "confidence": 0.37,
+          "evidence": [
+            33,
+            127
+          ]
+        },
+        {
+          "path": "$[].reset",
+          "json_type": "bool",
+          "optional": true,
+          "class": "constant",
+          "value": true,
+          "confidence": 0.6031,
+          "evidence": [
+            34,
+            59,
+            119,
+            142
+          ]
+        },
+        {
+          "path": "$[].count",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1.0,
+            "max": 4.0
+          },
+          "class": "unknown",
+          "confidence": 0.8425,
+          "evidence": [
+            34,
+            37,
+            56,
+            59,
+            108,
+            111,
+            119,
+            142
+          ]
+        },
+        {
+          "path": "$[].synced",
+          "json_type": "bool",
+          "optional": true,
+          "class": "constant",
+          "value": true,
+          "confidence": 0.6031,
+          "evidence": [
+            37,
+            56,
+            108,
+            111
+          ]
+        },
+        {
+          "path": "$[].section",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 5,
+            "max": 7
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            39,
+            68,
+            124,
+            128
+          ]
+        },
+        {
+          "path": "$[].key",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 3,
+            "max": 8
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            39,
+            68,
+            124,
+            128
+          ]
+        },
+        {
+          "path": "$[].applied",
+          "json_type": "bool",
+          "optional": true,
+          "class": "constant",
+          "value": true,
+          "confidence": 0.6031,
+          "evidence": [
+            39,
+            68,
+            124,
+            128
+          ]
+        },
+        {
+          "path": "$[].max_items",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 64.0,
+            "max": 64.0
+          },
+          "class": "unknown",
+          "confidence": 0.2063,
+          "evidence": [
+            41
+          ]
+        },
+        {
+          "path": "$[].max_rate",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 5.0,
+            "max": 5.0
+          },
+          "class": "unknown",
+          "confidence": 0.2063,
+          "evidence": [
+            41
+          ]
+        },
+        {
+          "path": "$.code",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": -32602.0,
+            "max": -32601.0
+          },
+          "class": "enumeration",
+          "values": [
+            -32602,
+            -32601
+          ],
+          "confidence": 0.9606,
+          "evidence": [
+            43,
+            49,
+            54,
+            61,
+            66,
+            71,
+            72,
+            113,
+            114,
+            116,
+            132,
+            134,
+            135,
+            144
+          ]
+        },
+        {
+          "path": "$.message",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 14,
+            "max": 16
+          },
+          "class": "enumeration",
+          "values": [
+            "invalid params",
+            "method not found"
+          ],
+          "confidence": 0.9606,
+          "evidence": [
+            43,
+            49,
+            54,
+            61,
+            66,
+            71,
+            72,
+            113,
+            114,
+            116,
+            132,
+            134,
+            135,
+            144
+          ]
+        },
+        {
+          "path": "$[].id",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1.0,
+            "max": 5.0
+          },
+          "class": "unknown",
+          "confidence": 0.8425,
+          "evidence": [
+            44,
+            46,
+            48,
+            62,
+            131,
+            137,
+            140,
+            145
+          ]
+        },
+        {
+          "path": "$[].qty",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 10.0,
+            "max": 52.0
+          },
+          "class": "unknown",
+          "confidence": 0.8425,
+          "evidence": [
+            44,
+            46,
+            48,
+            62,
+            131,
+            137,
+            140,
+            145
+          ]
+        },
+        {
+          "path": "$[].saved",
+          "json_type": "bool",
+          "optional": true,
+          "class": "constant",
+          "value": true,
+          "confidence": 0.6031,
+          "evidence": [
+            44,
+            62,
+            140,
+            145
+          ]
+        },
+        {
+          "path": "$[].name",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 6,
+            "max": 6
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            46,
+            48,
+            131,
+            137
+          ]
+        },
+        {
+          "path": "$[].model",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 12,
+            "max": 12
+          },
+          "class": "constant",
+          "value": "sim-jsonline",
+          "confidence": 0.6031,
+          "evidence": [
+            47,
+            51,
+            107,
+            133
+          ]
+        },
+        {
+          "path": "$[].serial",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 9,
+            "max": 9
+          },
+          "class": "constant",
+          "value": "JL0A1B2C3",
+          "confidence": 0.6031,
+          "evidence": [
+            47,
+            51,
+            107,
+            133
+          ]
+        },
+        {
+          "path": "$[].hw",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 2,
+            "max": 2
+          },
+          "class": "constant",
+          "value": "r2",
+          "confidence": 0.6031,
+          "evidence": [
+            47,
+            51,
+            107,
+            133
+          ]
+        },
+        {
+          "path": "$[].state",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 4,
+            "max": 4
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            50,
+            73,
+            117,
+            122
+          ]
+        },
+        {
+          "path": "$[].uptime",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1039.0,
+            "max": 1074.0
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            50,
+            73,
+            117,
+            122
+          ]
+        },
+        {
+          "path": "$[].channel",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1.0,
+            "max": 2.0
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            52,
+            65,
+            123,
+            126
+          ]
+        },
+        {
+          "path": "$[].value",
+          "json_type": "number",
+          "optional": true,
+          "range": {
+            "min": 2.65,
+            "max": 81.37
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            52,
+            65,
+            123,
+            126
+          ]
+        },
+        {
+          "path": "$[].unit",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 1,
+            "max": 1
+          },
+          "class": "constant",
+          "value": "u",
+          "confidence": 0.6031,
+          "evidence": [
+            52,
+            65,
+            123,
+            126
+          ]
+        },
+        {
+          "path": "$[][]",
+          "json_type": "object",
+          "optional": true,
+          "length": {
+            "min": 2,
+            "max": 2
+          },
+          "class": "unknown",
+          "confidence": 0.0,
+          "evidence": [
+            53,
+            55,
+            58,
+            64,
+            121,
+            136,
+            138,
+            139
+          ]
+        },
+        {
+          "path": "$[][].addr",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 10,
+            "max": 10
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            53,
+            55,
+            138,
+            139
+          ]
+        },
+        {
+          "path": "$[][].up",
+          "json_type": "bool",
+          "optional": true,
+          "class": "constant",
+          "value": true,
+          "confidence": 0.6031,
+          "evidence": [
+            53,
+            55,
+            138,
+            139
+          ]
+        },
+        {
+          "path": "$[][].id",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 1.0,
+            "max": 6.0
+          },
+          "class": "enumeration",
+          "values": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "confidence": 0.6031,
+          "evidence": [
+            58,
+            64,
+            121,
+            136
+          ]
+        },
+        {
+          "path": "$[][].name",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 6,
+            "max": 6
+          },
+          "class": "enumeration",
+          "values": [
+            "item-1",
+            "item-2",
+            "item-3",
+            "item-4",
+            "item-5",
+            "item-6"
+          ],
+          "confidence": 0.6031,
+          "evidence": [
+            58,
+            64,
+            121,
+            136
+          ]
+        },
+        {
+          "path": "$[].rx",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 386085.0,
+            "max": 885907.0
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            67,
+            70,
+            118,
+            147
+          ]
+        },
+        {
+          "path": "$[].tx",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 144050.0,
+            "max": 782654.0
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            67,
+            70,
+            118,
+            147
+          ]
+        },
+        {
+          "path": "$[].errors",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 0.0,
+            "max": 2.0
+          },
+          "class": "unknown",
+          "confidence": 0.6031,
+          "evidence": [
+            67,
+            70,
+            118,
+            147
+          ]
+        },
+        {
+          "path": "$[].zone",
+          "json_type": "string",
+          "optional": true,
+          "length": {
+            "min": 3,
+            "max": 3
+          },
+          "class": "unknown",
+          "confidence": 0.2063,
+          "evidence": [
+            130
+          ]
+        },
+        {
+          "path": "$[].interval",
+          "json_type": "integer",
+          "optional": true,
+          "range": {
+            "min": 10.0,
+            "max": 10.0
+          },
+          "class": "unknown",
+          "confidence": 0.2063,
+          "evidence": [
+            130
+          ]
+        }
+      ]
+    }
+  ],
+  "timing": {
+    "types": [
+      {
+        "message": "to_device.key_get_config",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 209.247,
+          "stddev_ms": 153.322,
+          "min_ms": 55.925,
+          "max_ms": 362.569
+        }
+      },
+      {
+        "message": "to_device.key_reset_counters",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 1240.814,
+          "stddev_ms": 0.88,
+          "min_ms": 1239.933,
+          "max_ms": 1241.694
+        }
+      },
+      {
+        "message": "to_device.key_get_version",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 254.788,
+          "stddev_ms": 16.143,
+          "min_ms": 238.645,
+          "max_ms": 270.931
+        }
+      },
+      {
+        "message": "to_device.key_sync_clock",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 566.345,
+          "stddev_ms": 422.222,
+          "min_ms": 144.123,
+          "max_ms": 988.567
+        }
+      },
+      {
+        "message": "to_device.key_set_config",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 828.213,
+          "stddev_ms": 656.627,
+          "min_ms": 171.585,
+          "max_ms": 1484.84
+        }
+      },
+      {
+        "message": "to_device.key_get_reading",
+        "interval": {
+          "samples": 4,
+          "mean_ms": 410.411,
+          "stddev_ms": 191.684,
+          "min_ms": 121.63,
+          "max_ms": 647.551
+        }
+      },
+      {
+        "message": "to_device.key_set_item",
+        "interval": {
+          "samples": 4,
+          "mean_ms": 336.827,
+          "stddev_ms": 315.628,
+          "min_ms": 60.925,
+          "max_ms": 873.722
+        }
+      },
+      {
+        "message": "to_device.key_get_item",
+        "interval": {
+          "samples": 6,
+          "mean_ms": 331.274,
+          "stddev_ms": 177.715,
+          "min_ms": 69.88,
+          "max_ms": 607.793
+        }
+      },
+      {
+        "message": "to_device.key_get_info",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 706.209,
+          "stddev_ms": 461.884,
+          "min_ms": 244.325,
+          "max_ms": 1168.092
+        }
+      },
+      {
+        "message": "to_device.key_factory_reset",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 926.861,
+          "stddev_ms": 170.751,
+          "min_ms": 756.11,
+          "max_ms": 1097.611
+        }
+      },
+      {
+        "message": "to_device.key_get_status",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 716.291,
+          "stddev_ms": 449.477,
+          "min_ms": 266.814,
+          "max_ms": 1165.767
+        }
+      },
+      {
+        "message": "to_device.key_list_peers",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 105.233,
+          "stddev_ms": 16.838,
+          "min_ms": 88.395,
+          "max_ms": 122.071
+        }
+      },
+      {
+        "message": "to_device.key_list_items",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 524.155,
+          "stddev_ms": 243.08,
+          "min_ms": 281.075,
+          "max_ms": 767.235
+        }
+      },
+      {
+        "message": "to_device.key_get_stats",
+        "interval": {
+          "samples": 2,
+          "mean_ms": 797.135,
+          "stddev_ms": 700.011,
+          "min_ms": 97.124,
+          "max_ms": 1497.145
+        }
+      },
+      {
+        "message": "from_device.key_id",
+        "interval": {
+          "samples": 64,
+          "mean_ms": 63.377,
+          "stddev_ms": 26.005,
+          "min_ms": 15.478,
+          "max_ms": 112.332
+        },
+        "response_time": {
+          "samples": 66,
+          "mean_ms": 27.643,
+          "stddev_ms": 16.568,
+          "min_ms": 1.269,
+          "max_ms": 58.675
+        }
+      },
+      {
+        "message": "from_device.key_method",
+        "interval": {
+          "samples": 14,
+          "mean_ms": 251.461,
+          "stddev_ms": 207.498,
+          "min_ms": 67.108,
+          "max_ms": 761.251
+        }
+      }
+    ],
+    "reconnect_delay": {
+      "samples": 1,
+      "mean_ms": 222.149,
+      "stddev_ms": 0.0,
+      "min_ms": 222.149,
+      "max_ms": 222.149
+    }
+  },
+  "selectors": [
+    {
+      "message": "to_device.key_set_item",
+      "selectors": [
+        {
+          "kind": "field",
+          "field": 4,
+          "distinct_values": 4,
+          "coverage": 0.6667,
+          "confidence": 0.6031,
+          "evidence": [
+            26,
+            102,
+            104,
+            105
+          ]
+        }
+      ]
+    }
+  ]
+}
