@@ -1,0 +1,161 @@
+//! Escolha da troca gravada pelos campos seletores do pedido: os valores deles restringem os candidatos antes de
+//! qualquer outro critério, e dentro do mesmo seletor as gravações se alternam por sessão.
+
+use std::collections::HashMap;
+
+use camazotz_spec::{MessageBody, MessageType, SelectorSource, Spec};
+
+/// Motivo registrado no log quando o seletor decidiu a troca.
+pub(crate) const SELECTOR: &str = "selector";
+
+/// Motivo registrado quando o pedido trouxe tokens nunca vistos e a troca de mesmo seletor mais parecida respondeu.
+pub(crate) const SELECTOR_NEAREST: &str = "selector_nearest";
+
+/// Teto de tokens comparados por pedido: a entrada vem da rede e a comparação é quadrática.
+const MAX_TOKENS: usize = 64;
+
+/// Os valores dos campos seletores de um pedido, na ordem da spec.
+pub(crate) type SelectorValues = Vec<Vec<u8>>;
+
+#[derive(Debug, Clone)]
+struct TypeSelectorPlan {
+    sources: Vec<SelectorSource>,
+    body: Option<MessageBody>,
+}
+
+/// Os seletores de cada tipo de mensagem da spec (posição = índice em `Spec::messages`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SelectorPlans {
+    by_type: Vec<Option<TypeSelectorPlan>>,
+}
+
+impl SelectorPlans {
+    pub(crate) fn build(spec: &Spec) -> Self {
+        let by_type = spec
+            .messages
+            .iter()
+            .map(|message| {
+                let entry = spec.selectors.iter().find(|entry| entry.message == message.id)?;
+                Some(TypeSelectorPlan {
+                    sources: entry.selectors.iter().map(|selector| selector.source.clone()).collect(),
+                    body: spec.bodies.iter().find(|body| body.message == message.id).cloned(),
+                })
+            })
+            .collect();
+        Self { by_type }
+    }
+
+    /// Os valores dos seletores em `request`. `None` quando o tipo não tem seletor ou o pedido não traz algum campo:
+    /// nos dois casos a escolha segue o critério anterior.
+    pub(crate) fn values(&self, kind: usize, ty: &MessageType, request: &[u8]) -> Option<SelectorValues> {
+        let plan = self.by_type.get(kind)?.as_ref()?;
+        plan.sources
+            .iter()
+            .map(|source| source.read(ty, plan.body.as_ref(), request))
+            .collect()
+    }
+}
+
+/// Quantas vezes cada seletor já respondeu na sessão, para alternar entre as gravações do mesmo valor.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Turns(HashMap<(usize, SelectorValues), usize>);
+
+impl Turns {
+    /// A posição (entre `count` gravações) que responde agora; a seguinte responde da próxima vez.
+    pub(crate) fn next(&mut self, kind: usize, values: &SelectorValues, count: usize) -> usize {
+        let turn = self.0.entry((kind, values.clone())).or_default();
+        let position = *turn % count.max(1);
+        *turn = turn.saturating_add(1);
+        position
+    }
+}
+
+/// Quantos tokens (divididos pelo separador do tipo) os dois pedidos têm em comum. Sem separador conhecido, o pedido
+/// inteiro é um token só.
+pub(crate) fn shared_tokens(ty: &MessageType, first: &[u8], second: &[u8]) -> usize {
+    let Some(separator) = token_separator(ty) else {
+        return usize::from(first == second);
+    };
+    let mut remaining: Vec<&[u8]> = first.split(|byte| *byte == separator).take(MAX_TOKENS).collect();
+    second
+        .split(|byte| *byte == separator)
+        .take(MAX_TOKENS)
+        .filter(|token| match remaining.iter().position(|left| left == token) {
+            Some(at) => {
+                remaining.swap_remove(at);
+                true
+            }
+            None => false,
+        })
+        .count()
+}
+
+fn token_separator(ty: &MessageType) -> Option<u8> {
+    ty.type_key
+        .as_ref()
+        .map(|key| key.separator)
+        .or_else(|| ty.fields.iter().find_map(|field| field.delimiter))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(type_key: Option<camazotz_spec::TypeKey>) -> MessageType {
+        MessageType {
+            id: "request".to_owned(),
+            opcode: None,
+            type_key,
+            direction: camazotz_spec::Direction::ClientToDevice,
+            role: camazotz_spec::MessageRole::Request,
+            responds_to: None,
+            fidelity: None,
+            initiative: None,
+            fields: Vec::new(),
+        }
+    }
+
+    fn text_type(separator: u8) -> MessageType {
+        message(Some(camazotz_spec::TypeKey {
+            index: 0,
+            separator,
+            value: String::new(),
+        }))
+    }
+
+    #[test]
+    fn given_requests_with_a_common_prefix_when_counting_then_only_equal_tokens_count() {
+        let ty = text_type(b' ');
+        assert_eq!(shared_tokens(&ty, b"GET /a x", b"GET /a y z"), 2);
+    }
+
+    #[test]
+    fn given_a_repeated_token_when_counting_then_it_is_used_once_per_occurrence() {
+        let ty = text_type(b' ');
+        assert_eq!(shared_tokens(&ty, b"a a b", b"a b b"), 2);
+    }
+
+    #[test]
+    fn given_no_separator_when_counting_then_equal_requests_share_one_token() {
+        let ty = message(None);
+        assert_eq!(shared_tokens(&ty, b"abc", b"abc"), 1);
+        assert_eq!(shared_tokens(&ty, b"abc", b"abd"), 0);
+    }
+
+    #[test]
+    fn given_the_same_values_when_taking_turns_then_the_position_rotates() {
+        let mut turns = Turns::default();
+        let values = vec![b"/a".to_vec()];
+        let picked: Vec<usize> = (0..5).map(|_| turns.next(0, &values, 3)).collect();
+        assert_eq!(picked, [0, 1, 2, 0, 1]);
+    }
+
+    #[test]
+    fn given_other_values_when_taking_turns_then_each_value_rotates_alone() {
+        let mut turns = Turns::default();
+        let (a, b) = (vec![b"/a".to_vec()], vec![b"/b".to_vec()]);
+        assert_eq!(turns.next(0, &a, 2), 0);
+        assert_eq!(turns.next(0, &b, 2), 0);
+        assert_eq!(turns.next(0, &a, 2), 1);
+    }
+}

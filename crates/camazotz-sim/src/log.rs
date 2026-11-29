@@ -285,6 +285,11 @@ impl SessionLog {
     }
 
     pub fn sent(&self, session: u64, response: &Response) -> io::Result<()> {
+        let detail = match (response.selection, response.rewrite_reason.as_deref()) {
+            (Some(selection), Some(rewrite)) => Some(format!("{selection}; {rewrite}")),
+            (Some(selection), None) => Some(selection.to_owned()),
+            (None, rewrite) => rewrite.map(str::to_owned),
+        };
         self.write(Entry {
             timestamp: String::new(),
             instance: self.instance,
@@ -294,7 +299,7 @@ impl SessionLog {
             hex: Some(hex::encode(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
-            detail: response.rewrite_reason.as_deref(),
+            detail: detail.as_deref(),
             state_before: response.state_step.as_ref().map(|step| step.before.as_str()),
             state_after: response.state_step.as_ref().map(|step| step.after.as_str()),
             ..Entry::default()

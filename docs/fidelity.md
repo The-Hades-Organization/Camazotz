@@ -26,6 +26,10 @@ The simulator keeps a current state per session, taken from the `states` section
 
 The session log records the state before and after each message and, at the end, a summary of deviations. `diff` (normal and listening modes) reports state divergences: a message one target accepted and the other refused.
 
+## Response chosen by selector
+
+When the spec has `selectors` for a request type, the simulator picks the recorded exchange by the selector values of the request (for example the resource path) before any other criterion, so a request answers with the body of the resource it asked for even when the order differs from the recording. A request with a known selector but unseen parameters is answered by the nearest exchange of the same selector instead of falling back to replay. The session log marks the reason as `selector` or `selector_nearest`. Specs without `selectors` keep the previous choice.
+
 ## Every response says where it came from
 
 Each response the simulator sends is tagged with the level that produced it. When the simulator falls back to a lower level (for example, to replay because a write could not be tied to any read), the session log records the reason. This makes the gap to the next level visible message by message, instead of a single score.
