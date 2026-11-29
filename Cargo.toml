@@ -23,6 +23,8 @@ camazotz-infer = { path = "crates/camazotz-infer" }
 camazotz-spec = { path = "crates/camazotz-spec" }
 camazotz-sim = { path = "crates/camazotz-sim" }
 camazotz-emit = { path = "crates/camazotz-emit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 memmap2 = "0.9"
 

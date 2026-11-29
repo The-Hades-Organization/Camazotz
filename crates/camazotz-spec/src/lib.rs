@@ -1,21 +1,21 @@
 //! Modelo da especificação inferida (tipos de mensagem, campos, semântica dos campos, máquina de estados, modelo de
 //! tempo) e a serialização dela. A especificação é a fonte de todas as saídas do Camazotz.
 //!
-//! Em disco, a especificação é JSON (`docs/decisions.md`).
+//! Em disco, a especificação é JSON (`docs/decisions.md`); o formato está em `docs/spec-format.md`. Esta versão cobre
+//! o que o v0.1.0 precisa: protocolo, tipos de mensagem, campos com as seis classes semânticas e o registro de
+//! fidelidade por resposta. CRC, timestamp e estado entram no v0.2.0, como valores novos das enumerações.
 
-/// Nível de fidelidade de um simulador ou de uma resposta dele. Ver `docs/fidelity.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FidelityLevel {
-    /// Repete a resposta gravada para um pedido idêntico.
-    Replay = 0,
-    /// Recalcula contadores, tamanhos, CRCs, timestamps e identificadores ecoados.
-    DynamicFields = 1,
-    /// Segue a máquina de estados da conversa.
-    ConversationState = 2,
-    /// Guarda o que foi escrito e devolve nas leituras seguintes.
-    StatefulData = 3,
-    /// Respeita intervalos e timeouts e emite mensagens espontâneas.
-    TimingAndEvents = 4,
-    /// Comportamento interno escrito por humano nos ganchos gerados.
-    Behavior = 5,
-}
+mod error;
+mod fidelity;
+mod field;
+mod hex;
+mod message;
+mod protocol;
+mod spec;
+
+pub use error::SpecError;
+pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
+pub use field::{Confidence, Endianness, Field, SemanticClass, StringEncoding};
+pub use message::{Direction, MessageRole, MessageType, Opcode};
+pub use protocol::{DeviceRole, Protocol, Transport};
+pub use spec::{SCHEMA_VERSION, Spec};
