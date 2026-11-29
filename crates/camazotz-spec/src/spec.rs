@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::data::{DataModel, DataRef, DataTarget};
 use crate::body::{JsonClass, MessageBody};
+use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::{ChecksumAlgorithm, Field, FieldRule};
