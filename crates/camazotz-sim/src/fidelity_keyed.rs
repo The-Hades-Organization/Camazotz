@@ -216,6 +216,7 @@ mod tests {
                 direction,
                 role,
                 responds_to: responds_to.map(str::to_string),
+                responds_to_also: Vec::new(),
                 fidelity: None,
                 initiative: None,
                 fields,

@@ -287,9 +287,12 @@ impl Plan {
             .iter()
             .zip(&samples)
             .map(|(message, samples)| {
+                // Regra de eco lê o layout de um pedido; uma resposta de vários tipos de pedido não tem um só layout para
+                // isso e fica com os bytes gravados nesses campos.
                 let request = message
                     .responds_to
                     .as_deref()
+                    .filter(|_| message.responds_to_also.is_empty())
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
                 let (mut frame, frame_fallback) = derive_frame(&rules, samples);
@@ -899,7 +902,7 @@ impl Plan {
         self.spec
             .messages
             .iter()
-            .filter(|message| message.responds_to.as_deref() == Some(request_id))
+            .filter(|message| message.answers(request_id))
             .flat_map(|message| &message.fields)
             .filter_map(|field| match field.rule {
                 Some(FieldRule::Echo(echo)) => Some(echo.request_field),
@@ -912,10 +915,7 @@ impl Plan {
     /// tem campo de largura variável; `None` se o layout não comporta as regras.
     fn rules_for(&self, kind: usize, recorded: &[u8], original: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
         let ty = &self.spec.messages[kind];
-        let parent = ty
-            .responds_to
-            .as_deref()
-            .and_then(|target| self.spec.messages.iter().find(|candidate| candidate.id == target));
+        let parent = answered_request(&self.spec, ty, request);
         let variable = ty.has_variable_fields() || parent.is_some_and(|parent| parent.has_variable_fields());
         if !variable {
             return Some(self.types[kind].rules.clone());
@@ -1439,6 +1439,23 @@ struct Correlation {
     response_field: usize,
 }
 
+/// O tipo de pedido que a resposta `ty` está respondendo: o único, ou, quando ela responde a vários, o que classifica os
+/// bytes do pedido (sem eles, ou se nenhum deles serve, o principal).
+pub(crate) fn answered_request<'a>(
+    spec: &'a Spec,
+    ty: &MessageType,
+    request: Option<&[u8]>,
+) -> Option<&'a MessageType> {
+    let classified = request
+        .and_then(|bytes| classify(&spec.messages, Direction::ClientToDevice, bytes))
+        .map(|index| &spec.messages[index])
+        .filter(|candidate| ty.answers(&candidate.id));
+    classified.or_else(|| {
+        let target = ty.responds_to.as_deref()?;
+        spec.messages.iter().find(|candidate| candidate.id == target)
+    })
+}
+
 fn field_bytes<'a>(ty: &MessageType, bytes: &'a [u8], field: usize) -> Option<&'a [u8]> {
     ty.field_span(bytes, field).and_then(|span| bytes.get(span))
 }
@@ -1454,11 +1471,13 @@ fn correlation(
     if response.role != MessageRole::Response || response.initiative.is_some() {
         return None;
     }
-    let request_kind = spec
-        .messages
-        .iter()
-        .position(|candidate| Some(&candidate.id) == response.responds_to.as_ref())?;
-    let request = &spec.messages[request_kind];
+    let request_kinds: Vec<usize> = response
+        .request_ids()
+        .filter_map(|target| spec.messages.iter().position(|candidate| candidate.id == target))
+        .collect();
+    if request_kinds.is_empty() {
+        return None;
+    }
     response.fields.iter().enumerate().find_map(|(response_field, field)| {
         let Some(FieldRule::Echo(echo)) = field.rule else {
             return None;
@@ -1466,10 +1485,17 @@ fn correlation(
         let mut seen = BTreeSet::new();
         let mut count = 0usize;
         for (message, class) in messages.iter().zip(classified) {
-            if *class != Some(request_kind) || message.direction != Direction::ClientToDevice {
+            let Some(request_kind) = class.filter(|class| request_kinds.contains(class)) else {
+                continue;
+            };
+            if message.direction != Direction::ClientToDevice {
                 continue;
             }
-            seen.insert(field_bytes(request, &message.bytes, echo.request_field)?);
+            seen.insert(field_bytes(
+                &spec.messages[request_kind],
+                &message.bytes,
+                echo.request_field,
+            )?);
             count += 1;
         }
         (count >= 2 && seen.len() == count).then_some(Correlation {
@@ -1515,9 +1541,7 @@ fn pair_up(
         match (message.direction, ty.role) {
             (Direction::DeviceToClient, MessageRole::Response) if ty.initiative.is_none() => {
                 let matches = |&(_, request_kind): &(usize, usize)| {
-                    ty.responds_to
-                        .as_ref()
-                        .is_none_or(|target| *target == spec.messages[request_kind].id)
+                    ty.responds_to.is_none() || ty.answers(&spec.messages[request_kind].id)
                 };
                 // Resposta que ecoa um id único do pedido fecha o pedido de mesmo id, não o mais antigo.
                 let correlated = correlations[kind].as_ref().and_then(|link| {

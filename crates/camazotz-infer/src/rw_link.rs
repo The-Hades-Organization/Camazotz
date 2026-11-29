@@ -135,10 +135,9 @@ pub(crate) fn find_links(
                 }
             }
             MessageRole::Response => {
-                let answers = spec_type.responds_to.as_deref();
                 for write in pending.iter().filter(|write| write.session == reference.session) {
                     // A resposta do próprio pedido de escrita ecoa o valor: não é uma leitura dele.
-                    if answers == Some(spec.messages[write.kind].id.as_str()) {
+                    if spec_type.answers(&spec.messages[write.kind].id) {
                         continue;
                     }
                     for (write_target, written) in &write.values {

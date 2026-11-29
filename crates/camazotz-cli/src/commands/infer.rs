@@ -302,6 +302,7 @@ mod tests {
             },
             role,
             responds_to: None,
+            responds_to_also: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: Vec::new(),

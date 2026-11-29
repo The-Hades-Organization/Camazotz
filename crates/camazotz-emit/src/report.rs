@@ -166,17 +166,19 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
 fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
     match message.role {
         MessageRole::Response => {
-            let target = message
-                .responds_to
-                .as_deref()
-                .map_or_else(|| "unknown".to_string(), code);
+            let targets: Vec<String> = message.request_ids().map(code).collect();
+            let target = if targets.is_empty() {
+                "unknown".to_string()
+            } else {
+                targets.join(", ")
+            };
             let _ = writeln!(out, "- Responds to: {target}");
         }
         MessageRole::Request => {
             let answers: Vec<String> = spec
                 .messages
                 .iter()
-                .filter(|m| m.responds_to.as_deref() == Some(message.id.as_str()))
+                .filter(|m| m.answers(&message.id))
                 .map(|m| code(&m.id))
                 .collect();
             let text = if answers.is_empty() {

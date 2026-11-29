@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- A response type can answer several request types: the optional `responds_to_also` list of the specification (see `docs/spec-format.md`). For JSON per line, where the response carries no method, `infer` links the single response type to every method when the echoed id confirms the pairs, and the simulator, `fidelity`, `diff` and `emit` read all the links. Specifications without the field read, write and behave as before.
+
 ### Fixed
 
 - `camazotz fidelity` no longer reports more than the simulator delivers. A request with no recorded response that the simulator also left unanswered is left out of the N0 and N1 denominators and counted apart (`unpaired`) instead of passing; a request no message type explains counts as failed in N0 and N1 (`unclassified`); the Markdown says how many of each. A level that was not measured now reads `not measured (<reason>)` in the table, and `request_keyed` appears as not measured with its reason when no exchange has a recorded response. A run with no request/response exchange prints a warning, and a run where no level applied exits with the new code `4` (it exited `0`). Two-target measurements (`--a/--b`) keep counting shared silence as identical. See `docs/fidelity.md`.

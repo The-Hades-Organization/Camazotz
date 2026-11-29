@@ -50,7 +50,7 @@ pub fn infer_timing(types: &TypeAnalysis, times_ns: &[Option<u64>], closes: &[Se
         let latencies: Vec<f64> = kind
             .responds_to
             .iter()
-            .flat_map(|pairing| &pairing.pairs)
+            .flat_map(|pairing| pairing.links().flat_map(|(_, pairs)| pairs))
             .filter_map(|&(request, response)| ms_between(time_of(request)?, time_of(response)?))
             .collect();
         let response_time = DurationStats::from_samples(&latencies);

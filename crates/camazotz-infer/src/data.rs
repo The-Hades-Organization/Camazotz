@@ -94,9 +94,8 @@ fn classify(types: &TypeAnalysis, links: &[DataLink]) -> Result<Vec<DataAccess>,
             .types
             .iter()
             .find(|kind| kind.id == link.read.message)
-            .and_then(|kind| kind.responds_to.as_ref())
-            .map(|pairing| pairing.request_type.as_str());
-        if let Some(request) = asked_by {
+            .and_then(|kind| kind.responds_to.as_ref());
+        for (request, _) in asked_by.into_iter().flat_map(|pairing| pairing.links()) {
             note(request, false, link);
         }
     }

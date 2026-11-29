@@ -121,3 +121,75 @@ fn given_the_corpus_when_measuring_fidelity_then_the_simulator_answers_every_exc
     assert!(applicable >= 60, "{n0}");
     assert!(passed * 100 >= applicable * 95, "N0 is {passed}/{applicable}");
 }
+
+/// Os `id` de pedido que a resposta de `id` declara responder (principal e adicionais).
+fn answered_requests(spec: &Value, response: &str) -> Vec<String> {
+    let message = spec["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["id"] == response)
+        .expect("the response type exists");
+    let mut ids: Vec<String> = message["responds_to"].as_str().into_iter().map(str::to_owned).collect();
+    ids.extend(
+        message["responds_to_also"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned)),
+    );
+    ids
+}
+
+#[test]
+fn given_the_corpus_when_inferring_then_the_response_without_method_answers_every_request_type() {
+    let spec: Value = serde_json::from_slice(&std::fs::read(infer()).expect("read the spec")).expect("spec is JSON");
+    let mut requests: Vec<String> = spec["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "request")
+        .filter_map(|message| message["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut answered = answered_requests(&spec, "from_device.key_id");
+    for method in [
+        "get_status",
+        "get_item",
+        "set_item",
+        "list_items",
+        "sync_clock",
+        "list_peers",
+    ] {
+        let id = format!("to_device.key_{method}");
+        assert!(
+            answered.contains(&id),
+            "{id} is not among the requests answered: {answered:?}"
+        );
+    }
+    // O pedido de método que o dispositivo não conhece também recebe a resposta de erro do mesmo tipo.
+    answered.sort();
+    requests.sort();
+    assert_eq!(answered, requests);
+}
+
+#[test]
+fn given_the_response_for_every_method_when_measuring_then_no_level_is_lost() {
+    let (_, json) = fidelity(&infer(), &[]);
+    for level in ["n0", "n1", "n2"] {
+        let total = &json["total"][level];
+        assert_eq!(total["passed"], total["applicable"], "{level} is {total}");
+        assert!(
+            total["applicable"].as_u64().expect("applicable") >= 60,
+            "{level} is {total}"
+        );
+    }
+    let keyed = &json["request_keyed"]["total"];
+    let (applicable, passed) = (
+        keyed["applicable"].as_u64().expect("applicable"),
+        keyed["passed"].as_u64().expect("passed"),
+    );
+    assert!(
+        applicable >= 60 && passed * 100 >= applicable * 95,
+        "request_keyed is {passed}/{applicable}"
+    );
+}
