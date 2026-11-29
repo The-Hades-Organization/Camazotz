@@ -17,8 +17,16 @@ pub(crate) const HEADER_REACH: usize = 128;
 /// Quantos tokens do cabeçalho são candidatos.
 pub(crate) const MAX_TOKENS: usize = 16;
 
-/// Separadores testados, em ordem de preferência: o NUL de cabeçalhos híbridos, o espaço e a barra.
-pub(crate) const SEPARATORS: [u8; 3] = [0x00, b' ', b'/'];
+/// Aspas: dividem um objeto JSON em tokens em que a chave e o valor de cada campo ficam em posições fixas
+/// (`{"id":7,"method":"x"}` dá `{`, `id`, `:7,`, `method`, `:`, `x`...), então o valor de um campo de método é um token.
+pub(crate) const JSON_QUOTE: u8 = b'"';
+
+/// Separadores testados, em ordem de preferência: o NUL de cabeçalhos híbridos, o espaço e a barra, e por último as
+/// aspas do JSON. Texto que é um objeto JSON por mensagem testa as aspas primeiro (ver `separator_order`).
+pub(crate) const SEPARATORS: [u8; 4] = [0x00, b' ', b'/', JSON_QUOTE];
+
+/// Fração mínima das mensagens que abrem um objeto JSON para as aspas virarem o separador preferido.
+const MIN_JSON_SHARE: f32 = 0.9;
 
 /// Mínimo de mensagens do sentido para procurar a chave: abaixo disso qualquer token parece recorrente.
 pub(crate) const MIN_MESSAGES: usize = 6;
@@ -146,15 +154,24 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
     if messages.len() < MIN_MESSAGES || messages.len() != sessions.len() {
         return None;
     }
-    if let Some(proposal) = preferred.and_then(|field| evaluate(field, messages, sessions)) {
-        return Some(proposal);
-    }
     // Vale o primeiro separador que tem algum token válido (o tipo vem antes do corpo, e um token do corpo com poucos
     // valores não desbanca o caminho do recurso). Dentro dele, o token que mais separa as mensagens: um endereço do
     // cliente com duas formas (`a.b.c.d:porta` e `::ffff:a.b.c.d:porta`) também tem poucos valores recorrentes, mas
     // separa menos que o caminho do recurso. Token só de dígitos (tamanho, contador) só vale se não houver outro: ele
     // tem muitos valores sem nomear nada. Empate fica com o token mais cedo.
-    SEPARATORS.into_iter().find_map(|separator| {
+    let order = separator_order(messages);
+    // Em JSON os campos de controle (método, resultado) abrem o objeto e o corpo vem depois: vale o token mais cedo,
+    // não o de mais valores (que seria um campo do corpo). E a posição do pedido não vale para a resposta: o pedido
+    // traz o método e a resposta traz o resultado, em posições e com chaves diferentes, e o token do pedido cairia num
+    // campo do corpo da resposta.
+    let earliest = order[0] == JSON_QUOTE;
+    if let Some(proposal) = preferred
+        .filter(|_| !earliest)
+        .and_then(|field| evaluate(field, messages, sessions))
+    {
+        return Some(proposal);
+    }
+    order.into_iter().find_map(|separator| {
         let found: Vec<Proposal> = (0..MAX_TOKENS)
             .filter_map(|index| evaluate(KeyField { separator, index }, messages, sessions))
             .collect();
@@ -163,13 +180,32 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
             .into_iter()
             .filter(|proposal| !named || !is_numeric(proposal))
             .reduce(|best, other| {
-                if named && other.groups.len() > best.groups.len() {
+                if named && !(earliest && separator == JSON_QUOTE) && other.groups.len() > best.groups.len() {
                     other
                 } else {
                     best
                 }
             })
     })
+}
+
+/// Ordem dos separadores. Numa mensagem que é um objeto JSON o espaço só aparece depois dos dois-pontos (e dentro de
+/// textos), então o token que ele isola não é o método: nesse caso as aspas vão na frente.
+fn separator_order(messages: &[&[u8]]) -> [u8; 4] {
+    let json = messages.iter().filter(|message| opens_json_object(message)).count();
+    if json as f32 >= MIN_JSON_SHARE * messages.len() as f32 {
+        [JSON_QUOTE, 0x00, b' ', b'/']
+    } else {
+        SEPARATORS
+    }
+}
+
+/// A mensagem começa com `{` (depois de espaço em branco): é um objeto JSON, não um cabeçalho de campos.
+fn opens_json_object(message: &[u8]) -> bool {
+    message
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b'{')
 }
 
 /// Todos os valores do grupo são só dígitos.
