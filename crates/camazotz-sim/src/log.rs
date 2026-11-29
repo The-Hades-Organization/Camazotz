@@ -24,6 +24,8 @@ enum Event {
     /// Pedido que a política `strict` recusou por não ser esperado no estado.
     Refused,
     Seed,
+    /// Um gancho de comportamento (N5) suprimiu uma mensagem ou teve a edição rejeitada.
+    Hook,
 }
 
 #[derive(Serialize)]
@@ -158,6 +160,38 @@ impl SessionLog {
             state_before: Some(&trace.before),
             state_after: Some(&trace.after),
             state_deviation: trace.deviation.map(|kind| kind.as_str()),
+            ..Entry::default()
+        })
+    }
+
+    /// Escrita que um gancho de comportamento recusou: o pedido chegou, nada foi guardado.
+    pub fn refused_by_hook(
+        &self,
+        session: u64,
+        message_type: Option<&str>,
+        bytes: &[u8],
+        reason: &str,
+    ) -> io::Result<()> {
+        let detail = format!("write refused by hook: {reason}");
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Refused,
+            message_type,
+            hex: Some(hex::encode(bytes)),
+            detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Ocorrência de um gancho que não é uma resposta enviada (mensagem suprimida, edição não aplicada).
+    pub fn hook_note(&self, session: u64, message_type: &str, detail: &str) -> io::Result<()> {
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Hook,
+            message_type: Some(message_type),
+            detail: Some(detail),
             ..Entry::default()
         })
     }

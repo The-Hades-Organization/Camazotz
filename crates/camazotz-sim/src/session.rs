@@ -22,6 +22,8 @@ use camazotz_spec::ResponseFidelity;
 
 use crate::error::SimError;
 use crate::events::{EventScript, PreparedEvent, prepare};
+use crate::hooks::{Call, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
+use crate::hooks_apply::apply_edit;
 use crate::log::SessionLog;
 use crate::plan::{Frame, Plan, Response, SessionState};
 use crate::schedule::{Runtime, random_seed, session_seed};
@@ -70,6 +72,7 @@ pub struct Simulator {
     options: Options,
     seed: u64,
     events: Arc<Vec<PreparedEvent>>,
+    hooks: Arc<dyn Hooks>,
 }
 
 impl Simulator {
@@ -80,7 +83,14 @@ impl Simulator {
             options,
             seed: options.seed.unwrap_or_else(random_seed),
             events: Arc::new(Vec::new()),
+            hooks: Arc::new(NoHooks),
         }
+    }
+
+    /// Instala os ganchos de comportamento (N5); sem eles o simulador segue só a especificação.
+    pub fn with_hooks(mut self, hooks: Arc<dyn Hooks>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     /// Acrescenta o script de eventos; falha cedo se ele não casa com a especificação.
@@ -109,6 +119,7 @@ impl Simulator {
         if !self.plan.timing().is_empty() || !self.events.is_empty() {
             self.log.seed(session, self.seed, seed)?;
         }
+        self.hooks.session_opened(SessionOpened { session });
         Ok((state, runtime))
     }
 
@@ -256,13 +267,17 @@ impl Simulator {
         let idle = self.idle_timeout();
         let mut idle_until = Instant::now() + idle;
         loop {
-            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
-                self.log.sent_unprompted(session, &unprompted)?;
-                self.send_datagram(socket, None, &unprompted.response).await?;
+            for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                if self.shape_spontaneous(session, state, &mut unprompted.response)? {
+                    self.log.sent_unprompted(session, &unprompted)?;
+                    self.send_datagram(socket, None, &unprompted.response).await?;
+                }
             }
-            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
-                self.log.sent_spontaneous(session, &spontaneous)?;
-                self.send_datagram(socket, None, &spontaneous.response).await?;
+            for mut spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
+                if self.shape_spontaneous(session, state, &mut spontaneous.response)? {
+                    self.log.sent_spontaneous(session, &spontaneous)?;
+                    self.send_datagram(socket, None, &spontaneous.response).await?;
+                }
             }
             let wake = self.next_wake(state, runtime);
             let received = tokio::select! {
@@ -286,7 +301,17 @@ impl Simulator {
         if let Some(current) = state.conversation_state() {
             self.log.state_summary(session, current, state.state_deviations())?;
         }
+        self.notify_closed(session, state);
         Ok(())
+    }
+
+    fn notify_closed(&self, session: u64, state: &SessionState) {
+        self.hooks.session_closed(SessionClosed {
+            session,
+            unknown_requests: state.unknown_requests(),
+            sent_unprompted: state.sent_unprompted(),
+            conversation_state: state.conversation_state(),
+        });
     }
 
     /// Quando a próxima mensagem espontânea (gravada, periódica ou de evento) fica devida; `None` se não há.
@@ -322,13 +347,17 @@ impl Simulator {
         let idle = self.idle_timeout();
         let mut idle_until = Instant::now() + idle;
         loop {
-            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
-                self.log.sent_unprompted(session, &unprompted)?;
-                self.write_bytes(stream, &unprompted.response).await?;
+            for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                if self.shape_spontaneous(session, state, &mut unprompted.response)? {
+                    self.log.sent_unprompted(session, &unprompted)?;
+                    self.write_bytes(stream, &unprompted.response).await?;
+                }
             }
-            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
-                self.log.sent_spontaneous(session, &spontaneous)?;
-                self.write_bytes(stream, &spontaneous.response).await?;
+            for mut spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
+                if self.shape_spontaneous(session, state, &mut spontaneous.response)? {
+                    self.log.sent_spontaneous(session, &spontaneous)?;
+                    self.write_bytes(stream, &spontaneous.response).await?;
+                }
             }
             let wake = self.next_wake(state, runtime);
             let read = tokio::select! {
@@ -396,6 +425,9 @@ impl Simulator {
 
     /// Registra a mensagem recebida e decide a resposta.
     fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Response>, SimError> {
+        if let Some(outcome) = self.refuse_write(session, state, message)? {
+            return Ok(outcome);
+        }
         let reply = self.plan.respond(state, message);
         if reply.request_type.is_some() {
             self.plan.note_request(state, Instant::now().into_std());
@@ -412,7 +444,103 @@ impl Simulator {
                 .log
                 .received(session, reply.request_type.as_deref(), message, unanswered)?,
         }
-        Ok(reply.response)
+        let Some(mut response) = reply.response else {
+            return Ok(None);
+        };
+        let kept = self.shape_reply(session, state, message, &mut response)?;
+        Ok(kept.then_some(response))
+    }
+
+    /// Consulta `on_write` quando o pedido é uma escrita. `Some` quando o gancho a recusou: o pedido fica no log, nada
+    /// é guardado, a sessão não anda, e o conteúdo é a resposta de recusa do gancho (se ele deu uma).
+    fn refuse_write(
+        &self,
+        session: u64,
+        state: &SessionState,
+        message: &[u8],
+    ) -> Result<Option<Option<Response>>, SimError> {
+        let Some(request_type) = self.plan.request_type_of(message).filter(|id| self.plan.writes_data(id)) else {
+            return Ok(None);
+        };
+        let call = Call::new(&self.plan, session, request_type, state.conversation_state(), message, &[]);
+        let WriteDecision::Reject(rejection) = self.hooks.on_write(&call) else {
+            return Ok(None);
+        };
+        self.log
+            .refused_by_hook(session, Some(request_type), message, &rejection.reason)?;
+        let reply = rejection.reply.map(|(type_id, bytes)| Response {
+            type_id,
+            bytes,
+            fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
+            rewrite_reason: Some(format!("hook: on_write refused ({})", rejection.reason)),
+            state_step: None,
+        });
+        Ok(Some(reply))
+    }
+
+    /// Deixa o gancho `before_respond` editar a resposta; `false` quando ele a suprimiu.
+    fn shape_reply(
+        &self,
+        session: u64,
+        state: &SessionState,
+        request: &[u8],
+        response: &mut Response,
+    ) -> Result<bool, SimError> {
+        let call = Call::new(
+            &self.plan,
+            session,
+            &response.type_id,
+            state.conversation_state(),
+            request,
+            &response.bytes,
+        );
+        let mut edit = ReplyEdit::default();
+        self.hooks.before_respond(&call, &mut edit);
+        let type_id = response.type_id.clone();
+        self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)
+    }
+
+    /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
+    fn shape_spontaneous(
+        &self,
+        session: u64,
+        state: &SessionState,
+        response: &mut Response,
+    ) -> Result<bool, SimError> {
+        let call = Call::new(
+            &self.plan,
+            session,
+            &response.type_id,
+            state.conversation_state(),
+            &[],
+            &response.bytes,
+        );
+        let mut edit = ReplyEdit::default();
+        self.hooks.on_spontaneous(&call, &mut edit);
+        let type_id = response.type_id.clone();
+        self.finish_edit(session, response, None, &edit, "on_spontaneous", &type_id)
+    }
+
+    fn finish_edit(
+        &self,
+        session: u64,
+        response: &mut Response,
+        request: Option<&[u8]>,
+        edit: &ReplyEdit,
+        origin: &str,
+        type_id: &str,
+    ) -> Result<bool, SimError> {
+        if edit.suppressed {
+            self.log
+                .hook_note(session, type_id, &format!("hook {origin} suppressed the message"))?;
+            return Ok(false);
+        }
+        if let Err(reason) = apply_edit(&self.plan, response, request, edit, origin) {
+            // Edição que não cabe na mensagem não derruba a sessão: sai o que o simulador montou, e o log diz o porquê.
+            self.log
+                .hook_note(session, type_id, &format!("hook {origin} edit not applied: {reason}"))?;
+        }
+        Ok(true)
     }
 
     async fn write_stream<S>(&self, stream: &mut S, session: u64, response: &Response) -> Result<(), SimError>

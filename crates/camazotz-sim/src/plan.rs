@@ -17,7 +17,7 @@ use camazotz_spec::{
 use crate::checksum;
 use crate::data_plan::DataPlan;
 use crate::dynamic::{
-    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate_measured, timestamp_places,
+    Context, Rule, RuleError, WidthChange, apply_rules, assemble, derive_rules, relocate_measured, timestamp_places,
     without_dynamic_and,
 };
 use crate::error::SimError;
@@ -389,6 +389,39 @@ impl Plan {
 
     pub(crate) fn timing(&self) -> &TimingPlan {
         &self.timing
+    }
+
+    /// `id` do tipo de pedido que `request` casa, sem mexer em sessão nenhuma (o mesmo critério de `respond`).
+    pub(crate) fn request_type_of(&self, request: &[u8]) -> Option<&str> {
+        classify(&self.spec.messages, Direction::ClientToDevice, request)
+            .filter(|&index| self.spec.messages[index].role == MessageRole::Request)
+            .map(|index| self.spec.messages[index].id.as_str())
+    }
+
+    /// O tipo de pedido é uma escrita que a spec liga a um armazenamento (N3).
+    pub(crate) fn writes_data(&self, id: &str) -> bool {
+        let (Some(data), Some(kind)) = (self.data.as_ref(), self.kind_of(id)) else {
+            return false;
+        };
+        data.writes(kind)
+    }
+
+    /// Refaz tamanho e checksum de uma resposta que um gancho editou. Contador, eco e horário ficam como o gancho
+    /// os deixou: refazê-los desfaria a edição.
+    pub(crate) fn refresh_edited(&self, id: &str, bytes: &mut [u8], request: Option<&[u8]>) -> Result<(), RuleError> {
+        let kind = self.kind_of(id).ok_or(RuleError)?;
+        let rules = self.rules_for(kind, bytes, bytes, request).ok_or(RuleError)?;
+        let numeric: Vec<Rule> = rules
+            .into_iter()
+            .filter(|rule| matches!(rule, Rule::Size { .. } | Rule::Checksum { .. }))
+            .collect();
+        let context = Context {
+            emitted: 0,
+            request,
+            session_id: None,
+            now: (self.now.0)(),
+        };
+        apply_rules(&numeric, bytes, &context)
     }
 
     /// Índice do tipo de mensagem com esse `id`.
