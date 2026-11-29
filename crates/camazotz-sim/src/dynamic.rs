@@ -36,13 +36,27 @@ impl Span {
 pub enum Rule {
     /// Valor = tamanho total da mensagem menos `delta`. O `delta` absorve o que o campo não conta (o cabeçalho, ou o
     /// próprio campo).
-    Size { place: Place, delta: i64 },
+    Size { place: Place, delta: i64, field: usize },
     /// Valor = `start + step * n`, com `n` mensagens do tipo já emitidas na sessão, dentro da largura do campo.
-    Counter { place: Place, start: u64, step: u64 },
+    Counter {
+        place: Place,
+        start: u64,
+        step: u64,
+        field: usize,
+    },
     /// Copia do pedido recebido o trecho `source` para o trecho `target` da resposta.
-    Echo { target: Span, source: Span },
+    Echo {
+        target: Span,
+        source: Span,
+        field: usize,
+        source_field: usize,
+    },
     /// Escreve o horário atual no formato do layout.
-    Timestamp { target: Span, layout: StampLayout },
+    Timestamp {
+        target: Span,
+        layout: StampLayout,
+        field: usize,
+    },
 }
 
 /// O que o recálculo precisa saber além da mensagem gravada.
@@ -114,21 +128,25 @@ pub fn derive_rules(message: &MessageType, samples: &[&[u8]], request: Option<&M
     let Some(first) = samples.first() else {
         return Vec::new();
     };
+    // Em tipo de largura variável os trechos valem para a primeira amostra; `relocate` refaz para cada mensagem.
+    let Some(layout) = message.resolved(first) else {
+        return Vec::new();
+    };
     let mut rules = Vec::new();
-    for field in &message.fields {
+    for (index, field) in layout.fields.iter().enumerate() {
         match field.semantics {
             SemanticClass::Size | SemanticClass::Counter => {
-                rules.extend(numeric_rule(field, samples, first));
+                rules.extend(numeric_rule(field, index, samples, first));
             }
-            SemanticClass::Echo => rules.extend(echo_rule(field, request)),
-            SemanticClass::Timestamp => rules.extend(timestamp_rule(field, first)),
+            SemanticClass::Echo => rules.extend(echo_rule(field, index, request)),
+            SemanticClass::Timestamp => rules.extend(timestamp_rule(field, index, first)),
             _ => {}
         }
     }
     rules
 }
 
-fn numeric_rule(field: &camazotz_spec::Field, samples: &[&[u8]], first: &[u8]) -> Option<Rule> {
+fn numeric_rule(field: &camazotz_spec::Field, index: usize, samples: &[&[u8]], first: &[u8]) -> Option<Rule> {
     let place = place_of(field, Some(first));
     let start = place.read(first)?;
     if matches!(field.semantics, SemanticClass::Size) {
@@ -136,17 +154,23 @@ fn numeric_rule(field: &camazotz_spec::Field, samples: &[&[u8]], first: &[u8]) -
         return Some(Rule::Size {
             place,
             delta: total - value,
+            field: index,
         });
     }
     let step = samples
         .get(1)
         .and_then(|second| place.read(second))
         .map_or(1, |next| wrap_into(place, i128::from(next) - i128::from(start)));
-    Some(Rule::Counter { place, start, step })
+    Some(Rule::Counter {
+        place,
+        start,
+        step,
+        field: index,
+    })
 }
 
 /// O eco só tem regra quando o campo do pedido existe e tem a mesma largura do da resposta.
-fn echo_rule(field: &camazotz_spec::Field, request: Option<&MessageType>) -> Option<Rule> {
+fn echo_rule(field: &camazotz_spec::Field, index: usize, request: Option<&MessageType>) -> Option<Rule> {
     let Some(FieldRule::Echo(echo)) = field.rule else {
         return None;
     };
@@ -154,10 +178,12 @@ fn echo_rule(field: &camazotz_spec::Field, request: Option<&MessageType>) -> Opt
     (source.width == field.width).then(|| Rule::Echo {
         target: Span::of(field),
         source: Span::of(source),
+        field: index,
+        source_field: echo.request_field,
     })
 }
 
-fn timestamp_rule(field: &camazotz_spec::Field, first: &[u8]) -> Option<Rule> {
+fn timestamp_rule(field: &camazotz_spec::Field, index: usize, first: &[u8]) -> Option<Rule> {
     let Some(FieldRule::Timestamp(stamp)) = field.rule else {
         return None;
     };
@@ -166,7 +192,81 @@ fn timestamp_rule(field: &camazotz_spec::Field, first: &[u8]) -> Option<Rule> {
     Some(Rule::Timestamp {
         target: Span::of(field),
         layout,
+        field: index,
     })
+}
+
+/// Refaz os trechos de `rules` para o layout de largura variável de uma mensagem: `layout` é o tipo resolvido contra a
+/// mensagem gravada `recorded` e `request` o do pedido respondido. `None` quando um campo da regra não existe.
+pub fn relocate(
+    rules: &[Rule],
+    layout: &MessageType,
+    request: Option<&MessageType>,
+    recorded: &[u8],
+) -> Option<Vec<Rule>> {
+    let moved = |place: Place, field: usize| {
+        let at = layout.fields.get(field)?;
+        Some(Place {
+            offset: at.offset,
+            width: at.width,
+            ..place
+        })
+    };
+    let span = |field: usize| layout.fields.get(field).map(Span::of);
+    rules
+        .iter()
+        .map(|rule| match *rule {
+            Rule::Size { place, field, .. } => {
+                let place = moved(place, field)?;
+                // O tamanho gravado vale para a gravada: o delta absorve o que o campo não conta nela.
+                let value = i64::try_from(place.read(recorded)?).ok()?;
+                let delta = i64::try_from(recorded.len()).ok()? - value;
+                Some(Rule::Size { place, delta, field })
+            }
+            Rule::Counter {
+                place,
+                start,
+                step,
+                field,
+            } => Some(Rule::Counter {
+                place: moved(place, field)?,
+                start,
+                step,
+                field,
+            }),
+            Rule::Echo {
+                field, source_field, ..
+            } => Some(Rule::Echo {
+                target: span(field)?,
+                source: request?.fields.get(source_field).map(Span::of)?,
+                field,
+                source_field,
+            }),
+            Rule::Timestamp {
+                layout: stamp, field, ..
+            } => Some(Rule::Timestamp {
+                target: span(field)?,
+                layout: stamp,
+                field,
+            }),
+        })
+        .collect()
+}
+
+/// `bytes` sem os trechos dos campos dinâmicos de `layout`, para comparar mensagens que só diferem neles (mesmo quando
+/// a largura do campo muda).
+pub fn without_dynamic(layout: &MessageType, bytes: &[u8]) -> Vec<u8> {
+    let places = dynamic_places(layout);
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            !places
+                .iter()
+                .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(index)))
+        })
+        .map(|(_, byte)| *byte)
+        .collect()
 }
 
 /// Recalcula na própria mensagem os campos regidos por `rules`. Em erro a mensagem pode ter ficado pela metade: o
@@ -174,17 +274,17 @@ fn timestamp_rule(field: &camazotz_spec::Field, first: &[u8]) -> Option<Rule> {
 pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) -> Result<(), RuleError> {
     for rule in rules {
         match *rule {
-            Rule::Size { place, delta } => {
+            Rule::Size { place, delta, .. } => {
                 let total = i64::try_from(message.len()).map_err(|_| RuleError)?;
                 let value = u64::try_from(total - delta).map_err(|_| RuleError)?;
                 write_number(place, message, value)?;
             }
-            Rule::Counter { place, start, step } => {
+            Rule::Counter { place, start, step, .. } => {
                 let advanced = i128::from(start) + i128::from(step) * i128::from(context.emitted);
                 let value = wrap_into(place, advanced);
                 write_number(place, message, value)?;
             }
-            Rule::Echo { target, source } => {
+            Rule::Echo { target, source, .. } => {
                 // Na abertura da sessão não há pedido: o campo fica como gravado.
                 let Some(request) = context.request else { continue };
                 let copied = source
@@ -193,7 +293,7 @@ pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) ->
                     .ok_or(RuleError)?;
                 write_bytes(target, message, copied)?;
             }
-            Rule::Timestamp { target, layout } => write_bytes(target, message, &layout.render(context.now))?,
+            Rule::Timestamp { target, layout, .. } => write_bytes(target, message, &layout.render(context.now))?,
         }
     }
     Ok(())
@@ -229,22 +329,6 @@ fn write_bytes(target: Span, message: &mut [u8], bytes: &[u8]) -> Result<(), Rul
         .ok_or(RuleError)?;
     slot.copy_from_slice(bytes);
     Ok(())
-}
-
-/// Igualdade de duas mensagens ignorando os bytes dos campos em `places`.
-pub fn equal_outside(places: &[Place], left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let ignored = |index: usize| {
-        places
-            .iter()
-            .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(&index)))
-    };
-    left.iter()
-        .zip(right)
-        .enumerate()
-        .all(|(index, (a, b))| a == b || ignored(index))
 }
 
 #[cfg(test)]
@@ -341,12 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn equal_outside_ignores_only_the_listed_places() {
+    fn without_dynamic_drops_only_the_dynamic_fields() {
         let ty = message(vec![field("seq", 1, 1, SemanticClass::Counter)]);
-        let places = dynamic_places(&ty);
-        assert!(equal_outside(&places, &[1, 2, 3], &[1, 9, 3]));
-        assert!(!equal_outside(&places, &[1, 2, 3], &[1, 2, 4]));
-        assert!(!equal_outside(&places, &[1, 2], &[1, 2, 3]));
+        assert_eq!(without_dynamic(&ty, &[1, 2, 3]), without_dynamic(&ty, &[1, 9, 3]));
+        assert_ne!(without_dynamic(&ty, &[1, 2, 3]), without_dynamic(&ty, &[1, 2, 4]));
+        assert_ne!(without_dynamic(&ty, &[1, 2]), without_dynamic(&ty, &[1, 2, 3]));
     }
 
     fn ruled(mut field: Field, rule: FieldRule) -> Field {

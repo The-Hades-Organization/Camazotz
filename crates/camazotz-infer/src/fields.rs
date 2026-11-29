@@ -564,10 +564,10 @@ fn infer_text_type(kind: &InferredType, layout: TextLayout, message_count: usize
 }
 
 fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFields {
-    if kind.opcode.is_none() {
-        if let Some(layout) = fields_text::tokenize(bytes) {
-            return infer_text_type(kind, layout, bytes.len());
-        }
+    if kind.opcode.is_none()
+        && let Some(layout) = fields_text::tokenize(bytes)
+    {
+        return infer_text_type(kind, layout, bytes.len());
     }
     let sizes_differ = bytes.iter().any(|message| message.len() != bytes[0].len());
     let prefix = known_fields(kind, framing, usize::MAX)

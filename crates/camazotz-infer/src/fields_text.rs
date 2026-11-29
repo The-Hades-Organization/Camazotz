@@ -59,7 +59,7 @@ fn common_control(messages: &[&[u8]], separator: u8, at_end: bool) -> Option<u8>
 }
 
 /// Os tokens do miolo (sem o byte de início e o de fim) de cada mensagem, ou `None` se alguma tem token vazio.
-fn tokens_of<'a>(body: &'a [u8], separator: u8) -> Option<Vec<&'a [u8]>> {
+fn tokens_of(body: &[u8], separator: u8) -> Option<Vec<&[u8]>> {
     let tokens: Vec<&[u8]> = body.split(|byte| *byte == separator).collect();
     tokens.iter().all(|token| !token.is_empty()).then_some(tokens)
 }

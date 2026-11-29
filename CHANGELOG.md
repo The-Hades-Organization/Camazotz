@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `camazotz-spec`: optional field `delimiter` for variable-width text tokens, and `MessageType::resolved` to recompute field offsets and widths for a given message.
 
+### Fixed
+
+- `camazotz-infer` splits text and hybrid messages into variable-width token fields, so the transaction id, endpoint, date, time and decimal length are found as their own fields; decimal ASCII sizes and counters are read as numbers. On the `textrpc` corpus the capture is fully explained by its own specification (was 56.0%).
+- `camazotz-sim` resolves the layout of each recorded message, so a response with variable-width fields echoes the request id and carries the current time; a decimal ASCII counter wraps at a power of ten instead of masking bits.
+
 ## [0.1.1]
 
 ### Fixed

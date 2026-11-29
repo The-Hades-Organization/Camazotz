@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -154,7 +154,7 @@ fn coverage_of_the_capture_by_its_own_spec_is_measured() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
     let percent = report["explained_percent"].as_f64().expect("a percentage");
-    assert!(percent >= 50.0, "only {percent}% of the messages are explained");
+    assert!(percent >= 95.0, "only {percent}% of the messages are explained");
 }
 
 #[test]
@@ -197,6 +197,92 @@ fn simulator_answers_a_new_request_of_every_type_in_loopback() {
             "the response is of the asked resource"
         );
         assert!(response.windows(5).any(|w| w == b"\0RSP\0"), "it is a response");
+    }
+    assert_eq!(seen.len(), 12, "every resource path was asked once");
+}
+
+/// Data civil (dia, mês, ano) em UTC a partir de dias desde 1970-01-01 (algoritmo de Howard Hinnant).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    (day, month, year_of_era + era * 400 + i64::from(month <= 2))
+}
+
+fn token(message: &[u8], index: usize) -> String {
+    let part = message
+        .split(|byte| *byte == 0)
+        .nth(index)
+        .expect("the message has the token");
+    String::from_utf8_lossy(part).trim_end_matches('\u{4}').to_string()
+}
+
+#[test]
+fn simulator_echoes_the_request_id_and_writes_the_current_time_in_variable_width_fields() {
+    let dir = workdir("simulate-echo");
+    infer(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listen on a free port");
+    let port = listener.local_addr().expect("local address").port();
+    let child = Command::new(env!("CARGO_BIN_EXE_camazotz"))
+        .args([
+            "simulate",
+            "--spec",
+            text(&dir.join("spec.json")),
+            "--recording",
+            text(&capture()),
+        ])
+        .args(["--role", "client", "--connect", &format!("127.0.0.1:{port}")])
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the simulator");
+    let _simulator = Simulator(child);
+    let (mut stream, _) = listener.accept().expect("the simulator dials the server");
+    stream.set_read_timeout(Some(WAIT)).expect("read timeout");
+
+    let payloads = payloads();
+    let mut seen = BTreeSet::new();
+    let requests = payloads.iter().filter(|m| m.windows(5).any(|w| w == b"\0REQ\0"));
+    for (serial, request) in requests.enumerate() {
+        // Os tipos de corpo variável (largura do corpo diferente do gravado) são os que exercitam o campo variável.
+        if !seen.insert(path_of(request)) {
+            continue;
+        }
+        let sent = renewed(request, u32::try_from(serial).expect("small serial"));
+        stream.write_all(&sent).expect("send the request");
+        let response = read_message(&mut stream);
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after the epoch");
+
+        assert_eq!(token(&response, 0)[1..], token(&sent, 0)[1..], "the id is echoed");
+        assert_eq!(token(&response, 1), token(&sent, 1), "the client endpoint is echoed");
+        let body = token(&response, 5);
+        assert_eq!(
+            token(&response, 4),
+            format!("{:05}", body.len()),
+            "the length matches the body"
+        );
+
+        let (day, month, year) = civil_from_days(i64::try_from(before.as_secs() / 86_400).expect("small day count"));
+        let today = format!("{day:02}/{month:02}/{year:04}");
+        assert_eq!(token(&response, 6), today, "the date is today (UTC)");
+        let seconds: Vec<u64> = token(&response, 7)
+            .split(':')
+            .map(|part| part.parse().expect("digits"))
+            .collect();
+        let at = seconds[0] * 3600 + seconds[1] * 60 + seconds[2];
+        let now = before.as_secs() % 86_400;
+        let distance = at.abs_diff(now).min(86_400 - at.abs_diff(now));
+        assert!(distance <= 30, "the time {at} is not the current time {now}");
     }
     assert_eq!(seen.len(), 12, "every resource path was asked once");
 }

@@ -11,7 +11,9 @@ use std::time::SystemTime;
 
 use camazotz_spec::{Direction, FallbackReason, FidelityLevel, MessageRole, ResponseFidelity, Spec};
 
-use crate::dynamic::{Context, Rule, apply_rules, derive_rules, dynamic_places, equal_outside, timestamp_places};
+use crate::dynamic::{
+    Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
+};
 use crate::error::SimError;
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
@@ -40,10 +42,6 @@ enum Mode {
 #[derive(Debug, Clone)]
 struct TypePlan {
     rules: Vec<Rule>,
-    /// Campos que variam de um pedido para outro e não contam ao casar com o pedido gravado.
-    request_places: Vec<Place>,
-    /// Timestamps da resposta: o valor gerado agora nunca é igual ao gravado, e a conferência os ignora.
-    timestamp_places: Vec<Place>,
     frame: FrameRule,
     mode: Mode,
 }
@@ -154,13 +152,7 @@ impl Plan {
                     }
                     _ => Mode::Dynamic,
                 };
-                TypePlan {
-                    rules,
-                    request_places: dynamic_places(message),
-                    timestamp_places: timestamp_places(message),
-                    frame,
-                    mode,
-                }
+                TypePlan { rules, frame, mode }
             })
             .collect();
 
@@ -237,11 +229,32 @@ impl Plan {
             .iter()
             .find(|exchange| exchange.request == request)
             .or_else(|| {
-                let places = &self.types[kind].request_places;
-                self.exchanges
-                    .iter()
-                    .find(|exchange| exchange.request_type == kind && equal_outside(places, &exchange.request, request))
+                let ty = &self.spec.messages[kind];
+                let wanted = without_dynamic(&ty.resolved(request)?, request);
+                self.exchanges.iter().find(|exchange| {
+                    exchange.request_type == kind
+                        && ty
+                            .resolved(&exchange.request)
+                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request) == wanted)
+                })
             })
+    }
+
+    /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois
+    /// tem campo de largura variável; `None` se o layout não comporta as regras.
+    fn rules_for(&self, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
+        let ty = &self.spec.messages[kind];
+        let parent = ty
+            .responds_to
+            .as_deref()
+            .and_then(|target| self.spec.messages.iter().find(|candidate| candidate.id == target));
+        let variable = ty.has_variable_fields() || parent.is_some_and(|parent| parent.has_variable_fields());
+        if !variable {
+            return Some(self.types[kind].rules.clone());
+        }
+        let layout = ty.resolved(recorded)?;
+        let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
+        relocate(&self.types[kind].rules, &layout, request_layout.as_ref(), recorded)
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
@@ -261,9 +274,13 @@ impl Plan {
                     request,
                     now: (self.now.0)(),
                 };
-                match apply_rules(&plan.rules, &mut bytes, &context) {
+                let applied = self
+                    .rules_for(kind, recorded, request)
+                    .ok_or(RuleError)
+                    .and_then(|rules| apply_rules(&rules, &mut bytes, &context));
+                match applied {
                     Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
-                    Err(_) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
+                    Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
             }
         };
@@ -350,7 +367,17 @@ impl Plan {
 
     /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
     fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
-        equal_outside(&self.types[kind].timestamp_places, generated, recorded)
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return generated == recorded;
+        };
+        let stamps = timestamp_places(&layout);
+        generated.len() == recorded.len()
+            && generated.iter().zip(recorded).enumerate().all(|(index, (a, b))| {
+                a == b
+                    || stamps
+                        .iter()
+                        .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(&index)))
+            })
     }
 
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
@@ -381,7 +408,7 @@ impl Plan {
 }
 
 fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
-    if let Some(Rule::Size { place, delta }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
+    if let Some(Rule::Size { place, delta, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
         return FrameRule::SizePrefixed {
             place: *place,
             delta: *delta,
