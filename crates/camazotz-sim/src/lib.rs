@@ -23,6 +23,9 @@ mod diff_state;
 mod dynamic;
 mod error;
 mod events;
+mod fidelity;
+mod fidelity_measure;
+mod fidelity_rhythm;
 mod hex;
 mod identity;
 mod instances;
@@ -55,6 +58,10 @@ pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
 pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use events::EventScript;
+pub use fidelity::{
+    Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity,
+};
+pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
 pub use identity::{Identity, IdentityError};
 pub use instances::{Fleet, FleetConfig, InstanceInfo};
 pub use log::{Clock, SessionLog, format_utc};
