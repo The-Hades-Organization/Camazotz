@@ -24,7 +24,7 @@ targets/
 
 ## Target manifest
 
-The manifest describes a target so every target goes through the same routine. The format is a draft until v0.1.0 fixes it.
+The manifest describes a target so every target goes through the same routine. The format is a draft until v0.1.0 fixes it; the parser lives in the `manifest` module of `camazotz-cli` and enforces the rules below.
 
 ```toml
 id = "target-01"
@@ -49,6 +49,21 @@ notes = "text framing, authentication, partly encrypted"
 # actions run through the legitimate client while recording, each one becomes a label
 actions = ["connect", "read-state", "write-config", "read-config", "idle-120s"]
 ```
+
+| Field | Required | Rule |
+|---|---|---|
+| `id` | yes | Not empty |
+| `description` | no | Free text |
+| `[[channel]]` | yes, at least one | |
+| `channel.name` | yes | Not empty, unique within the manifest |
+| `channel.role` | yes | `client` (the device dials out) or `server` (the device listens) |
+| `channel.transport` | yes | `tcp` or `udp` |
+| `channel.port` | yes | 1 to 65535; a (transport, port) pair is used by one channel only, so the same number may appear once on TCP and once on UDP |
+| `channel.expected_level` | yes | `N0` to `N5`, upper case ([fidelity.md](fidelity.md)) |
+| `channel.notes` | no | Free text |
+| `[script].actions` | no | Each action is not empty; the table may be omitted |
+
+Unknown keys are rejected, so a misspelt field is reported instead of ignored.
 
 ## Validation routine
 
