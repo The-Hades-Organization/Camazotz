@@ -58,10 +58,10 @@ fn common_control(messages: &[&[u8]], separator: u8, at_end: bool) -> Option<u8>
     (is_frame_byte && messages.iter().all(|message| pick(message) == Some(candidate))).then_some(candidate)
 }
 
-/// Os tokens do miolo (sem o byte de início e o de fim) de cada mensagem, ou `None` se alguma tem token vazio.
+/// Os tokens do miolo (sem o byte de início e o de fim) de cada mensagem. Um token vazio (dois separadores seguidos) é
+/// um campo opcional ou sem valor e é um token como os outros; o filtro de texto abaixo barra dados binários.
 fn tokens_of(body: &[u8], separator: u8) -> Option<Vec<&[u8]>> {
-    let tokens: Vec<&[u8]> = body.split(|byte| *byte == separator).collect();
-    tokens.iter().all(|token| !token.is_empty()).then_some(tokens)
+    Some(body.split(|byte| *byte == separator).collect())
 }
 
 fn looks_like_text(bodies: &[&[u8]], separator: u8) -> bool {
@@ -112,13 +112,11 @@ fn tokenize_with(messages: &[&[u8]], separator: u8) -> Option<TextLayout> {
         return None;
     }
 
-    let reference = (0..messages.len()).fold(0, |best, index| {
-        if messages[index].len() > messages[best].len() {
-            index
-        } else {
-            best
-        }
-    });
+    // Largura do campo no esquema: a maior entre as mensagens (um token opcional vazio na mais longa não pode zerar o
+    // campo). Um token vazio em todas as mensagens não vira campo: os dois separadores ficam lado a lado.
+    let present: Vec<bool> = (0..token_count)
+        .map(|index| widths(index).any(|width| width > 0))
+        .collect();
     let mut pieces = Vec::new();
     let mut cursor = 0;
     let mut push = |role, width: usize, shortest: usize, delimiter| {
@@ -142,12 +140,14 @@ fn tokenize_with(messages: &[&[u8]], separator: u8) -> Option<TextLayout> {
                 Some(separator)
             }
         });
-        push(
-            PieceRole::Token,
-            rows[reference][index].len(),
-            widths(index).min().unwrap_or(0),
-            delimiter.flatten(),
-        );
+        if present[index] {
+            push(
+                PieceRole::Token,
+                widths(index).max().unwrap_or(0),
+                widths(index).min().unwrap_or(0),
+                delimiter.flatten(),
+            );
+        }
         if index + 1 < token_count {
             push(PieceRole::Separator, 1, 1, None);
         }
@@ -166,7 +166,9 @@ fn tokenize_with(messages: &[&[u8]], separator: u8) -> Option<TextLayout> {
                 at += 1;
             }
             for (index, token) in row.iter().enumerate() {
-                starts.push(at);
+                if present[index] {
+                    starts.push(at);
+                }
                 at += token.len();
                 if index + 1 < row.len() {
                     starts.push(at);
@@ -244,8 +246,27 @@ mod tests {
     }
 
     #[test]
-    fn given_an_empty_token_then_nothing_applies() {
-        assert_eq!(layout(&[b"a\x00\x00c", b"a\x00b\x00c"]), None);
+    fn given_an_empty_token_then_it_is_a_variable_width_token() {
+        let found = layout(&[b"a\x00\x00c", b"a\x00bb\x00c"]).expect("text");
+        assert_eq!(found.pieces[2].delimiter, Some(0));
+        assert_eq!(found.pieces[2].shortest, 0);
+        assert_eq!(found.starts[0], vec![0, 1, 2, 2, 3]);
+    }
+
+    #[test]
+    fn given_a_token_empty_in_every_message_then_it_is_not_a_piece() {
+        let found = layout(&[b"a\x00\x00c", b"b\x00\x00c"]).expect("text");
+        let widths: Vec<_> = found.pieces.iter().map(|piece| (piece.role, piece.width)).collect();
+        assert_eq!(
+            widths,
+            vec![
+                (PieceRole::Token, 1),
+                (PieceRole::Separator, 1),
+                (PieceRole::Separator, 1),
+                (PieceRole::Token, 1),
+            ]
+        );
+        assert_eq!(found.starts[0], vec![0, 1, 2, 3]);
     }
 
     #[test]

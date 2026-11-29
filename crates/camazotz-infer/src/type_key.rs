@@ -80,12 +80,6 @@ pub(crate) fn key_value(message: &[u8], field: KeyField) -> Option<&str> {
     }
 }
 
-fn candidate_fields() -> impl Iterator<Item = KeyField> {
-    SEPARATORS
-        .into_iter()
-        .flat_map(|separator| (0..MAX_TOKENS).map(move |index| KeyField { separator, index }))
-}
-
 fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Option<Proposal> {
     let mut by_value: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut missing = Vec::new();
@@ -155,9 +149,35 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
     if let Some(proposal) = preferred.and_then(|field| evaluate(field, messages, sessions)) {
         return Some(proposal);
     }
-    // O primeiro token válido do cabeçalho, na ordem dos separadores: o tipo vem antes do corpo, e um token do corpo
-    // com poucos valores (um enum dentro do JSON) não pode desbancar o caminho do recurso.
-    candidate_fields().find_map(|field| evaluate(field, messages, sessions))
+    // Vale o primeiro separador que tem algum token válido (o tipo vem antes do corpo, e um token do corpo com poucos
+    // valores não desbanca o caminho do recurso). Dentro dele, o token que mais separa as mensagens: um endereço do
+    // cliente com duas formas (`a.b.c.d:porta` e `::ffff:a.b.c.d:porta`) também tem poucos valores recorrentes, mas
+    // separa menos que o caminho do recurso. Token só de dígitos (tamanho, contador) só vale se não houver outro: ele
+    // tem muitos valores sem nomear nada. Empate fica com o token mais cedo.
+    SEPARATORS.into_iter().find_map(|separator| {
+        let found: Vec<Proposal> = (0..MAX_TOKENS)
+            .filter_map(|index| evaluate(KeyField { separator, index }, messages, sessions))
+            .collect();
+        let named = found.iter().any(|proposal| !is_numeric(proposal));
+        found
+            .into_iter()
+            .filter(|proposal| !named || !is_numeric(proposal))
+            .reduce(|best, other| {
+                if named && other.groups.len() > best.groups.len() {
+                    other
+                } else {
+                    best
+                }
+            })
+    })
+}
+
+/// Todos os valores do grupo são só dígitos.
+fn is_numeric(proposal: &Proposal) -> bool {
+    proposal
+        .groups
+        .keys()
+        .all(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Fator da confiança de um tipo visto uma vez só: a posição da chave está firme, mas o valor não recorre.
@@ -196,6 +216,32 @@ mod tests {
         assert_eq!(proposal.field, KeyField { separator: 0, index: 2 });
         assert_eq!(proposal.groups.len(), 2);
         assert_eq!(proposal.groups["/Status/Read"].len(), 20);
+    }
+
+    #[test]
+    fn given_an_address_with_two_forms_when_detecting_then_the_path_with_more_values_is_the_key() {
+        // Um único endereço de sessão com duas formas também recorre, mas o caminho separa mais.
+        let paths = ["/A/1", "/A/2", "/B/1", "/B/2", "/C/1"];
+        let messages: Vec<Vec<u8>> = (0..40)
+            .map(|i| {
+                let endpoint = if i % 2 == 0 {
+                    "::ffff:127.0.0.1:4000"
+                } else {
+                    "127.0.0.1:4000"
+                };
+                format!(
+                    "\x01{i:06}\x00{endpoint}\x00REQ\x00{}\x0000012\x00{{}}\x04",
+                    paths[i % 5]
+                )
+                .into_bytes()
+            })
+            .collect();
+        let sessions = vec![SessionId(0); 40];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.field, KeyField { separator: 0, index: 3 });
+        assert_eq!(proposal.groups.len(), 5);
     }
 
     #[test]

@@ -11,6 +11,13 @@ use crate::framing::confidence_from_count;
 /// Mínimo de pares (resposta, pedido) comparados.
 const MIN_PAIRS: usize = 3;
 
+/// Mínimo de pares quando o campo é largo: dois valores distintos de `WIDE_BYTES` ou mais, iguais ao do pedido nos dois
+/// pares, não são acaso. Um tipo visto só duas vezes ainda mostra o eco do identificador de transação.
+const MIN_PAIRS_WIDE: usize = 2;
+
+/// Largura, em bytes, a partir da qual dois pares bastam.
+const WIDE_BYTES: usize = 4;
+
 /// Parcela mínima das amostras que têm pedido pareado.
 const MIN_COVERAGE: f32 = 0.8;
 
@@ -40,7 +47,12 @@ pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
         let Some((paired, distinct)) = matches_all(field, source) else {
             continue;
         };
-        if paired < MIN_PAIRS || distinct < MIN_DISTINCT || (paired as f32) < MIN_COVERAGE * field.samples.len() as f32
+        let min_pairs = if field.width >= WIDE_BYTES {
+            MIN_PAIRS_WIDE
+        } else {
+            MIN_PAIRS
+        };
+        if paired < min_pairs || distinct < MIN_DISTINCT || (paired as f32) < MIN_COVERAGE * field.samples.len() as f32
         {
             continue;
         }
@@ -127,11 +139,19 @@ mod tests {
     }
 
     #[test]
-    fn given_only_two_pairs_when_detecting_then_the_field_is_not_an_echo() {
-        let bytes = ids(&["0001", "0002"]);
-        let requests = some(&["0001", "0002"]);
-        let field = with_requests(build(&bytes, &[8; 2], &[0; 2], Endianness::Big), 1, &requests);
+    fn given_only_two_pairs_of_a_narrow_field_when_detecting_then_the_field_is_not_an_echo() {
+        let bytes = ids(&["01", "02"]);
+        let requests = some(&["01", "02"]);
+        let field = with_requests(build(&bytes, &[2; 2], &[0; 2], Endianness::Big), 1, &requests);
         assert!(detect(&field).is_none());
+    }
+
+    #[test]
+    fn given_only_two_pairs_of_a_wide_field_when_detecting_then_the_field_is_an_echo() {
+        let bytes = ids(&["000501", "000502"]);
+        let requests = some(&["000501", "000502"]);
+        let field = with_requests(build(&bytes, &[8; 2], &[0; 2], Endianness::Big), 1, &requests);
+        assert_eq!(detect(&field).expect("echo").semantics, SemanticClass::Echo);
     }
 
     #[test]

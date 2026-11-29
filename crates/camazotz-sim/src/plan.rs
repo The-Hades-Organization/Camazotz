@@ -508,10 +508,29 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
     let mut exchanges = Vec::new();
     let mut initiated = Vec::new();
     let mut requests = 0;
+    // Pedidos ainda sem resposta, na ordem em que chegaram: o servidor pode mandar vários em rajada antes da primeira
+    // resposta, e cada resposta fecha o pedido mais antigo do tipo a que ela responde.
+    let mut pending: Vec<(usize, usize)> = Vec::new();
     for (index, (message, kind)) in messages.iter().zip(classified).enumerate() {
         let Some(kind) = *kind else { continue };
         let ty = &spec.messages[kind];
         match (message.direction, ty.role) {
+            (Direction::DeviceToClient, MessageRole::Response) if ty.initiative.is_none() => {
+                let position = pending.iter().position(|&(_, request_kind)| {
+                    ty.responds_to
+                        .as_ref()
+                        .is_none_or(|target| *target == spec.messages[request_kind].id)
+                });
+                if let Some(position) = position {
+                    let (request_index, request_kind) = pending.remove(position);
+                    exchanges.push(Exchange {
+                        request_type: request_kind,
+                        request: messages[request_index].bytes.clone(),
+                        response_type: kind,
+                        response: message.bytes.clone(),
+                    });
+                }
+            }
             (Direction::DeviceToClient, _) => {
                 if let Some(initiative) = &ty.initiative {
                     initiated.push(Initiated {
@@ -525,25 +544,7 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
             }
             (Direction::ClientToDevice, MessageRole::Request) => {
                 requests += 1;
-                let answer = messages
-                    .get(index + 1)
-                    .zip(classified.get(index + 1).copied().flatten());
-                if let Some((reply, reply_kind)) = answer
-                    && reply.direction == Direction::DeviceToClient
-                    && spec.messages[reply_kind].role == MessageRole::Response
-                    && spec.messages[reply_kind].initiative.is_none()
-                    && spec.messages[reply_kind]
-                        .responds_to
-                        .as_ref()
-                        .is_none_or(|target| *target == ty.id)
-                {
-                    exchanges.push(Exchange {
-                        request_type: kind,
-                        request: message.bytes.clone(),
-                        response_type: reply_kind,
-                        response: reply.bytes.clone(),
-                    });
-                }
+                pending.push((index, kind));
             }
             _ => {}
         }
