@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::body::{JsonClass, MessageBody};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::FieldRule;
@@ -18,6 +19,9 @@ pub struct Spec {
     pub schema_version: u32,
     pub protocol: Protocol,
     pub messages: Vec<MessageType>,
+    /// Corpos estruturados dos tipos (hoje JSON por caminho); ausente quando nenhum tipo traz corpo estruturado.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<MessageBody>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -34,6 +38,7 @@ impl Spec {
             schema_version: SCHEMA_VERSION,
             protocol,
             messages: Vec::new(),
+            bodies: Vec::new(),
         }
     }
 
@@ -74,6 +79,7 @@ impl Spec {
         for message in &self.messages {
             validate_message(message, &ids, &self.messages)?;
         }
+        validate_bodies(&self.bodies, &self.messages)?;
         Ok(())
     }
 }
@@ -127,6 +133,47 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
                 return Err(invalid(format!(
                     "field `{id}.{name}` echoes request field {} that does not exist",
                     echo.request_field
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Confere que cada corpo aponta para um campo que existe e que os caminhos e referências dele se leem.
+fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(), SpecError> {
+    let mut seen = HashSet::new();
+    for body in bodies {
+        let id = &body.message;
+        let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
+            return Err(invalid(format!("body of unknown message type `{id}`")));
+        };
+        if body.field >= message.fields.len() {
+            return Err(invalid(format!(
+                "body of `{id}` points at field {} that does not exist",
+                body.field
+            )));
+        }
+        if !seen.insert((id.as_str(), body.field)) {
+            return Err(invalid(format!("`{id}` has two bodies in field {}", body.field)));
+        }
+        let mut paths = HashSet::new();
+        for field in body.schema.json_fields() {
+            if !(field.path == "$" || field.path.starts_with("$.") || field.path.starts_with("$[")) {
+                return Err(invalid(format!(
+                    "body of `{id}` has the malformed path `{}`",
+                    field.path
+                )));
+            }
+            if !paths.insert(field.path.as_str()) {
+                return Err(invalid(format!("body of `{id}` lists the path `{}` twice", field.path)));
+            }
+            if let JsonClass::Echo { request_path } = &field.semantics
+                && (message.responds_to.is_none() || request_path.is_empty())
+            {
+                return Err(invalid(format!(
+                    "body path `{id}` `{}` echoes a request but `{id}` answers none",
+                    field.path
                 )));
             }
         }
