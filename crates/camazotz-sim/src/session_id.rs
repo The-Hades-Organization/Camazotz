@@ -15,10 +15,10 @@ pub(crate) fn default_generator() -> SessionIdGenerator {
         mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         mixed ^= mixed >> 31;
         let mut bytes: Vec<u8> = mixed.to_be_bytes().iter().copied().cycle().take(width).collect();
-        if bytes.iter().all(|byte| *byte == 0) {
-            if let Some(last) = bytes.last_mut() {
-                *last = 1;
-            }
+        if bytes.iter().all(|byte| *byte == 0)
+            && let Some(last) = bytes.last_mut()
+        {
+            *last = 1;
         }
         bytes
     })

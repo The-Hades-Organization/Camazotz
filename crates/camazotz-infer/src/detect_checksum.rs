@@ -196,7 +196,7 @@ mod tests {
         (0..count)
             .map(|index| {
                 let mut message: Vec<u8> = [0xA5, 0x01, 0x02, 0x03].into_iter().cycle().take(header).collect();
-                message.extend((0..3 + index % 5).map(|_| next() as u8));
+                message.extend((0..3 + index % 5).map(|_| next()));
                 let width = algorithm.width();
                 let value = algorithm.compute(&message[header..]);
                 message.extend(encode_value(value, width, endianness));
@@ -240,7 +240,7 @@ mod tests {
         let mut next = noise(9);
         let messages: Vec<Vec<u8>> = (0..16)
             .map(|_| {
-                let mut message: Vec<u8> = (0..6).map(|_| next() as u8).collect();
+                let mut message: Vec<u8> = (0..6).map(|_| next()).collect();
                 let crc = CrcParams::CRC16_ARC.compute(&message[..]) as u16;
                 message.extend(crc.to_be_bytes());
                 message.push(0x0D);
@@ -256,7 +256,7 @@ mod tests {
     fn given_random_trailing_bytes_when_detecting_then_nothing_is_found() {
         let mut next = noise(21);
         let messages: Vec<Vec<u8>> = (0..40)
-            .map(|index| (0..8 + index % 6).map(|_| next() as u8).collect())
+            .map(|index| (0..8 + index % 6).map(|_| next()).collect())
             .collect();
         assert_eq!(detect(&refs(&messages)), None);
     }
