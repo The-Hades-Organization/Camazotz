@@ -228,6 +228,7 @@ mod tests {
             role: MessageRole::Request,
             responds_to: None,
             fidelity: None,
+            initiative: None,
             fields: vec![counter_field(rule)],
         }];
         spec

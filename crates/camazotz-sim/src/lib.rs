@@ -42,6 +42,6 @@ pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFr
 pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState};
+pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, Unprompted};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};

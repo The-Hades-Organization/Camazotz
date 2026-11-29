@@ -2,8 +2,8 @@
 
 use camazotz_spec::{
     Confidence, CounterRule, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
-    MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION, SemanticClass, SizeRule, SizeSpan,
-    Spec, SpecError, StringEncoding, Transport,
+    Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION,
+    SemanticClass, SizeRule, SizeSpan, Spec, SpecError, StringEncoding, Transport,
 };
 
 fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
@@ -35,6 +35,7 @@ fn request() -> MessageType {
         role: MessageRole::Request,
         responds_to: None,
         fidelity: None,
+        initiative: None,
         fields: vec![
             field(
                 "magic",
@@ -66,6 +67,7 @@ fn response() -> MessageType {
         role: MessageRole::Response,
         responds_to: Some("read-request".to_owned()),
         fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
+        initiative: None,
         fields: vec![
             Field {
                 rule: Some(FieldRule::Size(SizeRule {
@@ -260,6 +262,31 @@ fn given_a_field_that_overflows_the_offset_when_validated_then_it_is_invalid() {
     let mut spec = sample();
     spec.messages[0].fields[0].offset = usize::MAX;
     assert_invalid(&spec, "overflows");
+}
+
+#[test]
+fn given_an_initiative_on_a_device_message_when_round_tripping_then_it_comes_back_and_a_request_is_rejected() {
+    let mut spec = sample();
+    let device = spec
+        .messages
+        .iter()
+        .position(|message| message.direction == Direction::DeviceToClient)
+        .unwrap();
+    spec.messages[device].initiative = Some(Initiative {
+        basis: InitiativeBasis::UnsolicitedRepeated,
+        evidence: vec![3, 9],
+    });
+    let json = spec.to_json().unwrap();
+    assert!(json.contains("unsolicited_repeated"));
+    assert_eq!(Spec::from_json(&json).unwrap(), spec);
+
+    let request = spec
+        .messages
+        .iter()
+        .position(|message| message.direction == Direction::ClientToDevice)
+        .unwrap();
+    spec.messages[request].initiative = spec.messages[device].initiative.clone();
+    assert_invalid(&spec, "not sent by the device");
 }
 
 #[test]

@@ -66,6 +66,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
 | `fidelity` | object, optional | Level and fallback reason of the simulator's answer to this type. Only on responses |
+| `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
 
 ## Field
@@ -126,6 +127,7 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 
 - two message types share an `id`;
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
+- `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a field has width 0 or an `offset + width` that overflows;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

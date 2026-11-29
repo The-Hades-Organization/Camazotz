@@ -88,6 +88,7 @@ fn request_type(id: &str, path: &str) -> MessageType {
         responds_to: None,
         type_key: None,
         fidelity: None,
+        initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
             field("transaction", 1, 6, SemanticClass::Counter, None),
@@ -108,6 +109,7 @@ fn response_type(id: &str, answers: &str, body: &[u8]) -> MessageType {
         responds_to: Some(answers.to_owned()),
         type_key: None,
         fidelity: None,
+        initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
             // O campo 1 do pedido é o id de transação.
