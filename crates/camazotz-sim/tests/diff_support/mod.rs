@@ -49,6 +49,7 @@ fn response_type(id: &str, kind: u8, tail: [Field; 2]) -> MessageType {
     MessageType {
         id: id.to_string(),
         opcode: Some(opcode(kind)),
+        type_key: None,
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some(format!("{id}-request")),
@@ -74,6 +75,7 @@ fn request_type(id: &str, op: u8) -> MessageType {
     MessageType {
         id: id.to_string(),
         opcode: Some(opcode(op)),
+        type_key: None,
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,

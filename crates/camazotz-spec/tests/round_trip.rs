@@ -29,6 +29,7 @@ fn request() -> MessageType {
             mask: None,
             value: 0x10,
         }),
+        type_key: None,
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
@@ -58,6 +59,7 @@ fn response() -> MessageType {
     MessageType {
         id: "read-response".to_owned(),
         opcode: None,
+        type_key: None,
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some("read-request".to_owned()),

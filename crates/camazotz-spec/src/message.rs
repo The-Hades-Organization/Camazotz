@@ -31,6 +31,18 @@ pub struct Opcode {
     pub value: u64,
 }
 
+/// Chave de tipo textual: um token do cabeçalho, entre separadores, cujo valor identifica o tipo (por exemplo um
+/// caminho de recurso). Serve a protocolos texto/híbridos que não têm opcode binário.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeKey {
+    /// Índice do token (começa em 0) ao dividir o cabeçalho pelo separador.
+    pub index: usize,
+    /// Byte que separa os tokens do cabeçalho (`0` para NUL, `32` para espaço, `47` para `/`).
+    pub separator: u8,
+    /// Valor do token neste tipo.
+    pub value: String,
+}
+
 /// Um tipo de mensagem: o grupo de mensagens que compartilham opcode, sentido e estrutura de campos.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageType {
@@ -39,6 +51,9 @@ pub struct MessageType {
     /// Ausente quando o protocolo não tem opcode e o tipo vem só da estrutura.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opcode: Option<Opcode>,
+    /// Chave textual do tipo, quando o protocolo é texto/híbrido e não há opcode binário.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_key: Option<TypeKey>,
     pub direction: Direction,
     pub role: MessageRole,
     /// Para uma resposta, o `id` do tipo de pedido que ela responde.

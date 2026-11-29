@@ -29,6 +29,7 @@ mod message_types;
 mod opcode;
 mod pairing;
 mod spec_build;
+mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};

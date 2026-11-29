@@ -1,0 +1,209 @@
+//! Detector de chave de tipo textual: o token do cabeçalho, entre separadores, cujo valor agrupa as mensagens.
+//!
+//! Protocolos texto/híbridos não têm opcode binário estável: o tipo é um token legível (um caminho de recurso, um
+//! verbo). A chave tem poucos valores, todos recorrentes, e não é só rastro da sessão (endereço e porta efêmera do
+//! cliente repetem dentro de uma sessão e mudam entre elas). Um token que varia sempre (identificador de transação,
+//! hora) tem valores demais ou valores que não recorrem, e um que nunca varia não separa nada.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use camazotz_capture::SessionId;
+
+use crate::framing::confidence_from_count;
+
+/// Quantos bytes do início da mensagem formam o cabeçalho onde a chave é procurada.
+pub(crate) const HEADER_REACH: usize = 128;
+
+/// Quantos tokens do cabeçalho são candidatos.
+pub(crate) const MAX_TOKENS: usize = 16;
+
+/// Separadores testados, em ordem de preferência: o NUL de cabeçalhos híbridos, o espaço e a barra.
+pub(crate) const SEPARATORS: [u8; 3] = [0x00, b' ', b'/'];
+
+/// Mínimo de mensagens do sentido para procurar a chave: abaixo disso qualquer token parece recorrente.
+pub(crate) const MIN_MESSAGES: usize = 6;
+
+/// Tamanho máximo do valor da chave, em bytes.
+const MAX_VALUE_LEN: usize = 64;
+
+/// Fração mínima das mensagens em que o token existe e é texto legível.
+const MIN_COVERAGE: f32 = 0.9;
+
+/// Fração mínima das mensagens cujo valor aparece em pelo menos duas mensagens: o resto é ruído.
+const MIN_RECURRING: f32 = 0.9;
+
+/// Onde está a chave: o separador e o índice do token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KeyField {
+    pub separator: u8,
+    pub index: usize,
+}
+
+/// A melhor chave, com os grupos que ela forma. Os índices são posições na fatia recebida.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Proposal {
+    pub field: KeyField,
+    pub coverage: f32,
+    pub groups: BTreeMap<String, Vec<usize>>,
+    /// Mensagens sem o token ou com valor que não recorre.
+    pub noise: Vec<usize>,
+    pub confidence: f32,
+}
+
+fn max_distinct(messages: usize) -> usize {
+    (messages / 4).max(4)
+}
+
+/// O token `index` do cabeçalho dividido por `separator`, ou `None` se a mensagem não chega lá. O último token da
+/// janela é descartado quando a mensagem passa dela: ele pode estar cortado.
+pub(crate) fn token(message: &[u8], field: KeyField) -> Option<&[u8]> {
+    let truncated = message.len() > HEADER_REACH;
+    let header = &message[..message.len().min(HEADER_REACH)];
+    let mut tokens = header.split(|byte| *byte == field.separator);
+    let found = tokens.nth(field.index)?;
+    if truncated && tokens.next().is_none() {
+        return None;
+    }
+    Some(found)
+}
+
+/// O valor textual do token, se for legível (ASCII imprimível, tamanho limitado).
+pub(crate) fn key_value(message: &[u8], field: KeyField) -> Option<&str> {
+    let found = token(message, field)?;
+    let readable = !found.is_empty() && found.len() <= MAX_VALUE_LEN && found.iter().all(|b| (0x21..=0x7e).contains(b));
+    if readable {
+        std::str::from_utf8(found).ok()
+    } else {
+        None
+    }
+}
+
+fn candidate_fields() -> impl Iterator<Item = KeyField> {
+    SEPARATORS
+        .into_iter()
+        .flat_map(|separator| (0..MAX_TOKENS).map(move |index| KeyField { separator, index }))
+}
+
+fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Option<Proposal> {
+    let mut by_value: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut missing = Vec::new();
+    for (position, message) in messages.iter().enumerate() {
+        match key_value(message, field) {
+            Some(value) => by_value.entry(value).or_default().push(position),
+            None => missing.push(position),
+        }
+    }
+    let seen = messages.len() - missing.len();
+    if (seen as f32) < MIN_COVERAGE * messages.len() as f32 {
+        return None;
+    }
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut noise = missing;
+    for (value, members) in by_value {
+        if members.len() >= 2 {
+            groups.insert(value.to_owned(), members);
+        } else {
+            noise.extend(members);
+        }
+    }
+    let recurring = messages.len() - noise.len();
+    if groups.len() < 2
+        || groups.len() > max_distinct(messages.len())
+        || (recurring as f32) < MIN_RECURRING * messages.len() as f32
+    {
+        return None;
+    }
+    if tracks_session(&groups, sessions) {
+        return None;
+    }
+    noise.sort_unstable();
+    Some(Proposal {
+        field,
+        coverage: seen as f32 / messages.len() as f32,
+        confidence: (recurring as f32 / messages.len() as f32) * (seen as f32 / messages.len() as f32),
+        groups,
+        noise,
+    })
+}
+
+/// Com mais de uma sessão, um token em que cada valor só aparece numa sessão identifica a sessão, não o tipo
+/// (endereço e porta efêmera do cliente).
+fn tracks_session(groups: &BTreeMap<String, Vec<usize>>, sessions: &[SessionId]) -> bool {
+    let distinct_sessions: BTreeSet<SessionId> = sessions.iter().copied().collect();
+    distinct_sessions.len() >= 2
+        && groups.values().all(|members| {
+            let owners: BTreeSet<SessionId> = members.iter().map(|member| sessions[*member]).collect();
+            owners.len() == 1
+        })
+}
+
+/// Procura a chave de tipo. `sessions[i]` é a sessão de `messages[i]`. `preferred` é a chave achada no outro sentido:
+/// se ela também serve aqui, vale, porque pedido e resposta dividem a mesma chave.
+pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Option<KeyField>) -> Option<Proposal> {
+    if messages.len() < MIN_MESSAGES || messages.len() != sessions.len() {
+        return None;
+    }
+    if let Some(proposal) = preferred.and_then(|field| evaluate(field, messages, sessions)) {
+        return Some(proposal);
+    }
+    // O primeiro token válido do cabeçalho, na ordem dos separadores: o tipo vem antes do corpo, e um token do corpo
+    // com poucos valores (um enum dentro do JSON) não pode desbancar o caminho do recurso.
+    candidate_fields().find_map(|field| evaluate(field, messages, sessions))
+}
+
+/// Confiança de um tipo da chave: a da chave, escalada pelo tamanho do grupo.
+pub(crate) fn group_confidence(proposal: &Proposal, members: usize) -> f32 {
+    proposal.confidence * confidence_from_count(members)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: usize, path: &str, port: usize) -> Vec<u8> {
+        format!("\x01{id:06}\x00127.0.0.1:{port}\x00{path}\x0000012\x00{{}}\x04").into_bytes()
+    }
+
+    fn refs(messages: &[Vec<u8>]) -> Vec<&[u8]> {
+        messages.iter().map(Vec::as_slice).collect()
+    }
+
+    #[test]
+    fn given_a_path_token_with_few_recurring_values_when_detecting_then_it_is_the_key() {
+        let paths = ["/Status/Read", "/Config/Write", "/Status/Read"];
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, paths[i % 3], 4000)).collect();
+        let sessions = vec![SessionId(0); 30];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.field, KeyField { separator: 0, index: 2 });
+        assert_eq!(proposal.groups.len(), 2);
+        assert_eq!(proposal.groups["/Status/Read"].len(), 20);
+    }
+
+    #[test]
+    fn given_a_token_that_always_changes_when_detecting_then_no_key_is_found() {
+        // Só o identificador de transação varia: nenhum token tem valores recorrentes e em poucos grupos.
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, "/Status/Read", 4000)).collect();
+        let sessions = vec![SessionId(0); 30];
+
+        assert_eq!(detect(&refs(&messages), &sessions, None), None);
+    }
+
+    #[test]
+    fn given_a_token_that_only_identifies_the_session_when_detecting_then_it_is_not_the_key() {
+        // A porta efêmera muda por sessão, o caminho é constante: nada separa tipos.
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, "/Status/Read", 4000 + i / 10)).collect();
+        let sessions: Vec<SessionId> = (0..30).map(|i| SessionId(i / 10)).collect();
+
+        assert_eq!(detect(&refs(&messages), &sessions, None), None);
+    }
+
+    #[test]
+    fn given_too_few_messages_when_detecting_then_no_key_is_found() {
+        let paths = ["/A/B", "/C/D"];
+        let messages: Vec<Vec<u8>> = (0..4).map(|i| message(i, paths[i % 2], 4000)).collect();
+
+        assert_eq!(detect(&refs(&messages), &[SessionId(0); 4], None), None);
+    }
+}

@@ -54,6 +54,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
             mask: None,
             value: op,
         }),
+        type_key: None,
         direction: if is_request {
             Direction::ClientToDevice
         } else {
