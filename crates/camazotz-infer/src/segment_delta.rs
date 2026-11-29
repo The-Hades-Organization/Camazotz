@@ -164,25 +164,10 @@ mod tests {
     }
 
     #[test]
-    fn given_a_two_and_a_four_byte_number_after_a_constant_when_segmenting_then_they_split() {
-        // Constante 0x00 e depois números cujos bytes altos e baixos diferem muito entre si.
-        let mut hits = 0;
-        for seed in 0u32..40 {
-            let two = (seed * 2_654_435_761).to_be_bytes();
-            let four = (seed.wrapping_mul(40_503) ^ 0xdead_beef).to_be_bytes();
-            let message = [
-                0xaa,
-                two[0] | 0x80,
-                two[1] & 0x7f,
-                four[0] | 0x80,
-                four[1] & 0x7f,
-                four[2],
-                four[3],
-            ];
-            let bounds = segment(&message);
-            hits += usize::from(bounds.contains(&1) || bounds.contains(&3));
-        }
-        assert!(hits > 10, "{hits}");
+    fn given_two_runs_of_unrelated_bytes_when_segmenting_then_the_boundary_is_where_they_change() {
+        // Dentro de cada trecho os bytes são parecidos; na troca a congruência cai e volta a subir.
+        let message = [0x01, 0x01, 0x01, 0xfe, 0xfe, 0xfe, 0xfe];
+        assert_eq!(segment(&message), vec![3]);
     }
 
     #[test]

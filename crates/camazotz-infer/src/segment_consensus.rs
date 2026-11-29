@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn given_a_delta_boundary_inside_a_decided_number_when_deciding_then_it_is_disputed() {
         let candidates = [Candidate {
-            offset: 5,
+            offset: 6,
             support: 0.95,
         }];
         let numbers = [4..8];
@@ -439,7 +439,7 @@ mod tests {
         input.decided_numbers = &numbers;
         let outcome = decide(&input);
         assert_eq!(outcome.kept.len(), 1);
-        assert_eq!(outcome.disputed, vec![disputed_at(5, 0.95)]);
+        assert_eq!(outcome.disputed, vec![disputed_at(6, 0.95)]);
     }
 
     #[test]
