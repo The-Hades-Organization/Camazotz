@@ -209,6 +209,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: vec![
                 field("head", 0, 1, SemanticClass::Constant { value: vec![0x10] }),

@@ -48,6 +48,8 @@ mod opcode;
 mod overrides;
 mod pairing;
 mod rw_link;
+mod segment_consensus;
+mod segment_delta;
 mod selector;
 mod spec_build;
 mod timing;
