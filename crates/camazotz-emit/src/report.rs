@@ -126,8 +126,12 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
         let _ = writeln!(out, "- Fidelity: {}", level_name(fidelity.level));
     }
     out.push('\n');
-    write_field_table(out, &message.fields);
-    write_examples(out, message, context);
+    write_field_table(out, message, spec);
+    if has_sensitive_field(spec, message) {
+        out.push_str("Examples are withheld: this type has fields marked sensitive.\n\n");
+    } else {
+        write_examples(out, message, context);
+    }
 }
 
 fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
@@ -156,7 +160,22 @@ fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
     }
 }
 
-fn write_field_table(out: &mut String, fields: &[Field]) {
+fn is_sensitive(spec: &Spec, message: &MessageType, field: &Field) -> Option<SensitiveKind> {
+    spec.sensitive
+        .iter()
+        .find(|mark| mark.message == message.id && mark.field == field.name)
+        .map(|mark| mark.kind)
+}
+
+fn has_sensitive_field(spec: &Spec, message: &MessageType) -> bool {
+    message
+        .fields
+        .iter()
+        .any(|field| is_sensitive(spec, message, field).is_some())
+}
+
+fn write_field_table(out: &mut String, message: &MessageType, spec: &Spec) {
+    let fields = &message.fields;
     if fields.is_empty() {
         out.push_str("No fields were inferred for this type.\n\n");
         return;
@@ -170,7 +189,10 @@ fn write_field_table(out: &mut String, fields: &[Field]) {
             field.offset,
             field.width,
             endianness_text(field.endianness),
-            cell(&class_text(&field.semantics)),
+            cell(&match is_sensitive(spec, message, field) {
+                Some(kind) => format!("masked ({})", kind.as_str()),
+                None => class_text(&field.semantics),
+            }),
             field.confidence.get()
         );
     }
