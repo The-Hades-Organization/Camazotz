@@ -728,7 +728,8 @@ fn infer_type(
             let delimited_by = (piece.range.end == width)
                 .then(|| framing_field(framing))
                 .filter(|field| !field.is_empty());
-            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, &mut tally) {
+            let tail = piece.range.end == width;
+            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, tail, &mut tally) {
                 push_sub_fields(
                     &mut fields,
                     &mut starts,
@@ -806,7 +807,7 @@ fn infer_type(
         // Bytes depois do teto do alinhamento: só entram se o `delta` achar fronteiras neles.
         if sizes_differ && !tail_open && spans.iter().any(|span| !span.is_empty()) {
             let delimited_by = Some(framing_field(framing)).filter(|field| !field.is_empty());
-            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, &mut tally) {
+            if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, true, &mut tally) {
                 push_sub_fields(
                     &mut fields,
                     &mut starts,

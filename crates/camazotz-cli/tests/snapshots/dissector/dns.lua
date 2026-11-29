@@ -21,53 +21,62 @@ F[2] = ProtoField.string("unnamed.direction", "Direction")
 F[3] = ProtoField.bytes("unnamed.data", "Data")
 local pf_type, pf_direction, pf_data = F[1], F[2], F[3]
 F[4] = ProtoField.uint16("unnamed.to_device_t01.field_00", "field_00 [unknown]", base.HEX)
-F[5] = ProtoField.bytes("unnamed.to_device_t01.field_01", "field_01 [constant]")
-F[6] = ProtoField.uint8("unnamed.to_device_t01.field_02", "field_02 [unknown]", base.HEX)
-F[7] = ProtoField.bytes("unnamed.to_device_t01.field_03", "field_03 [constant]")
-F[8] = ProtoField.uint16("unnamed.to_device_t01.field_04", "field_04 [unknown]", base.HEX)
-F[9] = ProtoField.uint8("unnamed.to_device_t01.field_05", "field_05 [constant]", base.DEC)
-F[10] = ProtoField.uint8("unnamed.to_device_t01.field_06", "field_06 [enumeration]", base.DEC)
-F[11] = ProtoField.uint16("unnamed.to_device_t01.field_07", "field_07 [constant]", base.DEC)
-F[12] = ProtoField.uint16("unnamed.from_device_op_0x01.field_00", "field_00 [echo]", base.HEX)
-F[13] = ProtoField.bytes("unnamed.from_device_op_0x01.field_01", "field_01 [constant]")
-F[14] = ProtoField.uint8("unnamed.from_device_op_0x01.field_02", "field_02 [constant]", base.DEC)
-F[15] = ProtoField.uint32("unnamed.from_device_op_0x01.field_03", "field_03 [constant]", base.DEC)
-F[16] = ProtoField.uint8("unnamed.from_device_op_0x01.field_04", "field_04 [echo]", base.HEX)
-F[17] = ProtoField.bytes("unnamed.from_device_op_0x01.field_05", "field_05 [constant]")
-F[18] = ProtoField.uint8("unnamed.from_device_op_0x01.field_06", "field_06 [unknown]", base.HEX)
-F[19] = ProtoField.uint32("unnamed.from_device_op_0x01.field_07", "field_07 [enumeration]", base.DEC)
-F[20] = ProtoField.uint32("unnamed.from_device_op_0x01.field_08", "field_08 [unknown]", base.HEX)
-F[21] = ProtoField.uint32("unnamed.from_device_op_0x01.field_09", "field_09 [enumeration]", base.DEC)
-F[22] = ProtoField.bytes("unnamed.from_device_op_0x01.field_10", "field_10 [unknown]")
-F[23] = ProtoField.uint16("unnamed.from_device_op_0x02.field_00", "field_00 [echo]", base.HEX)
-F[24] = ProtoField.bytes("unnamed.from_device_op_0x02.field_01", "field_01 [constant]")
-F[25] = ProtoField.uint8("unnamed.from_device_op_0x02.field_02", "field_02 [constant]", base.DEC)
-F[26] = ProtoField.uint32("unnamed.from_device_op_0x02.field_03", "field_03 [constant]", base.DEC)
-F[27] = ProtoField.uint8("unnamed.from_device_op_0x02.field_04", "field_04 [echo]", base.HEX)
-F[28] = ProtoField.bytes("unnamed.from_device_op_0x02.field_05", "field_05 [constant]")
-F[29] = ProtoField.uint8("unnamed.from_device_op_0x02.field_06", "field_06 [unknown]", base.HEX)
-F[30] = ProtoField.uint32("unnamed.from_device_op_0x02.field_07", "field_07 [enumeration]", base.DEC)
-F[31] = ProtoField.uint32("unnamed.from_device_op_0x02.field_08", "field_08 [unknown]", base.HEX)
-F[32] = ProtoField.uint16("unnamed.from_device_op_0x02.field_09", "field_09 [constant]", base.DEC)
-F[33] = ProtoField.uint16("unnamed.from_device_op_0x02.field_10", "field_10 [enumeration]", base.DEC)
-F[34] = ProtoField.uint8("unnamed.from_device_op_0x02.field_11", "field_11 [constant]", base.DEC)
-F[35] = ProtoField.uint32("unnamed.from_device_op_0x02.field_12", "field_12 [enumeration]", base.DEC)
-F[36] = ProtoField.uint8("unnamed.from_device_op_0x02.field_13", "field_13 [unknown]", base.HEX)
-F[37] = ProtoField.uint16("unnamed.from_device_op_0x02.field_14", "field_14 [constant]", base.DEC)
-F[38] = ProtoField.uint64("unnamed.from_device_op_0x02.field_15", "field_15 [unknown]", base.HEX)
-F[39] = ProtoField.uint8("unnamed.from_device_op_0x02.field_16", "field_16 [constant]", base.DEC)
-F[40] = ProtoField.uint32("unnamed.from_device_op_0x02.field_17", "field_17 [enumeration]", base.DEC)
-F[41] = ProtoField.uint8("unnamed.from_device_op_0x02.field_18", "field_18 [unknown]", base.HEX)
-F[42] = ProtoField.uint16("unnamed.from_device_op_0x00.field_00", "field_00 [echo]", base.HEX)
-F[43] = ProtoField.bytes("unnamed.from_device_op_0x00.field_01", "field_01 [constant]")
-F[44] = ProtoField.uint8("unnamed.from_device_op_0x00.field_02", "field_02 [constant]", base.DEC)
-F[45] = ProtoField.uint32("unnamed.from_device_op_0x00.field_03", "field_03 [constant]", base.DEC)
-F[46] = ProtoField.uint8("unnamed.from_device_op_0x00.field_04", "field_04 [echo]", base.HEX)
-F[47] = ProtoField.bytes("unnamed.from_device_op_0x00.field_05", "field_05 [constant]")
-F[48] = ProtoField.uint16("unnamed.from_device_op_0x00.field_06", "field_06 [echo]", base.HEX)
-F[49] = ProtoField.uint8("unnamed.from_device_op_0x00.field_07", "field_07 [constant]", base.DEC)
-F[50] = ProtoField.uint8("unnamed.from_device_op_0x00.field_08", "field_08 [echo]", base.HEX)
-F[51] = ProtoField.uint16("unnamed.from_device_op_0x00.field_09", "field_09 [constant]", base.DEC)
+F[5] = ProtoField.uint32("unnamed.to_device_t01.field_01", "field_01 [constant]", base.DEC)
+F[6] = ProtoField.bytes("unnamed.to_device_t01.field_02", "field_02 [constant]")
+F[7] = ProtoField.uint8("unnamed.to_device_t01.field_03", "field_03 [unknown]", base.HEX)
+F[8] = ProtoField.uint8("unnamed.to_device_t01.field_04", "field_04 [constant]", base.DEC)
+F[9] = ProtoField.string("unnamed.to_device_t01.field_05", "field_05 [constant]")
+F[10] = ProtoField.uint16("unnamed.to_device_t01.field_06", "field_06 [unknown]", base.HEX)
+F[11] = ProtoField.uint8("unnamed.to_device_t01.field_07", "field_07 [constant]", base.DEC)
+F[12] = ProtoField.uint8("unnamed.to_device_t01.field_08", "field_08 [enumeration]", base.DEC)
+F[13] = ProtoField.uint16("unnamed.to_device_t01.field_09", "field_09 [constant]", base.DEC)
+F[14] = ProtoField.uint16("unnamed.from_device_op_0x01.field_00", "field_00 [echo]", base.HEX)
+F[15] = ProtoField.bytes("unnamed.from_device_op_0x01.field_01", "field_01 [constant]")
+F[16] = ProtoField.uint8("unnamed.from_device_op_0x01.field_02", "field_02 [constant]", base.DEC)
+F[17] = ProtoField.uint32("unnamed.from_device_op_0x01.field_03", "field_03 [constant]", base.DEC)
+F[18] = ProtoField.uint8("unnamed.from_device_op_0x01.field_04", "field_04 [echo]", base.HEX)
+F[19] = ProtoField.uint8("unnamed.from_device_op_0x01.field_05", "field_05 [constant]", base.DEC)
+F[20] = ProtoField.string("unnamed.from_device_op_0x01.field_06", "field_06 [constant]")
+F[21] = ProtoField.uint8("unnamed.from_device_op_0x01.field_07", "field_07 [unknown]", base.HEX)
+F[22] = ProtoField.uint32("unnamed.from_device_op_0x01.field_08", "field_08 [enumeration]", base.DEC)
+F[23] = ProtoField.uint32("unnamed.from_device_op_0x01.field_09", "field_09 [unknown]", base.HEX)
+F[24] = ProtoField.uint32("unnamed.from_device_op_0x01.field_10", "field_10 [enumeration]", base.DEC)
+F[25] = ProtoField.bytes("unnamed.from_device_op_0x01.field_11", "field_11 [unknown]")
+F[26] = ProtoField.uint16("unnamed.from_device_op_0x02.field_00", "field_00 [echo]", base.HEX)
+F[27] = ProtoField.bytes("unnamed.from_device_op_0x02.field_01", "field_01 [constant]")
+F[28] = ProtoField.uint8("unnamed.from_device_op_0x02.field_02", "field_02 [constant]", base.DEC)
+F[29] = ProtoField.uint32("unnamed.from_device_op_0x02.field_03", "field_03 [constant]", base.DEC)
+F[30] = ProtoField.uint8("unnamed.from_device_op_0x02.field_04", "field_04 [echo]", base.HEX)
+F[31] = ProtoField.uint8("unnamed.from_device_op_0x02.field_05", "field_05 [constant]", base.DEC)
+F[32] = ProtoField.string("unnamed.from_device_op_0x02.field_06", "field_06 [constant]")
+F[33] = ProtoField.uint8("unnamed.from_device_op_0x02.field_07", "field_07 [unknown]", base.HEX)
+F[34] = ProtoField.uint32("unnamed.from_device_op_0x02.field_08", "field_08 [enumeration]", base.DEC)
+F[35] = ProtoField.uint32("unnamed.from_device_op_0x02.field_09", "field_09 [unknown]", base.HEX)
+F[36] = ProtoField.uint16("unnamed.from_device_op_0x02.field_10", "field_10 [constant]", base.DEC)
+F[37] = ProtoField.uint16("unnamed.from_device_op_0x02.field_11", "field_11 [enumeration]", base.DEC)
+F[38] = ProtoField.uint8("unnamed.from_device_op_0x02.field_12", "field_12 [constant]", base.DEC)
+F[39] = ProtoField.uint32("unnamed.from_device_op_0x02.field_13", "field_13 [enumeration]", base.DEC)
+F[40] = ProtoField.uint8("unnamed.from_device_op_0x02.field_14", "field_14 [unknown]", base.HEX)
+F[41] = ProtoField.uint16("unnamed.from_device_op_0x02.field_15", "field_15 [constant]", base.DEC)
+F[42] = ProtoField.uint32("unnamed.from_device_op_0x02.field_16", "field_16 [enumeration]", base.DEC)
+F[43] = ProtoField.uint24("unnamed.from_device_op_0x02.field_17", "field_17 [enumeration]", base.DEC)
+F[44] = ProtoField.uint8("unnamed.from_device_op_0x02.field_18", "field_18 [unknown]", base.HEX)
+F[45] = ProtoField.uint8("unnamed.from_device_op_0x02.field_19", "field_19 [constant]", base.DEC)
+F[46] = ProtoField.uint32("unnamed.from_device_op_0x02.field_20", "field_20 [enumeration]", base.DEC)
+F[47] = ProtoField.uint8("unnamed.from_device_op_0x02.field_21", "field_21 [unknown]", base.HEX)
+F[48] = ProtoField.uint16("unnamed.from_device_op_0x00.field_00", "field_00 [echo]", base.HEX)
+F[49] = ProtoField.uint16("unnamed.from_device_op_0x00.field_01", "field_01 [constant]", base.DEC)
+F[50] = ProtoField.uint24("unnamed.from_device_op_0x00.field_02", "field_02 [constant]", base.DEC)
+F[51] = ProtoField.uint8("unnamed.from_device_op_0x00.field_03", "field_03 [constant]", base.DEC)
+F[52] = ProtoField.uint32("unnamed.from_device_op_0x00.field_04", "field_04 [constant]", base.DEC)
+F[53] = ProtoField.uint8("unnamed.from_device_op_0x00.field_05", "field_05 [echo]", base.HEX)
+F[54] = ProtoField.uint8("unnamed.from_device_op_0x00.field_06", "field_06 [constant]", base.DEC)
+F[55] = ProtoField.string("unnamed.from_device_op_0x00.field_07", "field_07 [constant]")
+F[56] = ProtoField.string("unnamed.from_device_op_0x00.field_08", "field_08 [constant]")
+F[57] = ProtoField.uint8("unnamed.from_device_op_0x00.field_09", "field_09 [unknown]", base.HEX)
+F[58] = ProtoField.uint8("unnamed.from_device_op_0x00.field_10", "field_10 [constant]", base.DEC)
+F[59] = ProtoField.uint8("unnamed.from_device_op_0x00.field_11", "field_11 [echo]", base.HEX)
+F[60] = ProtoField.uint16("unnamed.from_device_op_0x00.field_12", "field_12 [constant]", base.DEC)
 proto.fields = F
 
 local TYPES = {
@@ -77,13 +86,15 @@ local TYPES = {
         variable = false,
         fields = {
             { pf = F[4], kind = "uint", little = false, offset = 0, width = 2 },
-            { pf = F[5], kind = "bytes", little = false, offset = 2, width = 10 },
-            { pf = F[6], kind = "uint", little = false, offset = 12, width = 1 },
-            { pf = F[7], kind = "bytes", little = false, offset = 24, width = 7 },
-            { pf = F[8], kind = "uint", little = false, offset = 31, width = 2 },
-            { pf = F[9], kind = "uint", little = false, offset = 33, width = 1 },
-            { pf = F[10], kind = "uint", little = false, offset = 34, width = 1 },
-            { pf = F[11], kind = "uint", little = false, offset = 35, width = 2 },
+            { pf = F[5], kind = "uint", little = false, offset = 2, width = 4 },
+            { pf = F[6], kind = "bytes", little = false, offset = 6, width = 6 },
+            { pf = F[7], kind = "uint", little = false, offset = 12, width = 1 },
+            { pf = F[8], kind = "uint", little = false, offset = 24, width = 1 },
+            { pf = F[9], kind = "string", little = false, offset = 25, width = 6 },
+            { pf = F[10], kind = "uint", little = false, offset = 31, width = 2 },
+            { pf = F[11], kind = "uint", little = false, offset = 33, width = 1 },
+            { pf = F[12], kind = "uint", little = false, offset = 34, width = 1 },
+            { pf = F[13], kind = "uint", little = false, offset = 35, width = 2 },
         },
     },
     {
@@ -92,17 +103,18 @@ local TYPES = {
         variable = false,
         match = { kind = "opcode", offset = 7, width = 1, little = false, value = 1 },
         fields = {
-            { pf = F[12], kind = "uint", little = false, offset = 0, width = 2 },
-            { pf = F[13], kind = "bytes", little = false, offset = 2, width = 5 },
-            { pf = F[14], kind = "uint", little = false, offset = 7, width = 1 },
-            { pf = F[15], kind = "uint", little = false, offset = 8, width = 4 },
-            { pf = F[16], kind = "uint", little = false, offset = 12, width = 1 },
-            { pf = F[17], kind = "bytes", little = false, offset = 24, width = 7 },
-            { pf = F[18], kind = "uint", little = false, offset = 31, width = 1 },
-            { pf = F[19], kind = "uint", little = false, offset = 35, width = 4 },
-            { pf = F[20], kind = "uint", little = false, offset = 39, width = 4 },
-            { pf = F[21], kind = "uint", little = false, offset = 55, width = 4 },
-            { pf = F[22], kind = "bytes", little = false, offset = 59, width = 6 },
+            { pf = F[14], kind = "uint", little = false, offset = 0, width = 2 },
+            { pf = F[15], kind = "bytes", little = false, offset = 2, width = 5 },
+            { pf = F[16], kind = "uint", little = false, offset = 7, width = 1 },
+            { pf = F[17], kind = "uint", little = false, offset = 8, width = 4 },
+            { pf = F[18], kind = "uint", little = false, offset = 12, width = 1 },
+            { pf = F[19], kind = "uint", little = false, offset = 24, width = 1 },
+            { pf = F[20], kind = "string", little = false, offset = 25, width = 6 },
+            { pf = F[21], kind = "uint", little = false, offset = 31, width = 1 },
+            { pf = F[22], kind = "uint", little = false, offset = 35, width = 4 },
+            { pf = F[23], kind = "uint", little = false, offset = 39, width = 4 },
+            { pf = F[24], kind = "uint", little = false, offset = 55, width = 4 },
+            { pf = F[25], kind = "bytes", little = false, offset = 59, width = 6 },
         },
     },
     {
@@ -111,25 +123,28 @@ local TYPES = {
         variable = false,
         match = { kind = "opcode", offset = 7, width = 1, little = false, value = 2 },
         fields = {
-            { pf = F[23], kind = "uint", little = false, offset = 0, width = 2 },
-            { pf = F[24], kind = "bytes", little = false, offset = 2, width = 5 },
-            { pf = F[25], kind = "uint", little = false, offset = 7, width = 1 },
-            { pf = F[26], kind = "uint", little = false, offset = 8, width = 4 },
-            { pf = F[27], kind = "uint", little = false, offset = 12, width = 1 },
-            { pf = F[28], kind = "bytes", little = false, offset = 24, width = 7 },
-            { pf = F[29], kind = "uint", little = false, offset = 31, width = 1 },
-            { pf = F[30], kind = "uint", little = false, offset = 35, width = 4 },
-            { pf = F[31], kind = "uint", little = false, offset = 39, width = 4 },
-            { pf = F[32], kind = "uint", little = false, offset = 55, width = 2 },
-            { pf = F[33], kind = "uint", little = false, offset = 57, width = 2 },
-            { pf = F[34], kind = "uint", little = false, offset = 59, width = 1 },
-            { pf = F[35], kind = "uint", little = true, offset = 60, width = 4 },
-            { pf = F[36], kind = "uint", little = true, offset = 64, width = 1 },
-            { pf = F[37], kind = "uint", little = false, offset = 65, width = 2 },
-            { pf = F[38], kind = "uint", little = false, offset = 67, width = 8 },
-            { pf = F[39], kind = "uint", little = false, offset = 87, width = 1 },
-            { pf = F[40], kind = "uint", little = true, offset = 88, width = 4 },
-            { pf = F[41], kind = "uint", little = true, offset = 92, width = 1 },
+            { pf = F[26], kind = "uint", little = false, offset = 0, width = 2 },
+            { pf = F[27], kind = "bytes", little = false, offset = 2, width = 5 },
+            { pf = F[28], kind = "uint", little = false, offset = 7, width = 1 },
+            { pf = F[29], kind = "uint", little = false, offset = 8, width = 4 },
+            { pf = F[30], kind = "uint", little = false, offset = 12, width = 1 },
+            { pf = F[31], kind = "uint", little = false, offset = 24, width = 1 },
+            { pf = F[32], kind = "string", little = false, offset = 25, width = 6 },
+            { pf = F[33], kind = "uint", little = false, offset = 31, width = 1 },
+            { pf = F[34], kind = "uint", little = false, offset = 35, width = 4 },
+            { pf = F[35], kind = "uint", little = false, offset = 39, width = 4 },
+            { pf = F[36], kind = "uint", little = false, offset = 55, width = 2 },
+            { pf = F[37], kind = "uint", little = false, offset = 57, width = 2 },
+            { pf = F[38], kind = "uint", little = false, offset = 59, width = 1 },
+            { pf = F[39], kind = "uint", little = true, offset = 60, width = 4 },
+            { pf = F[40], kind = "uint", little = true, offset = 64, width = 1 },
+            { pf = F[41], kind = "uint", little = false, offset = 65, width = 2 },
+            { pf = F[42], kind = "uint", little = false, offset = 67, width = 4 },
+            { pf = F[43], kind = "uint", little = false, offset = 71, width = 3 },
+            { pf = F[44], kind = "uint", little = false, offset = 74, width = 1 },
+            { pf = F[45], kind = "uint", little = false, offset = 87, width = 1 },
+            { pf = F[46], kind = "uint", little = true, offset = 88, width = 4 },
+            { pf = F[47], kind = "uint", little = true, offset = 92, width = 1 },
         },
     },
     {
@@ -138,16 +153,19 @@ local TYPES = {
         variable = false,
         match = { kind = "opcode", offset = 7, width = 1, little = false, value = 0 },
         fields = {
-            { pf = F[42], kind = "uint", little = false, offset = 0, width = 2 },
-            { pf = F[43], kind = "bytes", little = false, offset = 2, width = 5 },
-            { pf = F[44], kind = "uint", little = false, offset = 7, width = 1 },
-            { pf = F[45], kind = "uint", little = false, offset = 8, width = 4 },
-            { pf = F[46], kind = "uint", little = false, offset = 12, width = 1 },
-            { pf = F[47], kind = "bytes", little = false, offset = 24, width = 7 },
-            { pf = F[48], kind = "uint", little = false, offset = 31, width = 2 },
-            { pf = F[49], kind = "uint", little = false, offset = 33, width = 1 },
-            { pf = F[50], kind = "uint", little = false, offset = 34, width = 1 },
-            { pf = F[51], kind = "uint", little = false, offset = 35, width = 2 },
+            { pf = F[48], kind = "uint", little = false, offset = 0, width = 2 },
+            { pf = F[49], kind = "uint", little = false, offset = 2, width = 2 },
+            { pf = F[50], kind = "uint", little = false, offset = 4, width = 3 },
+            { pf = F[51], kind = "uint", little = false, offset = 7, width = 1 },
+            { pf = F[52], kind = "uint", little = false, offset = 8, width = 4 },
+            { pf = F[53], kind = "uint", little = false, offset = 12, width = 1 },
+            { pf = F[54], kind = "uint", little = false, offset = 24, width = 1 },
+            { pf = F[55], kind = "string", little = false, offset = 25, width = 6 },
+            { pf = F[56], kind = "string", little = false, offset = 31, width = 1 },
+            { pf = F[57], kind = "uint", little = false, offset = 32, width = 1 },
+            { pf = F[58], kind = "uint", little = false, offset = 33, width = 1 },
+            { pf = F[59], kind = "uint", little = false, offset = 34, width = 1 },
+            { pf = F[60], kind = "uint", little = false, offset = 35, width = 2 },
         },
     },
 }

@@ -218,20 +218,34 @@ impl SubField {
 }
 
 /// Regra 4: quebra a região variável cujas faixas por mensagem são `spans`. `None` quando nenhum corte cabe.
+/// `tail` diz que nada com posição fixa vem depois da região: só então um sub-campo delimitado cabe, porque a
+/// leitura da especificação refaz as posições seguintes a partir do delimitador e mantém a folga da referência entre
+/// os campos que sobram.
 pub(super) fn split_open(
     ctx: &Context<'_>,
     spans: &[Range<usize>],
     delimited_by: Option<Range<usize>>,
+    tail: bool,
     tally: &mut Tally,
 ) -> Option<Vec<SubField>> {
-    let (cuts, rejected) = chain(ctx.bytes, &ctx.per_message, spans, ctx.reference);
+    let (mut cuts, rejected) = chain(ctx.bytes, &ctx.per_message, spans, ctx.reference);
     tally.distinct += cuts.len() + rejected.len();
     tally.disputed.extend(rejected);
+    if !tail {
+        if let Some(first) = cuts.iter().position(|cut| matches!(cut.kind, CutKind::Delimited(_))) {
+            let refused = &cuts[first];
+            tally.disputed.push(Disputed {
+                offset: refused.positions[ctx.reference],
+                support: Some(refused.support),
+            });
+            cuts.truncate(first);
+        }
+    }
     let last = cuts.last()?.support;
     let mut previous: Vec<usize> = spans.iter().map(|span| span.start).collect();
     let mut parts = Vec::with_capacity(cuts.len() + 1);
     for cut in &cuts {
-        let (width, length, delimiter, note) = shape_of(cut, &previous);
+        let (width, length, delimiter, note) = shape_of(cut, &previous, ctx.reference);
         parts.push(SubField {
             offset: previous[ctx.reference],
             width,
@@ -264,7 +278,7 @@ pub(super) fn split_open(
 }
 
 /// Largura, forma e nota do sub-campo que termina no corte.
-fn shape_of(cut: &Cut, previous: &[usize]) -> (usize, FieldLength, Option<u8>, String) {
+fn shape_of(cut: &Cut, previous: &[usize], reference: usize) -> (usize, FieldLength, Option<u8>, String) {
     let share = format!("{:.0}% of the messages", cut.support * 100.0);
     match cut.kind {
         CutKind::Leading(width) => (
@@ -274,15 +288,10 @@ fn shape_of(cut: &Cut, previous: &[usize]) -> (usize, FieldLength, Option<u8>, S
             format!("fixed width inside a variable region, end found by bit congruence in {share}"),
         ),
         CutKind::Delimited(byte) => {
-            let shortest = cut
-                .positions
-                .iter()
-                .zip(previous)
-                .map(|(at, start)| at - start)
-                .min()
-                .unwrap_or(1);
+            // Largura na mensagem de referência: o campo seguinte começa no delimitador, sem folga a repetir nas outras.
+            let in_reference = cut.positions[reference] - previous[reference];
             (
-                shortest.max(1),
+                in_reference.max(1),
                 FieldLength::Variable { delimited_by: None },
                 Some(byte),
                 format!("ends before the byte 0x{byte:02x} in {share}"),
