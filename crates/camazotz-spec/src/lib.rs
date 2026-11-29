@@ -16,6 +16,7 @@ mod field;
 mod hex;
 mod json_scan;
 mod message;
+mod overrides;
 mod protocol;
 mod sensitive;
 mod spec;
@@ -42,6 +43,7 @@ pub use json_scan::{
 pub use message::{
     Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,
 };
+pub use overrides::{Override, OverrideAction, OverrideTarget};
 pub use protocol::{DeviceRole, Protocol, Transport};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};

@@ -156,6 +156,13 @@ impl BodySchema {
             Self::Json { fields } => fields,
         }
     }
+
+    /// Os campos JSON do corpo, para um ajuste do humano trocar a classe de um caminho.
+    pub fn json_fields_mut(&mut self) -> &mut [JsonField] {
+        match self {
+            Self::Json { fields } => fields,
+        }
+    }
 }
 
 /// O corpo de um tipo de mensagem: o campo que o contém e o esquema.

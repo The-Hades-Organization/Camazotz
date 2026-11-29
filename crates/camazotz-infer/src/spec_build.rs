@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
 use camazotz_spec::{
-    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass,
-    Spec, SpecError, StateMachine,
+    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Override, Protocol,
+    SemanticClass, Spec, SpecError, StateMachine,
 };
 
 use crate::analyze::analyze;
@@ -16,6 +16,7 @@ use crate::flow::Flow;
 use crate::fsm::{StatesOptions, infer_states};
 use crate::json_fields::infer_json_bodies;
 use crate::message_types::{InferredType, TypeAnalysis, infer_types};
+use crate::overrides::OverrideWarning;
 use crate::timing::{SessionClose, infer_timing};
 
 /// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
@@ -328,6 +329,14 @@ pub fn with_timing(
     spec.timing = infer_timing(types, times_ns, closes);
     spec.validate()?;
     Ok(spec)
+}
+
+/// Reaplica à especificação inferida os ajustes do humano de uma análise anterior (`Spec::overrides`). Devolve os
+/// avisos dos ajustes que já não casam com nada; eles ficam na lista. Sem ajustes a especificação sai igual.
+pub fn with_overrides(mut spec: Spec, overrides: &[Override]) -> Result<(Spec, Vec<OverrideWarning>), SpecError> {
+    let warnings = crate::overrides::apply_overrides(&mut spec, overrides);
+    spec.validate()?;
+    Ok((spec, warnings))
 }
 
 /// O encadeamento inteiro sobre os fluxos de uma captura: enquadramento, tipos, campos, detectores e montagem.
