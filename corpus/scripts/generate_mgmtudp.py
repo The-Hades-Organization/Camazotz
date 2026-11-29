@@ -115,8 +115,16 @@ class Script:
         self.cap = TimedCapture(PROTOCOL, "udp", PORT, rng)
         self.device = Device(rng)
         self.now = generate.BASE_TIME_US
-        self.next_id = rng.randrange(0x1000, 0x8000)
+        self.used_ids = set()
         self.pending_get = {}  # cliente -> (tabela, linha) para o GET que confere o SET anterior
+
+    def new_id(self):
+        """Id de 32 bits sorteado (como nos agentes reais), distinto dos já usados."""
+        while True:
+            ident = self.rng.getrandbits(32)
+            if ident not in self.used_ids:
+                self.used_ids.add(ident)
+                return ident
 
     def send(self, client, client_side, kind, msg, at):
         self.cap.at_us = at
@@ -139,8 +147,7 @@ class Script:
     def exchange(self, client, at, reply_delay=None):
         """Um pedido e a resposta, na ordem."""
         opcode, table, row, value = self.pick(client)
-        self.next_id += 1
-        ident = self.next_id
+        ident = self.new_id()
         req = request(ident, opcode, table, row, value)
         self.send(client, True, f"request.{OPCODE_NAMES[opcode]}", req, at)
         delay = reply_delay or self.rng.randrange(*REPLY_DELAY_US)
@@ -150,8 +157,7 @@ class Script:
     def retransmit(self, client, at):
         """Mesmo pedido (GET, idempotente) duas vezes com o mesmo id; o dispositivo responde os dois."""
         table, row = self.rng.choice(TABLES), self.rng.randrange(ROWS)
-        self.next_id += 1
-        ident = self.next_id
+        ident = self.new_id()
         req = request(ident, GET, table, row)
         reply = answer(self.device, ident, GET, table, row, None)
         again = at + RETRANSMIT_SILENCE_US
@@ -166,9 +172,8 @@ class Script:
         first, second = [(self.rng.choice(TABLES), self.rng.randrange(ROWS)) for _ in range(2)]
         ids = []
         for offset, (table, row) in enumerate((first, second)):
-            self.next_id += 1
-            ids.append(self.next_id)
-            self.send(client, True, "request.GET", request(self.next_id, GET, table, row), at + offset * 3_000)
+            ids.append(self.new_id())
+            self.send(client, True, "request.GET", request(ids[-1], GET, table, row), at + offset * 3_000)
         for index, (table, row) in ((1, second), (0, first)):
             reply = answer(self.device, ids[index], GET, table, row, None)
             self.send(client, False, "response.GET", reply, at + 9_000 + (1 - index) * 4_000)
