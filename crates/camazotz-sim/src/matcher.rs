@@ -86,11 +86,31 @@ pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
     constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
 }
 
-/// Quantas constantes do tipo conferem com a mensagem.
+/// Os bits de flag que a máscara do opcode deixa de fora (o QoS de uma publicação, por exemplo) ficam registrados como
+/// enumeração no campo que cobre o opcode: o byte inteiro da mensagem estar entre os valores vistos é evidência de que
+/// ela é desse tipo, sem criar um tipo por combinação de flags.
+fn flag_bits_match(message: &MessageType, bytes: &[u8]) -> bool {
+    let Some(opcode) = message.opcode.filter(|opcode| opcode.mask.is_some()) else { return false };
+    let place = Place {
+        offset: opcode.offset,
+        width: opcode.width,
+        endianness: opcode.endianness,
+        format: NumberFormat::Binary,
+    };
+    let Some(raw) = place.read(bytes) else { return false };
+    message.fields.iter().any(|field| {
+        field.offset == opcode.offset
+            && field.width == opcode.width
+            && matches!(&field.semantics, SemanticClass::Enumeration { values } if values.contains(&raw))
+    })
+}
+
+/// Quantas constantes do tipo conferem com a mensagem, mais um se os bits de flag do opcode são valores já vistos.
 fn constants_matching(message: &MessageType, bytes: &[u8]) -> usize {
     constants(message)
         .filter(|(field, end, value)| bytes.get(field.offset..*end) == Some(*value))
         .count()
+        + usize::from(flag_bits_match(message, bytes))
 }
 
 /// Índice do tipo mais específico (mais bytes de assinatura) que casa com a mensagem no sentido dado; o primeiro vence

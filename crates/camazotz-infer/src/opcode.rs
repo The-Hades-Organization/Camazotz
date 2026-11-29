@@ -37,13 +37,6 @@ const LENGTH_LIKE_SHARE: f32 = 0.7;
 /// Máscara do nibble alto de um byte (o tipo vem ali em protocolos com bits de flag no nibble baixo).
 const HIGH_NIBBLE: u64 = 0xF0;
 
-/// Quanto o ganho do byte inteiro precisa superar o do nibble alto para os bits de flag contarem como parte do tipo.
-const FLAG_BITS_GAIN_FACTOR: f32 = 1.1;
-
-/// Quantos valores do byte inteiro cada valor do nibble alto pode ter para os bits de flag virarem tipo: bits de flag
-/// têm poucas combinações, enquanto um contador de sequência no nibble baixo teria até 16 e fragmentaria o tipo.
-const MAX_FLAG_VARIANTS: usize = 4;
-
 /// Entropia normalizada (0 a 1) a partir da qual a distribuição do campo é quase uniforme: bytes cifrados ou
 /// comprimidos, não um código de tipo (que concentra as mensagens em poucos valores, de frequência desigual).
 const MAX_UNIFORMITY: f64 = 0.85;
@@ -362,22 +355,7 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
             proposal.field.offset,
         )
     });
-    let mut chosen = (*viable.first()?).clone();
-    // Os bits de flag do nibble baixo só ficam de fora do tipo quando não explicam nada além do nibble alto; se o byte
-    // inteiro explica bem mais do cabeçalho (o nibble baixo muda o formato, como o QoS de uma publicação), os valores
-    // dele são tipos distintos e a máscara some.
-    if chosen.field.mask == Some(HIGH_NIBBLE) {
-        let whole = viable.iter().find(|other| {
-            other.field.mask.is_none()
-                && other.field.offset == chosen.field.offset
-                && other.field.width == chosen.field.width
-                && other.gain >= chosen.gain * FLAG_BITS_GAIN_FACTOR
-                && other.groups.len() <= chosen.groups.len() * MAX_FLAG_VARIANTS
-        });
-        if let Some(whole) = whole {
-            chosen = (*whole).clone();
-        }
-    }
+    let chosen = (*viable.first()?).clone();
     let alternatives: Vec<OpcodeField> = viable
         .iter()
         .skip(1)
@@ -408,22 +386,6 @@ mod tests {
 
     fn refs(messages: &[Vec<u8>]) -> Vec<&[u8]> {
         messages.iter().map(Vec::as_slice).collect()
-    }
-
-    #[test]
-    fn given_a_sequence_counter_in_the_low_nibble_when_detecting_then_the_mask_keeps_it_out_of_the_type() {
-        // Nibble alto = tipo (o tamanho depende dele), nibble baixo = contador de 0 a 15: o byte inteiro daria até 16
-        // valores por tipo, e a máscara não pode sumir.
-        let counted: Vec<Vec<u8>> = (0..96)
-            .map(|n| {
-                let kind = (n % 3 + 1) as u8;
-                let mut bytes = vec![0x20; 10 + usize::from(kind) * 4];
-                bytes[0] = kind << 4 | (n % 16) as u8;
-                bytes
-            })
-            .collect();
-        let proposal = detect(&refs(&counted), &(0..0)).expect("the high nibble is an opcode");
-        assert_eq!(proposal.field.mask, Some(HIGH_NIBBLE));
     }
 
     #[test]

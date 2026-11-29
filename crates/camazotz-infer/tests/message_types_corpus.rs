@@ -163,39 +163,30 @@ fn given_the_modbus_capture_when_inferring_then_requests_and_responses_are_paire
 }
 
 #[test]
-fn given_the_mqtt_capture_when_inferring_then_the_packet_type_is_the_opcode_and_flags_that_change_the_format_are_kept()
-{
+fn given_the_mqtt_capture_when_inferring_then_the_packet_type_in_the_high_nibble_is_the_opcode() {
     let corpus = Corpus::load("mqtt");
 
     assert_eq!(corpus.analysis.opcodes.len(), 2);
     for decision in &corpus.analysis.opcodes {
         assert_eq!((decision.field.offset, decision.field.width), (0, 1), "{decision:?}");
+        assert_eq!(decision.field.mask, Some(0xF0), "{decision:?}");
         assert!(!decision.evidence.is_empty());
     }
-    // O servidor só varia o tipo do pacote (nibble alto); no cliente o QoS do PUBLISH muda o formato e fica no tipo.
-    let masked = corpus
-        .analysis
-        .opcodes
-        .iter()
-        .filter(|d| d.field.mask == Some(0xF0))
-        .count();
-    assert!(masked >= 1, "a direction keeps the high-nibble mask");
     for kind in &corpus.analysis.types {
         let opcode = kind.opcode.expect("todo tipo do MQTT tem opcode");
-        let mask = opcode.field.mask.unwrap_or(0xFF);
+        assert_eq!(opcode.value & 0x0F, 0, "{}: a máscara tira as flags", kind.id);
         for index in &kind.messages {
             assert_eq!(
-                corpus.field(*index, "fixed_header.type_and_flags") & mask,
-                opcode.value,
+                corpus.field(*index, "fixed_header.type_and_flags") >> 4,
+                opcode.value >> 4,
                 "{}",
                 kind.id
             );
         }
     }
-    // Do cliente: CONNECT, PUBLISH (um tipo por combinação de flags: 0x30, 0x32, 0x33), PUBACK, SUBSCRIBE, PINGREQ,
-    // DISCONNECT. Do servidor: CONNACK, PUBLISH, PUBACK,
+    // Do cliente: CONNECT, PUBLISH, PUBACK, SUBSCRIBE, PINGREQ, DISCONNECT. Do servidor: CONNACK, PUBLISH, PUBACK,
     // SUBACK, PINGRESP.
-    assert_eq!(corpus.types_toward(Direction::ToDevice).len(), 8);
+    assert_eq!(corpus.types_toward(Direction::ToDevice).len(), 6);
     assert_eq!(corpus.types_toward(Direction::FromDevice).len(), 5);
     corpus.assert_few_unassigned();
     corpus.assert_every_message_has_one_type_or_none();
