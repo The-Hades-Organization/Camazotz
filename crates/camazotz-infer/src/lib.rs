@@ -43,6 +43,7 @@ mod message_types;
 mod opcode;
 mod pairing;
 mod spec_build;
+mod timing;
 mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
@@ -67,4 +68,5 @@ pub use message_types::{
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
-pub use spec_build::{build_spec, build_spec_with_states, infer_spec, with_json_bodies};
+pub use spec_build::{build_spec, build_spec_with_states, infer_spec, with_json_bodies, with_timing};
+pub use timing::{MIN_INTERVAL_SAMPLES, SessionClose, infer_timing};

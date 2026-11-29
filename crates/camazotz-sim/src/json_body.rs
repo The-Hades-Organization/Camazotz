@@ -52,9 +52,9 @@ struct RequestBody {
 type Edit = (Range<usize>, Vec<u8>);
 
 /// Onde o corpo começa na mensagem e o que há nele.
-struct BodyScan {
-    start: usize,
-    scan: JsonScan,
+pub(crate) struct BodyScan {
+    pub(crate) start: usize,
+    pub(crate) scan: JsonScan,
 }
 
 /// O corpo reescrito e onde o restante da mensagem andou.
@@ -292,7 +292,7 @@ pub(crate) fn shift_rules(rules: &[Rule], boundary: usize, delta: isize) -> Resu
 }
 
 /// Onde o corpo começa em `bytes` e o que há nele; `None` quando o campo não existe ou o corpo não é JSON.
-fn scan_body(message: &MessageType, field: usize, bytes: &[u8]) -> Option<BodyScan> {
+pub(crate) fn scan_body(message: &MessageType, field: usize, bytes: &[u8]) -> Option<BodyScan> {
     let layout = message.resolved(bytes)?;
     let start = layout.fields.get(field)?.offset;
     let scan = scan_json_prefix(bytes.get(start..)?)?;

@@ -10,6 +10,7 @@ use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
 use crate::sensitive::SensitiveMark;
 use crate::states::StateMachine;
+use crate::timing::TimingModel;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -30,6 +31,10 @@ pub struct Spec {
     /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitive: Vec<SensitiveMark>,
+    /// Modelo de tempo (intervalos, tempo de resposta, silêncio antes do fechamento, reconexão); ausente quando a
+    /// captura não tem horários.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TimingModel>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -49,6 +54,7 @@ impl Spec {
             states: None,
             bodies: Vec::new(),
             sensitive: Vec::new(),
+            timing: None,
         }
     }
 
@@ -105,6 +111,9 @@ impl Spec {
                     mark.message, mark.field
                 )));
             }
+        }
+        if let Some(timing) = &self.timing {
+            timing.validate(|id| ids.contains(id))?;
         }
         Ok(())
     }

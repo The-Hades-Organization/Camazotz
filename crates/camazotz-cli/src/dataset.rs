@@ -11,6 +11,7 @@ use std::io::{BufReader, Read};
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use camazotz_capture::{
     Capture, Content, DeviceRole, Direction, Options, RecordingReader, SessionId, Stats, Transport,
@@ -46,6 +47,12 @@ pub struct Dataset {
     pub stats: Option<Stats>,
     /// Porta do lado servidor da primeira sessão, quando a captura a mostra.
     pub service_port: Option<u16>,
+    /// Instante (ns desde a época Unix) de cada mensagem, na ordem fluxo por fluxo de `camazotz-infer`; vazio quando
+    /// a fonte não tem horários.
+    pub flow_times_ns: Vec<Option<u64>>,
+    /// Instante e sessão de cada mensagem de `timeline`, na mesma ordem dela; vazio quando a fonte não tem horários.
+    pub timeline_times_ns: Vec<Option<u64>>,
+    pub timeline_sessions: Vec<u64>,
 }
 
 pub fn spec_direction(direction: Direction) -> SpecDirection {
@@ -84,8 +91,8 @@ impl Dataset {
                 let Ok(message) = item else { return };
                 let flow = arrivals.flow_for(message.session.id, message.direction);
                 match &message.content {
-                    Content::Data(bytes) => arrivals.data(flow, bytes.len()),
-                    Content::Gap { .. } => arrivals.gap(flow),
+                    Content::Data(bytes) => arrivals.data(flow, bytes.len(), Some(nanos(message.timestamp))),
+                    Content::Gap { .. } => arrivals.gap(flow, Some(nanos(message.timestamp))),
                 }
                 service_port
                     .get_or_insert_with(|| server_port(profile.role, message.session.device, message.session.peer));
@@ -110,7 +117,7 @@ impl Dataset {
             if flow == flows.len() {
                 flows.push(Flow::stream(SessionId(record.session), record.direction, Vec::new()));
             }
-            arrivals.data(flow, record.payload.len());
+            arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
             let target = &mut flows[flow];
             let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
             let take = record.payload.len().min(room);
@@ -140,6 +147,9 @@ impl Dataset {
             arrival_order: Vec::new(),
             stats: None,
             service_port: None,
+            flow_times_ns: Vec::new(),
+            timeline_times_ns: Vec::new(),
+            timeline_sessions: Vec::new(),
         })
     }
 
@@ -158,7 +168,13 @@ impl Dataset {
             )));
         }
         let analyses = analyze(&flows);
-        let (timeline, arrival_order) = timeline(&flows, &analyses, arrivals);
+        let (timeline, arrival_order, timed) = timeline(&flows, &analyses, arrivals);
+        let mut flow_times_ns = vec![None; arrival_order.len()];
+        for (&flow_index, (at, _)) in arrival_order.iter().zip(&timed) {
+            flow_times_ns[flow_index] = *at;
+        }
+        let timeline_times_ns = timed.iter().map(|(at, _)| *at).collect();
+        let timeline_sessions = timed.iter().map(|(_, session)| *session).collect();
         Ok(Self {
             flows,
             analyses,
@@ -167,6 +183,9 @@ impl Dataset {
             arrival_order,
             stats,
             service_port,
+            flow_times_ns,
+            timeline_times_ns,
+            timeline_sessions,
         })
     }
 
@@ -215,7 +234,34 @@ impl Dataset {
                 bytes: message.bytes.clone(),
             })
             .collect();
-        Recording::new(messages).map_err(|err| CliError::failure(err.to_string()))
+        let recording = Recording::new(messages).map_err(|err| CliError::failure(err.to_string()))?;
+        match self.recorded_delays() {
+            Some(delays) => recording
+                .with_delays(delays)
+                .map_err(|err| CliError::failure(err.to_string())),
+            None => Ok(recording),
+        }
+    }
+
+    /// Tempo entre cada mensagem e a anterior da mesma sessão (zero na primeira); `None` sem horários.
+    fn recorded_delays(&self) -> Option<Vec<Duration>> {
+        if self.timeline_times_ns.len() != self.timeline.len() || self.timeline_times_ns.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut last: HashMap<u64, u64> = HashMap::new();
+        let delays = self
+            .timeline_times_ns
+            .iter()
+            .zip(&self.timeline_sessions)
+            .map(|(at, session)| {
+                let Some(at) = *at else { return Duration::ZERO };
+                let previous = last.insert(*session, at);
+                previous.map_or(Duration::ZERO, |previous| {
+                    Duration::from_nanos(at.saturating_sub(previous))
+                })
+            })
+            .collect();
+        Some(delays)
     }
 }
 
@@ -245,6 +291,8 @@ struct Arrivals {
     /// O fluxo parou num buraco: o que vem depois não entra em `Flow::data`.
     sealed: Vec<bool>,
     next_sequence: usize,
+    /// Instante de cada bloco, indexado pela sequência global.
+    times: Vec<Option<u64>>,
 }
 
 impl Arrivals {
@@ -260,7 +308,8 @@ impl Arrivals {
         flow
     }
 
-    fn data(&mut self, flow: usize, length: usize) {
+    fn data(&mut self, flow: usize, length: usize, at_ns: Option<u64>) {
+        self.times.push(at_ns);
         if !self.sealed[flow] {
             self.chunks[flow].push((self.offsets[flow], self.next_sequence));
             self.offsets[flow] += length;
@@ -268,7 +317,8 @@ impl Arrivals {
         self.next_sequence += 1;
     }
 
-    fn gap(&mut self, flow: usize) {
+    fn gap(&mut self, flow: usize, at_ns: Option<u64>) {
+        self.times.push(at_ns);
         self.sealed[flow] = true;
         self.next_sequence += 1;
     }
@@ -281,7 +331,17 @@ impl Arrivals {
     }
 }
 
-fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (Vec<Observed>, Vec<usize>) {
+fn nanos(timestamp: camazotz_capture::Timestamp) -> u64 {
+    timestamp
+        .seconds
+        .saturating_mul(1_000_000_000)
+        .saturating_add(u64::from(timestamp.nanos))
+}
+
+/// Instante e sessão de uma mensagem da linha do tempo.
+type Timed = (Option<u64>, u64);
+
+fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (Vec<Observed>, Vec<usize>, Vec<Timed>) {
     // (sequência, fluxo, início, faixa, índice na ordem fluxo por fluxo)
     let mut entries: Vec<(usize, usize, usize, Range<usize>, usize)> = Vec::new();
     let mut flow_order = 0;
@@ -299,6 +359,10 @@ fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (
     }
     entries.sort_by_key(|(sequence, flow, start, _, _)| (*sequence, *flow, *start));
     let order = entries.iter().map(|entry| entry.4).collect();
+    let timed = entries
+        .iter()
+        .map(|(sequence, flow, _, _, _)| (arrivals.times.get(*sequence).copied().flatten(), flows[*flow].session.0))
+        .collect();
     let observed = entries
         .into_iter()
         .map(|(_, flow, _, range, _)| Observed {
@@ -306,5 +370,5 @@ fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (
             bytes: flows[flow].data[range].to_vec(),
         })
         .collect();
-    (observed, order)
+    (observed, order, timed)
 }

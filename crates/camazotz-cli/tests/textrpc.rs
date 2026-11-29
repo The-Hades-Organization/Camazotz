@@ -430,6 +430,9 @@ fn diff_listen_between_two_simulators_of_the_same_recording_is_fully_equivalent(
             Command::new(env!("CARGO_BIN_EXE_camazotz"))
                 .args(["simulate", "--spec", text(&spec), "--recording", text(&capture())])
                 .args(["--role", "client", "--connect", address])
+                // Sem atraso de resposta: o teste mede equivalência, e o atraso faria os dois
+                // simuladores regenerarem o epoch em segundos de relógio diferentes.
+                .args(["--timing", "none"])
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("start the simulator"),

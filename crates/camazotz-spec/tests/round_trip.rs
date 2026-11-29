@@ -392,3 +392,31 @@ fn given_a_transition_with_the_wrong_direction_when_validated_then_it_is_invalid
     bad.direction = Direction::DeviceToClient;
     assert_invalid(&with_states(vec![bad]), "direction");
 }
+
+#[test]
+fn given_a_spec_without_timing_then_the_key_is_omitted_and_an_old_file_still_loads() {
+    let spec = sample();
+    let json = spec.to_json().unwrap();
+    assert!(!json.contains("\"timing\""));
+    assert!(Spec::from_json(&json).unwrap().timing.is_none());
+}
+
+#[test]
+fn given_a_timing_model_when_round_tripped_then_it_is_identical_and_unknown_types_are_refused() {
+    use camazotz_spec::{DurationStats, TimingModel, TypeTiming};
+    let stats = DurationStats::from_samples(&[100.0, 110.0, 90.0]).unwrap();
+    let mut spec = sample();
+    let id = spec.messages[0].id.clone();
+    spec.timing = Some(TimingModel {
+        types: vec![TypeTiming {
+            message: id,
+            interval: Some(stats),
+            response_time: None,
+        }],
+        idle_timeout: None,
+        reconnect_delay: Some(stats),
+    });
+    assert_eq!(Spec::from_json(&spec.to_json().unwrap()).unwrap(), spec);
+    spec.timing.as_mut().unwrap().types[0].message = "no-such-type".to_owned();
+    assert!(spec.validate().is_err());
+}

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use camazotz_sim::{Options, Plan, SessionLog, Simulator, StatePolicy};
+use camazotz_sim::{EventScript, Options, Plan, SessionLog, Simulator, StatePolicy, TimingMode};
 use camazotz_spec::{Spec, Transport};
 use clap::Args;
 use tokio::net::{TcpListener, UdpSocket};
@@ -36,6 +36,17 @@ pub struct SimulateArgs {
     /// the handshake and authentication are done.
     #[arg(long, value_name = "POLICY", default_value = "lenient")]
     pub state_policy: StatePolicy,
+    /// How the simulator treats the timing measured in the capture: `recorded` (response delays, rhythm of
+    /// device-initiated messages, silence, reconnection), `none` (as fast as possible) or `scaled:F` (F times the
+    /// recorded durations).
+    #[arg(long, value_name = "MODE", default_value = "recorded")]
+    pub timing: TimingMode,
+    /// Seed of the timing jitter; the same seed repeats the same run. Without it a new seed is drawn and printed.
+    #[arg(long, value_name = "N")]
+    pub seed: Option<u64>,
+    /// Scripted device-initiated messages (TOML, or JSON when the file ends in `.json`).
+    #[arg(long, value_name = "FILE")]
+    pub events: Option<PathBuf>,
     #[command(flatten)]
     pub target: TargetArgs,
 }
@@ -55,7 +66,10 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
     };
     let profile = args.target.resolve(role)?;
-    let recording = Dataset::load(&args.recording, &profile)?.recording()?;
+    let recording = args
+        .timing
+        .shape(Dataset::load(&args.recording, &profile)?.recording()?)
+        .map_err(|err| CliError::failure(err.to_string()))?;
     let transport = spec.protocol.transport;
     let plan = Plan::build(spec, &recording)
         .map_err(|err| CliError::failure(err.to_string()))?
@@ -72,7 +86,19 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         Some(path) => Box::new(File::create(path).map_err(|err| CliError::context(path.display(), err))?),
         None => Box::new(io::stdout()),
     };
-    let simulator = Simulator::new(plan, SessionLog::with_system_clock(writer), Options::default());
+    let options = Options {
+        timing: args.timing,
+        seed: args.seed,
+        ..Options::default()
+    };
+    let mut simulator = Simulator::new(plan, SessionLog::with_system_clock(writer), options);
+    if let Some(path) = &args.events {
+        let script = EventScript::load(path).map_err(|err| CliError::context(path.display(), err))?;
+        simulator = simulator
+            .with_events(&script)
+            .map_err(|err| CliError::context(path.display(), err))?;
+    }
+    eprintln!("seed: {}", simulator.seed());
     let result = match (args.listen, args.connect, transport) {
         (Some(address), _, Transport::Tcp) => {
             let listener = TcpListener::bind(address)
@@ -88,7 +114,7 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
             announce(socket.local_addr(), "udp")?;
             simulator.serve_udp(socket, ctrl_c()).await
         }
-        (None, Some(address), Transport::Tcp) => simulator.dial_tcp(address).await,
+        (None, Some(address), Transport::Tcp) => simulator.run_tcp_client(address, ctrl_c(), None).await,
         (None, Some(address), Transport::Udp) => {
             let any: SocketAddr = if address.is_ipv4() {
                 ([0, 0, 0, 0], 0).into()

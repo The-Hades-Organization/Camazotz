@@ -66,6 +66,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     let states = camazotz_infer::infer_states(&types, arrival, options);
     let mut spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
+        .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
     camazotz_infer::mark_sensitive(&mut spec);
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;

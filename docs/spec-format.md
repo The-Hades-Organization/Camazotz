@@ -119,6 +119,18 @@ Text and hybrid protocols carry tokens whose width changes from message to messa
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
 
+## Timing
+
+Optional `timing` section, measured from the capture timestamps (absent when the source has none, for example a plain list of messages).
+
+| Key | Content |
+|---|---|
+| `types[]` | Per message type: `message` (type `id`), `interval` (gap between consecutive messages of the type in one session: keepalive, polling; needs at least two gaps) and `response_time` (request to this response) |
+| `idle_timeout` | Silence between the last message of a session and its close; only measured when the source reports closes (a capture does not) |
+| `reconnect_delay` | End of a session to the start of the next one from the same device (the device that dials again) |
+
+Each measure is `samples`, `mean_ms`, `stddev_ms`, `min_ms` and `max_ms`. A specification without `timing` loads as before.
+
 ## States
 
 Optional `states` section: the conversation as a deterministic automaton, learned by k-tails over the sessions of the capture.

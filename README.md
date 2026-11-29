@@ -72,6 +72,9 @@ camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5
 # Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
 
+# Same, at the measured rhythm (default), as fast as possible, or scaled; the seed repeats a run; scripted device messages
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml
+
 # Validate: how much of a capture the spec explains, and how far a simulator is from the reference
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
 camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]
