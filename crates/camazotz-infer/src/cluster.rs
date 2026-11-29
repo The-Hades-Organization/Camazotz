@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const WINDOW: usize = 16;
 
 /// Similaridade mínima para duas assinaturas caírem no mesmo grupo.
-const MERGE_SIMILARITY: f32 = 0.8;
+const MERGE_SIMILARITY: f32 = 0.7;
 
 /// Razão mínima entre os tamanhos de duas mensagens para o mesmo grupo: tamanho muito diferente é outro tipo.
 const MIN_LENGTH_RATIO: f32 = 0.5;

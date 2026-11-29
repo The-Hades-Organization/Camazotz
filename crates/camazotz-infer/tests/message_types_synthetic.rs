@@ -6,13 +6,16 @@ use camazotz_spec::MessageRole;
 
 /// Gerador xorshift: bytes pseudoaleatórios reproduzíveis, sem dependência.
 fn noise(seed: u64, length: usize) -> Vec<u8> {
-    let mut state = seed | 1;
+    // splitmix64: sementes vizinhas dão bytes sem relação entre si (um xorshift de semente pequena repete os
+    // primeiros bytes e criaria "estrutura" onde o teste quer ruído).
+    let mut state = seed;
     (0..length)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 24) as u8
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut mixed = state;
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (mixed ^ (mixed >> 31)) as u8
         })
         .collect()
 }

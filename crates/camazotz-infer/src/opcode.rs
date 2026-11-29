@@ -14,6 +14,10 @@ use crate::framing::confidence_from_count;
 /// Quantos bytes do início da mensagem são candidatos a opcode e a alvo de explicação.
 pub(crate) const MAX_OFFSET: usize = 32;
 
+/// Até onde o opcode é procurado: o tipo fica no cabeçalho fixo. Mais adiante, no corpus, só há texto de carga (nomes
+/// de DNS) cujos bytes "explicam" o tamanho por serem poucos valores repetidos, não por serem tipo.
+const OPCODE_REACH: usize = 12;
+
 /// Mínimo de mensagens do sentido para procurar um opcode: abaixo disso qualquer posição parece separar tipos.
 pub(crate) const MIN_MESSAGES: usize = 6;
 
@@ -25,7 +29,10 @@ const MIN_COVERAGE: f32 = 0.9;
 
 /// Um candidato vale como o melhor se o ganho dele chega a esta fração do ganho máximo; entre os que valem, fica o
 /// de menos valores (e o mais estreito).
-const NEAR_BEST: f32 = 0.9;
+const NEAR_BEST: f32 = 0.6;
+
+/// Fração mínima das mensagens em que `tamanho - valor` é constante para o byte valer como contador de tamanho.
+const LENGTH_LIKE_SHARE: f32 = 0.7;
 
 /// Máscara do nibble alto de um byte (o tipo vem ali em protocolos com bits de flag no nibble baixo).
 const HIGH_NIBBLE: u64 = 0xF0;
@@ -175,7 +182,7 @@ fn candidate_fields() -> impl Iterator<Item = OpcodeField> {
         (2, Endianness::Big, None),
         (2, Endianness::Little, None),
     ];
-    (0..MAX_OFFSET).flat_map(move |offset| {
+    (0..OPCODE_REACH).flat_map(move |offset| {
         shapes.into_iter().map(move |(width, endianness, mask)| OpcodeField {
             offset,
             width,
@@ -239,6 +246,33 @@ fn confidence_of(proposal: &Proposal, messages: usize) -> f32 {
     confidence
 }
 
+/// Posições (um byte) que se comportam como contador de tamanho do corpo: `tamanho - valor` é quase constante e o
+/// valor varia. Um contador explica o tamanho por construção, como o campo de tamanho do enquadramento, e não é tipo.
+fn length_like_positions(messages: &[&[u8]]) -> Vec<Range<usize>> {
+    (0..MAX_OFFSET)
+        .filter(|position| {
+            // delta (tamanho - valor) -> valores do byte que produzem esse delta, e quantas mensagens
+            let mut deltas: BTreeMap<i64, (BTreeSet<u8>, usize)> = BTreeMap::new();
+            let mut seen = 0usize;
+            for message in messages {
+                if let Some(byte) = message.get(*position) {
+                    seen += 1;
+                    let entry = deltas.entry(message.len() as i64 - i64::from(*byte)).or_default();
+                    entry.0.insert(*byte);
+                    entry.1 += 1;
+                }
+            }
+            // O delta dominante cobre quase tudo e passa por vários valores: um opcode que casa por acaso com o
+            // tamanho de dois tipos não vira contador.
+            deltas
+                .values()
+                .max_by_key(|(_, count)| *count)
+                .is_some_and(|(values, count)| values.len() > 2 && *count as f32 >= LENGTH_LIKE_SHARE * seen as f32)
+        })
+        .map(|position| position..position + 1)
+        .collect()
+}
+
 /// Procura o opcode de um conjunto de mensagens do mesmo sentido. `excluded` é a faixa do campo de tamanho do
 /// enquadramento, que explica o tamanho por construção e não é um tipo.
 pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Proposal> {
@@ -246,8 +280,9 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
         return None;
     }
     let targets = build_targets(messages);
+    let counters = length_like_positions(messages);
     let proposals: Vec<Proposal> = candidate_fields()
-        .filter(|field| !field.overlaps(excluded))
+        .filter(|field| !field.overlaps(excluded) && !counters.iter().any(|counter| field.overlaps(counter)))
         .filter_map(|field| evaluate(field, messages, &targets))
         .filter(|proposal| proposal.gain >= MIN_GAIN)
         .collect();
@@ -259,6 +294,7 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
     viable.sort_by_key(|proposal| {
         (
             proposal.groups.len(),
+            proposal.noise.len(),
             proposal.field.mask.is_some(),
             proposal.field.width,
             proposal.field.offset,
