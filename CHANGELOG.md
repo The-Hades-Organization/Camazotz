@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- New corpus protocol `jsonline` (generator `corpus/scripts/generate_jsonline.py`): a device that listens and speaks one JSON object per line, with 15 methods seen a few times each, an echoed id, errors and unsolicited notifications.
+
+### Fixed
+
+- In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

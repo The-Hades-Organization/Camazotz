@@ -366,3 +366,58 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
     proposal.confidence = confidence_of(&proposal, messages.len());
     Some(proposal)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mensagens em que o byte 8 vem de `byte_of` e o tamanho depende dele (o alvo que dá ganho de informação ao
+    /// candidato): sem o filtro de uniformidade, o byte cifrado passaria por opcode.
+    fn messages(count: usize, byte_of: impl Fn(usize) -> u8) -> Vec<Vec<u8>> {
+        (0..count)
+            .map(|n| {
+                let byte = byte_of(n);
+                let mut bytes = vec![0x20; 12 + usize::from(byte % 4) * 3];
+                bytes[8] = byte;
+                bytes
+            })
+            .collect()
+    }
+
+    fn refs(messages: &[Vec<u8>]) -> Vec<&[u8]> {
+        messages.iter().map(Vec::as_slice).collect()
+    }
+
+    #[test]
+    fn given_a_byte_spread_evenly_over_many_values_when_detecting_then_no_opcode_is_proposed() {
+        // Byte cifrado: 64 mensagens, 64 valores distintos, distribuição uniforme.
+        let encrypted = messages(64, |n| (n as u8).wrapping_mul(37).wrapping_add(11));
+
+        assert!(detect(&refs(&encrypted), &(0..0)).is_none());
+    }
+
+    #[test]
+    fn given_a_few_unequal_values_when_detecting_then_the_opcode_is_kept() {
+        let values = *b"AAABBC"; // 65, 66, 67: tamanhos 15, 18, 21
+        let typed = messages(60, |n| values[n % values.len()]);
+
+        let proposal = detect(&refs(&typed), &(0..0)).expect("an opcode");
+
+        assert_eq!(proposal.groups.len(), 3);
+    }
+
+    #[test]
+    fn given_a_distribution_when_measuring_uniformity_then_few_values_are_never_uniform() {
+        let field = OpcodeField {
+            offset: 8,
+            width: 1,
+            endianness: Endianness::Big,
+            mask: None,
+        };
+        let two_equal: BTreeMap<u64, usize> = [(1, 10), (2, 10)].into();
+        let spread: BTreeMap<u64, usize> = (0..32).map(|value| (value, 1)).collect();
+
+        assert!(!is_near_uniform(&field, &two_equal));
+        assert!(is_near_uniform(&field, &spread));
+    }
+}
