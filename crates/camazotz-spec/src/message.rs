@@ -25,6 +25,9 @@ pub struct Opcode {
     pub offset: usize,
     pub width: usize,
     pub endianness: Endianness,
+    /// Bits do campo que valem como tipo (o resto são flags); ausente quando o campo inteiro é o tipo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<u64>,
     pub value: u64,
 }
 

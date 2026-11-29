@@ -60,7 +60,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | Key | Values | Meaning |
 |---|---|---|
 | `id` | string | Unique in the file |
-| `opcode` | object, optional | `offset`, `width`, `endianness`, `value` of the field that identifies the type. Absent when the protocol has none |
+| `opcode` | object, optional | `offset`, `width`, `endianness`, optional `mask`, `value` of the field that identifies the type. `mask` selects the bits that carry the type (the rest are flags, for example `240` for the high nibble of a byte) and `value` is stored already masked; when `mask` is absent the whole field is the type. Absent when the protocol has none |
 | `direction` | `client_to_device`, `device_to_client` | |
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |

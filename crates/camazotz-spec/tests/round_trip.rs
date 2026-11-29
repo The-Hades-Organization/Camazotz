@@ -24,6 +24,7 @@ fn request() -> MessageType {
             offset: 0,
             width: 1,
             endianness: Endianness::Big,
+            mask: None,
             value: 0x10,
         }),
         direction: Direction::ClientToDevice,

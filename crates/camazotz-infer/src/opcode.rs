@@ -1,0 +1,313 @@
+//! Detector de opcode: a posição do cabeçalho cujo valor separa as mensagens em tipos.
+//!
+//! Um campo de tipo tem poucos valores frequentes e, sobretudo, *explica* outras propriedades das mensagens (o
+//! tamanho, bytes estáveis do cabeçalho). Um campo com poucos valores que não explica nada (um identificador de
+//! unidade, por exemplo) é descartado pelo ganho de informação, não pela cardinalidade.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use camazotz_spec::Endianness;
+
+use crate::framing::confidence_from_count;
+
+/// Quantos bytes do início da mensagem são candidatos a opcode e a alvo de explicação.
+pub(crate) const MAX_OFFSET: usize = 32;
+
+/// Até onde o opcode é procurado: o tipo fica no cabeçalho fixo. Mais adiante, no corpus, só há texto de carga (nomes
+/// de DNS) cujos bytes "explicam" o tamanho por serem poucos valores repetidos, não por serem tipo.
+const OPCODE_REACH: usize = 12;
+
+/// Mínimo de mensagens do sentido para procurar um opcode: abaixo disso qualquer posição parece separar tipos.
+pub(crate) const MIN_MESSAGES: usize = 6;
+
+/// Ganho mínimo de informação (0 a 1) para aceitar um candidato.
+pub(crate) const MIN_GAIN: f32 = 0.25;
+
+/// Fração mínima das mensagens cujo valor é um dos valores frequentes; o resto é ruído.
+const MIN_COVERAGE: f32 = 0.9;
+
+/// Um candidato vale como o melhor se o ganho dele chega a esta fração do ganho máximo; entre os que valem, fica o
+/// de menos valores (e o mais estreito).
+const NEAR_BEST: f32 = 0.6;
+
+/// Fração mínima das mensagens em que `tamanho - valor` é constante para o byte valer como contador de tamanho.
+const LENGTH_LIKE_SHARE: f32 = 0.7;
+
+/// Máscara do nibble alto de um byte (o tipo vem ali em protocolos com bits de flag no nibble baixo).
+const HIGH_NIBBLE: u64 = 0xF0;
+
+/// Onde está o opcode: `mask` ausente significa o valor inteiro do campo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpcodeField {
+    pub offset: usize,
+    pub width: usize,
+    pub endianness: Endianness,
+    pub mask: Option<u64>,
+}
+
+impl OpcodeField {
+    fn range(&self) -> Range<usize> {
+        self.offset..self.offset + self.width
+    }
+
+    fn overlaps(&self, other: &Range<usize>) -> bool {
+        self.range().start < other.end && other.start < self.range().end
+    }
+
+    /// Lê o valor (já com a máscara) ou `None` se a mensagem é curta demais.
+    pub(crate) fn read(&self, message: &[u8]) -> Option<u64> {
+        let bytes = message.get(self.range())?;
+        let raw = match self.endianness {
+            Endianness::Big => bytes.iter().fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)),
+            Endianness::Little => bytes.iter().rev().fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)),
+        };
+        Some(self.mask.map_or(raw, |mask| raw & mask))
+    }
+}
+
+/// O melhor candidato, com os grupos que ele forma. Os índices são posições na fatia recebida.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Proposal {
+    pub field: OpcodeField,
+    /// Quanto o campo explica das outras propriedades (0 a 1).
+    pub gain: f32,
+    /// Fração das mensagens com valor frequente.
+    pub coverage: f32,
+    pub groups: BTreeMap<u64, Vec<usize>>,
+    /// Mensagens sem o campo ou com valor raro.
+    pub noise: Vec<usize>,
+    /// Outras posições, sem sobreposição, que explicam quase tanto.
+    pub alternatives: Vec<OpcodeField>,
+    pub confidence: f32,
+}
+
+/// Uma propriedade que o opcode pode explicar: um byte estável do cabeçalho ou o tamanho da mensagem.
+struct Target {
+    span: Range<usize>,
+    values: Vec<Option<u32>>,
+}
+
+fn max_distinct(messages: usize) -> usize {
+    (messages / 4).max(4)
+}
+
+fn build_targets(messages: &[&[u8]]) -> Vec<Target> {
+    let limit = max_distinct(messages.len());
+    let mut targets = Vec::new();
+    for position in 0..MAX_OFFSET {
+        let values: Vec<Option<u32>> = messages
+            .iter()
+            .map(|message| message.get(position).map(|byte| u32::from(*byte)))
+            .collect();
+        push_if_stable(&mut targets, position..position + 1, values, messages.len(), limit);
+    }
+    let lengths: Vec<Option<u32>> = messages
+        .iter()
+        .map(|message| u32::try_from(message.len()).ok())
+        .collect();
+    // O tamanho tem mais valores distintos que um byte de cabeçalho (corpos variáveis) e é o sinal mais forte de tipo:
+    // aceita até metade das mensagens. A correção de amostra pequena na entropia segura o ganho espúrio.
+    push_if_stable(
+        &mut targets,
+        0..0,
+        lengths,
+        messages.len(),
+        (messages.len() / 2).max(limit),
+    );
+    targets
+}
+
+fn push_if_stable(targets: &mut Vec<Target>, span: Range<usize>, values: Vec<Option<u32>>, total: usize, limit: usize) {
+    let seen = values.iter().flatten().count();
+    let distinct: BTreeSet<u32> = values.iter().flatten().copied().collect();
+    if (seen as f32) >= MIN_COVERAGE * total as f32 && distinct.len() >= 2 && distinct.len() <= limit {
+        targets.push(Target { span, values });
+    }
+}
+
+/// Entropia de Shannon (bits) das contagens, com a correção de Miller-Madow para amostras pequenas.
+fn entropy(counts: impl Iterator<Item = usize> + Clone, total: usize) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let total = total as f64;
+    let plug_in: f64 = counts
+        .clone()
+        .filter(|count| *count > 0)
+        .map(|count| {
+            let probability = count as f64 / total;
+            -probability * probability.log2()
+        })
+        .sum();
+    let observed = counts.filter(|count| *count > 0).count();
+    plug_in + (observed.saturating_sub(1)) as f64 / (2.0 * total * std::f64::consts::LN_2)
+}
+
+/// Ganho de informação do candidato sobre o alvo: `1 - H(alvo | valor) / H(alvo)`, só nas mensagens de valor
+/// frequente. `None` se o alvo é constante nessas mensagens.
+fn information_gain(values: &[Option<u64>], frequent: &BTreeSet<u64>, target: &Target) -> Option<f32> {
+    let mut joint: BTreeMap<u64, BTreeMap<u32, usize>> = BTreeMap::new();
+    let mut marginal: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut total = 0usize;
+    for (value, observed) in values.iter().zip(&target.values) {
+        let (Some(value), Some(observed)) = (value, observed) else {
+            continue;
+        };
+        if !frequent.contains(value) {
+            continue;
+        }
+        *joint.entry(*value).or_default().entry(*observed).or_default() += 1;
+        *marginal.entry(*observed).or_default() += 1;
+        total += 1;
+    }
+    let target_entropy = entropy(marginal.values().copied(), total);
+    if marginal.len() < 2 || target_entropy <= f64::EPSILON {
+        return None;
+    }
+    let conditional: f64 = joint
+        .values()
+        .map(|row| {
+            let size: usize = row.values().sum();
+            size as f64 / total as f64 * entropy(row.values().copied(), size)
+        })
+        .sum();
+    Some((((target_entropy - conditional) / target_entropy).clamp(0.0, 1.0)) as f32)
+}
+
+fn candidate_fields() -> impl Iterator<Item = OpcodeField> {
+    let shapes = [
+        (1, Endianness::Big, None),
+        (1, Endianness::Big, Some(HIGH_NIBBLE)),
+        (2, Endianness::Big, None),
+        (2, Endianness::Little, None),
+    ];
+    (0..OPCODE_REACH).flat_map(move |offset| {
+        shapes.into_iter().map(move |(width, endianness, mask)| OpcodeField {
+            offset,
+            width,
+            endianness,
+            mask,
+        })
+    })
+}
+
+/// Avaliação de um candidato; `None` se ele não passa nos critérios de cardinalidade e cobertura.
+fn evaluate(field: OpcodeField, messages: &[&[u8]], targets: &[Target]) -> Option<Proposal> {
+    let values: Vec<Option<u64>> = messages.iter().map(|message| field.read(message)).collect();
+    let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+    for value in values.iter().flatten() {
+        *counts.entry(*value).or_default() += 1;
+    }
+    let frequent: BTreeSet<u64> = counts
+        .iter()
+        .filter(|(_, count)| **count >= 2)
+        .map(|(value, _)| *value)
+        .collect();
+    if frequent.len() < 2 || frequent.len() > max_distinct(messages.len()).min(64) {
+        return None;
+    }
+    let mut groups: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    let mut noise = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        match value {
+            Some(value) if frequent.contains(value) => groups.entry(*value).or_default().push(index),
+            _ => noise.push(index),
+        }
+    }
+    let coverage = 1.0 - noise.len() as f32 / messages.len() as f32;
+    if coverage < MIN_COVERAGE {
+        return None;
+    }
+    let gain = targets
+        .iter()
+        .filter(|target| !field.overlaps(&target.span))
+        .filter_map(|target| information_gain(&values, &frequent, target))
+        .fold(0.0f32, f32::max);
+    Some(Proposal {
+        field,
+        gain,
+        coverage,
+        groups,
+        noise,
+        alternatives: Vec::new(),
+        confidence: 0.0,
+    })
+}
+
+fn confidence_of(proposal: &Proposal, messages: usize) -> f32 {
+    let strength = ((proposal.gain - MIN_GAIN) / 0.5).clamp(0.0, 1.0);
+    let per_type = messages / proposal.groups.len().max(1);
+    let mut confidence = (0.5 + 0.5 * strength) * proposal.coverage * confidence_from_count(per_type);
+    if !proposal.alternatives.is_empty() {
+        // Outra posição explica quase tanto: a nota cai e a alternativa fica registrada.
+        confidence *= 0.85;
+    }
+    confidence
+}
+
+/// Posições (um byte) que se comportam como contador de tamanho do corpo: `tamanho - valor` é quase constante e o
+/// valor varia. Um contador explica o tamanho por construção, como o campo de tamanho do enquadramento, e não é tipo.
+fn length_like_positions(messages: &[&[u8]]) -> Vec<Range<usize>> {
+    (0..MAX_OFFSET)
+        .filter(|position| {
+            // delta (tamanho - valor) -> valores do byte que produzem esse delta, e quantas mensagens
+            let mut deltas: BTreeMap<i64, (BTreeSet<u8>, usize)> = BTreeMap::new();
+            let mut seen = 0usize;
+            for message in messages {
+                if let Some(byte) = message.get(*position) {
+                    seen += 1;
+                    let entry = deltas.entry(message.len() as i64 - i64::from(*byte)).or_default();
+                    entry.0.insert(*byte);
+                    entry.1 += 1;
+                }
+            }
+            // O delta dominante cobre quase tudo e passa por vários valores: um opcode que casa por acaso com o
+            // tamanho de dois tipos não vira contador.
+            deltas
+                .values()
+                .max_by_key(|(_, count)| *count)
+                .is_some_and(|(values, count)| values.len() > 2 && *count as f32 >= LENGTH_LIKE_SHARE * seen as f32)
+        })
+        .map(|position| position..position + 1)
+        .collect()
+}
+
+/// Procura o opcode de um conjunto de mensagens do mesmo sentido. `excluded` é a faixa do campo de tamanho do
+/// enquadramento, que explica o tamanho por construção e não é um tipo.
+pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Proposal> {
+    if messages.len() < MIN_MESSAGES {
+        return None;
+    }
+    let targets = build_targets(messages);
+    let counters = length_like_positions(messages);
+    let proposals: Vec<Proposal> = candidate_fields()
+        .filter(|field| !field.overlaps(excluded) && !counters.iter().any(|counter| field.overlaps(counter)))
+        .filter_map(|field| evaluate(field, messages, &targets))
+        .filter(|proposal| proposal.gain >= MIN_GAIN)
+        .collect();
+    let best_gain = proposals.iter().map(|proposal| proposal.gain).fold(0.0f32, f32::max);
+    let mut viable: Vec<&Proposal> = proposals
+        .iter()
+        .filter(|proposal| proposal.gain >= NEAR_BEST * best_gain)
+        .collect();
+    viable.sort_by_key(|proposal| {
+        (
+            proposal.groups.len(),
+            proposal.noise.len(),
+            proposal.field.mask.is_some(),
+            proposal.field.width,
+            proposal.field.offset,
+        )
+    });
+    let chosen = (*viable.first()?).clone();
+    let alternatives: Vec<OpcodeField> = viable
+        .iter()
+        .skip(1)
+        .filter(|other| !other.field.overlaps(&chosen.field.range()))
+        .map(|other| other.field)
+        .collect();
+    let mut proposal = Proposal { alternatives, ..chosen };
+    proposal.confidence = confidence_of(&proposal, messages.len());
+    Some(proposal)
+}
