@@ -15,8 +15,17 @@ const PUBLISH_FLAGS: [u8; 4] = [0x30, 0x31, 0x32, 0x33];
 const PUBLISH_ACK: u8 = 0x40;
 const EVENT: u8 = 0xE0;
 
-fn body(seed: u64) -> Vec<u8> {
-    (0..5).map(|i| ((seed * 31 + i * 17) % 251) as u8).collect()
+/// Corpo de tamanho próprio de cada tipo (o primeiro nibble do byte inicial): o opcode explica o tamanho da mensagem.
+fn message(first: u8, seed: u64) -> Vec<u8> {
+    let length = match first >> 4 {
+        0x1 => 9,
+        0x2 => 3,
+        0x3 => 6,
+        0x4 => 2,
+        _ => 12,
+    };
+    let body = (0..length).map(|i| ((seed * 31 + i * 17) % 251) as u8);
+    std::iter::once(first).chain(body).collect()
 }
 
 /// Um evento da conversa: (sessão, sentido, mensagem).
@@ -25,18 +34,18 @@ type Event = (u64, Direction, Vec<u8>);
 fn conversation() -> Vec<Event> {
     let mut events = Vec::new();
     for session in 0..SESSIONS {
-        events.push((session, Direction::ToDevice, [vec![CONNECT], body(session)].concat()));
-        events.push((session, Direction::FromDevice, [vec![CONNACK], body(session + 50)].concat()));
+        events.push((session, Direction::ToDevice, message(CONNECT, session)));
+        events.push((session, Direction::FromDevice, message(CONNACK, session + 50)));
         for round in 0..ROUNDS {
             let flags = PUBLISH_FLAGS[(round % 4) as usize];
             let seed = session * 100 + round;
-            events.push((session, Direction::ToDevice, [vec![flags], body(seed)].concat()));
+            events.push((session, Direction::ToDevice, message(flags, seed)));
             let acknowledged = flags & 0x02 != 0;
             if acknowledged {
-                events.push((session, Direction::FromDevice, [vec![PUBLISH_ACK], body(seed)].concat()));
+                events.push((session, Direction::FromDevice, message(PUBLISH_ACK, seed)));
             } else if round % 4 == 1 {
                 // Aviso espontâneo logo depois de uma publicação que ninguém confirma.
-                events.push((session, Direction::FromDevice, [vec![EVENT], body(seed + 7)].concat()));
+                events.push((session, Direction::FromDevice, message(EVENT, seed + 7)));
             }
         }
     }
@@ -93,7 +102,7 @@ fn spec_with_answered() -> Spec {
                 .expect("message of the flow")
         })
         .collect();
-    let fields = infer_fields(&flows, &analyses, &types);
+        let fields = infer_fields(&flows, &analyses, &types);
     let detections = detect_fields(&flows, &types, &fields);
     let protocol = Protocol {
         name: "synthetic-answered".to_string(),

@@ -14,10 +14,19 @@ use crate::opcode::OpcodeField;
 /// Mensagens de pedido que ganham resposta: o dispositivo fala depois do pedido e antes do pedido seguinte da mesma
 /// sessão. O pareamento por id cobre só parte dos casos (o mqtt só tem id no PUBLISH com QoS), então vale a janela
 /// entre pedidos na ordem real de chegada, que não depende de campo nenhum.
+///
+/// Só conta como resposta a mensagem de um tipo de resposta ligado a algum pedido: o aviso espontâneo que o
+/// dispositivo manda depois de uma publicação sem confirmação não a torna respondida. Uma resposta fecha o pedido
+/// pendente, e as mensagens seguintes (de qualquer tipo) já não o atribuem a ninguém.
 fn answered_requests(types: &TypeAnalysis, order: &[usize]) -> BTreeSet<usize> {
     let mut is_request = BTreeSet::new();
-    for kind in types.types.iter().filter(|kind| kind.role == MessageRole::Request) {
-        is_request.extend(kind.messages.iter().copied());
+    let mut is_response = BTreeSet::new();
+    for kind in &types.types {
+        match kind.role {
+            MessageRole::Request => is_request.extend(kind.messages.iter().copied()),
+            MessageRole::Response if kind.responds_to.is_some() => is_response.extend(kind.messages.iter().copied()),
+            MessageRole::Response => {}
+        }
     }
     let mut answered = BTreeSet::new();
     let mut pending: BTreeMap<_, usize> = BTreeMap::new();
@@ -25,8 +34,10 @@ fn answered_requests(types: &TypeAnalysis, order: &[usize]) -> BTreeSet<usize> {
         let session = types.messages[message].session;
         if is_request.contains(&message) {
             pending.insert(session, message);
-        } else if let Some(request) = pending.get(&session) {
-            answered.insert(*request);
+        } else if is_response.contains(&message)
+            && let Some(request) = pending.remove(&session)
+        {
+            answered.insert(request);
         }
     }
     answered
