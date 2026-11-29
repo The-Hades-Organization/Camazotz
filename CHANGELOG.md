@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `camazotz-infer` cuts a text token that glues a transaction id to the next token with no separator (an id followed by an endpoint in the request, by a serial in the response): when the digit run has the same width in every message of the direction, the id becomes its own field (counter in the request, echo in the response) and the rest keeps its shape (an endpoint stays volatile and echoed). A digit run of varying width, with nothing after it, shorter than three digits or in a token that never changes is left alone; the cut is decided over the whole direction, so a type seen once is cut like its siblings. The cut also covers an alphanumeric id: when the values of a token share a constant suffix of four bytes or more and differ only in a fixed-width alphanumeric head of five or more characters (or the mirror, a constant prefix and a fixed-width alphanumeric tail of four or more), the token is split there; a token of equal width with a date or time shape is not. A fixed-width alphanumeric field that grows in base-62 order (0-9, a-z, A-Z) within each session is volatile, so a type seen once inherits it.
+- `camazotz-infer` classifies a textual timestamp of an unambiguous format (`dd/mm/yyyy`, `hh:mm:ss`, ISO 8601) from a single message, so a type seen once no longer keeps the recorded date and time as constants, and a request with the current date and time is matched. A type seen once takes the classes of its siblings by token position (counted from the start up to the type key, from the end after it), not by the number of fields, so a layout with one token less still inherits.
+- `corpus/textrpc-real` now glues the id to the endpoint (request) and to the serial (response) and the handshake has a layout of its own (no scope token); the end-to-end test sends the handshake with a new endpoint, id and the current date and time. The id is six alphanumeric characters (a constant prefix and a two-character base-62 counter), glued in the request to a constant server endpoint, with the client endpoint in a token of its own; in the response it is glued to a serial that ends in a digit.
+
 ## [0.1.2]
 
 ### Added

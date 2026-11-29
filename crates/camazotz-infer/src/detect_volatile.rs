@@ -114,6 +114,58 @@ pub(crate) fn detect_endpoint(field: &FieldSamples<'_>) -> Option<Candidate> {
     None
 }
 
+/// Posição de um caractere na ordem de contagem alfanumérica: 0-9, depois a-z, depois A-Z (base 62).
+fn base62_rank(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'z' => Some(byte - b'a' + 10),
+        b'A'..=b'Z' => Some(byte - b'A' + 36),
+        _ => None,
+    }
+}
+
+/// Menor largura de um contador alfanumérico (abaixo disso um token curto cresceria por acaso).
+const MIN_ALNUM_COUNTER_WIDTH: usize = 5;
+
+/// Mínimo de amostras para um contador alfanumérico.
+const MIN_ALNUM_COUNTER_SAMPLES: usize = 4;
+
+/// Contador alfanumérico de largura fixa (um id de transação em base 62): todo valor é maior que o anterior na ordem
+/// 0-9, a-z, A-Z, dentro de cada sessão, e há ao menos uma letra (um contador só de dígitos é de outro detector). O
+/// valor não se recalcula pela mensagem anterior, então a classe é volátil e leva só a evidência.
+pub(crate) fn detect_alnum_counter(field: &FieldSamples<'_>) -> Option<Candidate> {
+    if field.variable
+        || field.width < MIN_ALNUM_COUNTER_WIDTH
+        || field.samples.len() < MIN_ALNUM_COUNTER_SAMPLES
+        || field.samples.iter().any(|sample| sample.bytes.len() != field.width)
+    {
+        return None;
+    }
+    let mut by_session: BTreeMap<SessionId, Vec<Vec<u8>>> = BTreeMap::new();
+    for sample in &field.samples {
+        let ranks: Option<Vec<u8>> = sample.bytes.iter().copied().map(base62_rank).collect();
+        by_session.entry(sample.session).or_default().push(ranks?);
+    }
+    let has_letter = field
+        .samples
+        .iter()
+        .any(|sample| sample.bytes.iter().any(u8::is_ascii_alphabetic));
+    let increasing = by_session
+        .values()
+        .all(|sequence| sequence.windows(2).all(|pair| pair[0] < pair[1]));
+    (has_letter && increasing).then(|| Candidate {
+        semantics: SemanticClass::Volatile,
+        confidence: confidence_from_count(field.samples.len()),
+        evidence: vec![format!(
+            "alphanumeric counter: {} fixed-width value(s) growing in base-62 order within each session",
+            field.samples.len()
+        )],
+        messages: field.evidence_messages(),
+        rule: None,
+        weak: false,
+    })
+}
+
 pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
     if !field.samples.iter().all(|sample| is_text(sample.bytes)) {
         return None;
@@ -235,5 +287,35 @@ mod tests {
         let bytes = vec![vec![0x01, 0x02], vec![0x01, 0x02], vec![0x03, 0x04], vec![0x03, 0x04]];
         let field = build(&bytes, &[8; 4], &[1, 1, 2, 2], Endianness::Big);
         assert!(detect(&field).is_none());
+    }
+
+    fn alnum_in(items: &[&str], sessions: &[u64]) -> Option<Candidate> {
+        let bytes: Vec<Vec<u8>> = items.iter().map(|item| item.as_bytes().to_vec()).collect();
+        let lens = vec![30; bytes.len()];
+        detect_alnum_counter(&build(&bytes, &lens, sessions, Endianness::Big))
+    }
+
+    #[test]
+    fn given_a_base62_counter_growing_within_the_session_then_the_field_is_volatile() {
+        let items = ["770402", "77040p", "77040Q", "77041c", "77041w", "77042a"];
+        let found = alnum_in(&items, &[1; 6]).expect("volatile");
+        assert_eq!(found.semantics, SemanticClass::Volatile);
+    }
+
+    #[test]
+    fn given_alphanumeric_values_that_do_not_grow_then_they_are_not_a_counter() {
+        let items = ["770402", "77040p", "77040a", "77041c", "77041w", "77042a"];
+        assert!(alnum_in(&items, &[1; 6]).is_none());
+    }
+
+    #[test]
+    fn given_a_decimal_sequence_then_the_alphanumeric_counter_does_not_apply() {
+        let items = ["770402", "770403", "770404", "770405", "770406", "770407"];
+        assert!(alnum_in(&items, &[1; 6]).is_none());
+    }
+
+    #[test]
+    fn given_too_few_values_then_the_alphanumeric_counter_does_not_apply() {
+        assert!(alnum_in(&["77040a", "77040b", "77040c"], &[1; 3]).is_none());
     }
 }

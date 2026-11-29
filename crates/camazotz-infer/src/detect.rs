@@ -260,6 +260,7 @@ pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
         detect_constant::detect(samples),
         detect_size::detect(samples),
         detect_counter::detect(samples),
+        detect_volatile::detect_alnum_counter(samples),
         detect_volatile::detect(samples),
         detect_string::detect(samples),
         detect_enumeration::detect(samples),

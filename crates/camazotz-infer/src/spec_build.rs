@@ -3,9 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
-use camazotz_spec::{
-    Confidence, Initiative, InitiativeBasis, MessageRole, MessageType, Protocol, SemanticClass, Spec, SpecError,
-};
+use camazotz_spec::{Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError};
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
@@ -114,7 +112,7 @@ pub fn build_spec(
         }
         spec.messages.push(message);
     }
-    inherit_single_occurrence_classes(&mut spec, types)?;
+    inherit_single_occurrence_classes(&mut spec, types, fields)?;
     spec.validate()?;
     Ok(spec)
 }
@@ -134,12 +132,13 @@ fn is_dynamic(class: &SemanticClass) -> bool {
     )
 }
 
-/// Tipo irmão que empresta as classes: mesmo sentido e mesma chave, com mais de uma mensagem e o mesmo número de
-/// campos (cabeçalho comum). Vence o que tem mais mensagens.
-fn donor_of<'a>(spec: &'a Spec, types: &TypeAnalysis, index: usize) -> Option<&'a MessageType> {
+/// Tipo irmão que empresta as classes: mesmo sentido e mesma chave, com mais de uma mensagem. Entre os de texto vence o
+/// de mesmo número de tokens (mesmo layout), depois o que tem mais mensagens; os de fora de texto precisam do mesmo
+/// número de campos (cabeçalho comum).
+fn donor_of(spec: &Spec, types: &TypeAnalysis, fields: &FieldAnalysis, index: usize) -> Option<usize> {
     let own = &types.types[index];
     let key = own.type_key.as_ref()?;
-    let fields = spec.messages[index].fields.len();
+    let own_fields = &fields.types[index];
     types
         .types
         .iter()
@@ -152,26 +151,59 @@ fn donor_of<'a>(spec: &'a Spec, types: &TypeAnalysis, index: usize) -> Option<&'
                     .type_key
                     .as_ref()
                     .is_some_and(|other_key| (other_key.index, other_key.separator) == (key.index, key.separator))
-                && spec.messages[*other].fields.len() == fields
+                && ((own_fields.is_text() && fields.types[*other].is_text())
+                    || spec.messages[*other].fields.len() == spec.messages[index].fields.len())
         })
-        .max_by_key(|(_, kind)| kind.messages.len())
-        .map(|(other, _)| &spec.messages[other])
+        .max_by_key(|(other, kind)| {
+            (
+                fields.types[*other].raw_tokens() == own_fields.raw_tokens(),
+                kind.messages.len(),
+            )
+        })
+        .map(|(other, _)| other)
+}
+
+/// O campo do doador que está na mesma posição que o campo `position` do tipo: pelo token (do começo até a chave, do
+/// fim depois dela) nos tipos de texto, e pela posição nos demais.
+fn donor_field_of(
+    fields: &FieldAnalysis,
+    index: usize,
+    donor: usize,
+    key_token: usize,
+    position: usize,
+) -> Option<usize> {
+    let (own, other) = (&fields.types[index], &fields.types[donor]);
+    if !own.is_text() || !other.is_text() {
+        return Some(position);
+    }
+    let anchor = own.token_anchor(position, key_token)?;
+    (0..other.fields.len()).find(|candidate| other.token_anchor(*candidate, key_token) == Some(anchor))
 }
 
 /// Tipo visto uma vez não dá amostra para inferir regra: os campos dinâmicos herdam a classe da mesma posição nos
-/// tipos com a mesma chave, e o resto fica constante, com confiança baixa.
-fn inherit_single_occurrence_classes(spec: &mut Spec, types: &TypeAnalysis) -> Result<(), SpecError> {
+/// tipos com a mesma chave, e o resto fica constante, com confiança baixa. Em texto a posição é a do token em relação
+/// à chave, e não o número de campos: o tipo visto uma vez pode ter outro layout que os irmãos (um token opcional a
+/// menos).
+fn inherit_single_occurrence_classes(
+    spec: &mut Spec,
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+) -> Result<(), SpecError> {
     for (index, kind) in types.types.iter().enumerate() {
-        if kind.messages.len() != 1 || kind.type_key.is_none() {
+        let Some(key) = kind.type_key.as_ref().filter(|_| kind.messages.len() == 1) else {
             continue;
-        }
-        let donor = donor_of(spec, types, index).cloned();
-        for (position, field) in spec.messages[index].fields.iter_mut().enumerate() {
-            let inherited = donor
-                .as_ref()
-                .and_then(|donor| donor.fields.get(position))
-                .filter(|donor_field| is_dynamic(&donor_field.semantics));
-            let confidence = match inherited {
+        };
+        let donor = donor_of(spec, types, fields, index);
+        let donor_message = donor.map(|donor| spec.messages[donor].clone());
+        for position in 0..spec.messages[index].fields.len() {
+            let inherited = donor.zip(donor_message.as_ref()).and_then(|(donor, message)| {
+                let matched = donor_field_of(fields, index, donor, key.index, position)?;
+                message.fields.get(matched).filter(|field| is_dynamic(&field.semantics))
+            });
+            let field = &mut spec.messages[index].fields[position];
+            // Um campo já classificado por forma (timestamp, endpoint) com uma amostra só não troca de classe.
+            let by_shape = matches!(field.semantics, SemanticClass::Timestamp | SemanticClass::Volatile);
+            let confidence = match inherited.filter(|_| !by_shape) {
                 Some(donor_field) => {
                     field.semantics = donor_field.semantics.clone();
                     field.rule = donor_field.rule;

@@ -566,8 +566,12 @@ def generate_textrpc(rng, sessions=8, pairs_per_session=19):
 # do tamanho decimal (que então não fica em offset fixo); os corpos vão de dezenas de bytes a ~10 KB; o primeiro pedido
 # de cada sessão é um handshake de caminho próprio; e o arquivo é uma gravação do relay (blocos de leitura de até
 # ~1,4 KB), não um pcap. Tudo fictício e gerado localmente.
-#   pedido:   0x01 | id | 0 | endereço | 0 | REQ | 0 | caminho | 0 | [extra | 0] | tamanho | 0 | corpo | 0 | data | 0 | hora | 0x04
-#   resposta: 0x01 | id | 0 | serial | 0 | endereço | 0 | RSP | 0 | caminho | 0 | [extra | 0] | tamanho | 0 | corpo | ...
+# O id de transação vem colado ao token seguinte, sem separador: ao endereço do servidor (constante) no pedido e ao
+# serial (alfanumérico, termina em dígito) na resposta; o endereço do cliente vai em token separado. O id são 6
+# caracteres alfanuméricos: 4 constantes na sessão e um contador de 2 em base 62 (ordem 0-9, a-z, A-Z). O
+# handshake tem outro layout que os demais recursos (sem o token de escopo nem o extra) e aparece uma vez por sessão.
+#   pedido:   0x01 | id+endereço do servidor | 0 | endereço do cliente | 0 | REQ | 0 | caminho | 0 | [escopo | 0] | [extra | 0] | tamanho | 0 | corpo | 0 | data | 0 | hora | 0x04
+#   resposta: 0x01 | id+serial | 0 | endereço | 0 | RSP | 0 | caminho | 0 | [escopo | 0] | [extra | 0] | tamanho | 0 | corpo | ...
 
 REAL_PORT = 7401
 REAL_RELAY_MAGIC = b"CMZRELAY"
@@ -579,7 +583,16 @@ REAL_CHUNK_MIN = 900
 REAL_BURST_RATE = 0.25  # fração dos pedidos enviados em rajada (sem esperar a resposta), que junta mensagens no fluxo
 REAL_ERROR_RATE = 0.05
 REAL_HANDSHAKE = "/Session/Hello"
-REAL_SERIAL = "SIM7K2Q9X4"
+REAL_SCOPE = "api"  # token constante antes do extra em todo recurso, menos no handshake
+REAL_SERIAL = "SIM7K2Q9Z3"  # alfanumérico, termina em dígito
+REAL_SERVER_ENDPOINT = "::ffff:198.51.100.7:40000"  # endereço do servidor, constante, colado ao id no pedido
+REAL_ID_PREFIX = "770"  # o id são 6 caracteres: prefixo constante de 4 (este + o dígito da sessão) e contador de 2 em base 62
+REAL_BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def real_transaction_id(session, count):
+    """Id alfanumérico de largura fixa: prefixo da sessão e contador de 2 caracteres em base 62 (0-9, a-z, A-Z)."""
+    return f"{REAL_ID_PREFIX}{session}{REAL_BASE62[count // 62 % 62]}{REAL_BASE62[count % 62]}"
 REAL_BASE_TIME_NS = 1_700_000_000_000_000_000
 REAL_BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
 # (caminho, token extra antes do tamanho: None = ausente, "" = vazio, "0" = um dígito, endereço ::ffff:, corpo da resposta min-max)
@@ -640,17 +653,21 @@ def real_message(role, ident, serial, endpoint, resource, body, when):
         msg.raw(f"sep[{sep_count}]", TEXTRPC_SEP, "constant")
 
     msg.raw("start", TEXTRPC_START, "constant")
-    msg.ascii("transaction_id", f"{ident:0{TEXTRPC_ID_DIGITS}d}", "counter" if role == "REQ" else "echo")
-    sep()
+    msg.ascii("transaction_id", ident, "counter" if role == "REQ" else "echo")
     if role == "RSP":
-        msg.ascii("device_serial", serial, "string")
-        sep()
+        msg.ascii("device_serial", serial, "constant")
+    else:
+        msg.ascii("server_endpoint", REAL_SERVER_ENDPOINT, "constant")
+    sep()
     msg.ascii("client_endpoint", endpoint, "string" if role == "REQ" else "echo")
     sep()
     msg.ascii("role", role, "constant")
     sep()
     msg.ascii("path", path, "constant")
     sep()
+    if path != REAL_HANDSHAKE:
+        msg.ascii("scope", REAL_SCOPE, "constant")
+        sep()
     if extra is not None:
         msg.ascii("extra", extra, "constant")
         sep()
@@ -714,9 +731,10 @@ def generate_textrpc_real_file(name, sessions, requests_per_session):
     """Uma gravação: cada sessão começa pelo handshake e pede os recursos, às vezes em rajada de 2 ou 3 pedidos."""
     rng = random.Random(f"{SEED}-textrpc-real-{name}")
     recording = RelayRecording(name, rng)
-    handshake = (REAL_HANDSHAKE, "0", False, (60, 120))
-    ident, seconds = 0, 0
+    handshake = (REAL_HANDSHAKE, None, False, (60, 120))
+    seconds = 0
     for session in range(1, sessions + 1):
+        count = 0
         port = rng.randrange(40000, 60000)
         client = ".".join(str(b) for b in CLIENT_IP)
         queue = [handshake]
@@ -730,7 +748,8 @@ def generate_textrpc_real_file(name, sessions, requests_per_session):
             batch, queue = queue[:burst], queue[burst:]
             requests, responses = [], []
             for resource in batch:
-                ident += 1
+                count += 1
+                ident = real_transaction_id(session, count + 1)
                 seconds += rng.randrange(1, 6)
                 path, _, mapped, size_range = resource
                 endpoint = f"::ffff:{client}:{port}" if mapped else f"{client}:{port}"

@@ -184,3 +184,93 @@ fn given_no_stable_key_when_values_occur_once_then_rare_messages_do_not_become_t
         analysis.types
     );
 }
+
+/// Como `message`, com um token de escopo depois do caminho; o handshake não o tem. O id vem colado ao endereço no
+/// pedido e ao serial na resposta, sem separador.
+fn laid_out(id: usize, glued: &str, tail: &str, path: &str, scoped: bool) -> Vec<u8> {
+    let body = format!("{{\"n\":{id:06}}}");
+    let scope = if scoped { "api\x00" } else { "" };
+    format!(
+        "\x01{id:06}{glued}\x00{tail}{path}\x00{scope}{:05}\x00{body}\x0014/03/2026\x0010:{:02}:{:02}\x04",
+        body.len(),
+        id * 7 / 60 % 60,
+        id * 7 % 60
+    )
+    .into_bytes()
+}
+
+fn glued_session(paths: &[String]) -> Vec<Flow> {
+    let scoped = |path: &String| path != HANDSHAKE;
+    let requests: Vec<Vec<u8>> = paths
+        .iter()
+        .enumerate()
+        .map(|(n, path)| laid_out(n + 1, "10.0.0.7:40001", "REQ\x00", path, scoped(path)))
+        .collect();
+    let responses: Vec<Vec<u8>> = paths
+        .iter()
+        .enumerate()
+        .map(|(n, path)| laid_out(n + 1, "SER0001X\x0010.0.0.7:40001", "RSP\x00", path, scoped(path)))
+        .collect();
+    let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+    let responses: Vec<&[u8]> = responses.iter().map(Vec::as_slice).collect();
+    vec![
+        Flow::datagrams(SessionId(0), Direction::ToDevice, &requests),
+        Flow::datagrams(SessionId(0), Direction::FromDevice, &responses),
+    ]
+}
+
+fn class_at(spec: &Spec, id: &str, offset: usize) -> (&'static str, Option<camazotz_spec::FieldRule>) {
+    let message = spec.messages.iter().find(|message| message.id == id).expect("tipo");
+    let field = message
+        .fields
+        .iter()
+        .find(|field| field.offset == offset)
+        .unwrap_or_else(|| panic!("sem campo em {offset}: {:?}", message.fields));
+    (camazotz_infer::class_name(&field.semantics), field.rule)
+}
+
+#[test]
+fn given_a_glued_id_and_a_handshake_with_another_layout_when_building_the_spec_then_the_id_is_split_and_echoed() {
+    let spec = spec_of(&glued_session(&stable_session()));
+
+    // Pedido: byte de início, id (6 dígitos), endereço colado ao id.
+    let request = format!("to_device.key_{HANDSHAKE}");
+    assert_eq!(class_at(&spec, &request, 1).0, "counter");
+    assert_eq!(class_at(&spec, &request, 7).0, "volatile");
+    // Resposta: id, serial colado ao id, endereço depois do separador.
+    let response = format!("from_device.key_{HANDSHAKE}");
+    assert_eq!(class_at(&spec, &response, 1).0, "echo");
+    assert_eq!(
+        class_at(&spec, &response, 16).0,
+        "echo",
+        "o endereço da resposta repete o do pedido"
+    );
+}
+
+#[test]
+fn given_a_type_seen_once_with_fewer_tokens_than_its_siblings_when_building_the_spec_then_it_is_matched_by_token() {
+    let spec = spec_of(&glued_session(&stable_session()));
+
+    // O handshake não tem o token de escopo: data e hora ficam em outro número de campos, mas com a mesma classe.
+    let handshake = spec
+        .messages
+        .iter()
+        .find(|message| message.id == format!("from_device.key_{HANDSHAKE}"))
+        .expect("handshake");
+    let sibling = spec
+        .messages
+        .iter()
+        .find(|message| message.id == format!("from_device.key_{}", COMMON[0]))
+        .expect("irmão");
+    assert!(handshake.fields.len() < sibling.fields.len());
+    let tail = |kind: &camazotz_spec::MessageType| -> Vec<&'static str> {
+        kind.fields
+            .iter()
+            .rev()
+            .take(5)
+            .map(|field| camazotz_infer::class_name(&field.semantics))
+            .collect()
+    };
+    assert_eq!(tail(handshake), tail(sibling));
+    assert_eq!(tail(handshake)[0..3], ["constant", "timestamp", "constant"]);
+}

@@ -17,7 +17,10 @@
 //! Limite conhecido: uma região variável só é vista onde alguma mensagem tem lacuna, então os bytes dela que
 //! existem em todas as mensagens (a parte comum a todas) ficam como campos de tamanho fixo.
 
+use std::collections::HashMap;
 use std::ops::Range;
+
+use camazotz_capture::Direction;
 
 use camazotz_spec::{Confidence, Field, MessageType, SemanticClass};
 
@@ -93,6 +96,15 @@ pub struct InferredField {
     pub delimiter: Option<u8>,
 }
 
+/// Onde um campo de texto fica em relação ao cabeçalho, para casar campos de tipos de layout diferente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenAnchor {
+    /// Índice do token e parte, contados do começo.
+    FromStart(usize, usize),
+    /// Distância do token ao fim e parte.
+    FromEnd(usize, usize),
+}
+
 /// Os campos de um tipo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeFields {
@@ -105,9 +117,37 @@ pub struct TypeFields {
     pub aligned: bool,
     /// Onde cada campo começa em cada mensagem: `starts[i][f]` é o início do campo `f` na mensagem `members[i]`.
     starts: Vec<Vec<usize>>,
+    /// Só em tipo texto: o token de origem de cada campo (`(token, parte)`, ver `fields_text`); `None` nas peças que
+    /// não são token. Vazio fora de tipo texto.
+    origins: Vec<Option<(usize, usize)>>,
+    /// Só em tipo texto: quantos tokens a mensagem tinha antes de cortar os colados.
+    raw_tokens: usize,
 }
 
 impl TypeFields {
+    /// Posição do campo `field` relativa ao cabeçalho: a de baixo para cima nos campos depois do token `key_token`
+    /// (o número de tokens que faltam até o fim, e a parte), e `None` quando o campo não é token ou o tipo não é
+    /// texto. O campo do cabeçalho (até `key_token`, inclusive) vem pelo índice do token; o resto, pela distância ao
+    /// fim da mensagem, que não depende de quantos tokens opcionais há no meio.
+    pub(crate) fn token_anchor(&self, field: usize, key_token: usize) -> Option<TokenAnchor> {
+        let (token, part) = (*self.origins.get(field)?)?;
+        Some(if token <= key_token {
+            TokenAnchor::FromStart(token, part)
+        } else {
+            TokenAnchor::FromEnd(self.raw_tokens - token, part)
+        })
+    }
+
+    /// Quantos tokens o tipo de texto tinha antes de cortar os colados.
+    pub(crate) fn raw_tokens(&self) -> usize {
+        self.raw_tokens
+    }
+
+    /// O tipo foi dividido em tokens de texto.
+    pub(crate) fn is_text(&self) -> bool {
+        !self.origins.is_empty()
+    }
+
     /// Início de cada campo na mensagem `message` (índice de mensagem), ou `None` se ela não foi analisada.
     pub fn starts(&self, message: usize) -> Option<&[usize]> {
         let position = self.members.iter().position(|member| *member == message)?;
@@ -560,12 +600,14 @@ fn infer_text_type(kind: &InferredType, layout: TextLayout, message_count: usize
         members: kind.messages.clone(),
         aligned: true,
         starts: layout.starts,
+        origins: layout.pieces.iter().map(|piece| piece.origin).collect(),
+        raw_tokens: layout.raw_token_count,
     }
 }
 
-fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFields {
+fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing, glue: &fields_text::Glue) -> TypeFields {
     if kind.opcode.is_none()
-        && let Some(layout) = fields_text::tokenize(bytes)
+        && let Some(layout) = fields_text::tokenize_with_glue(bytes, glue)
     {
         return infer_text_type(kind, layout, bytes.len());
     }
@@ -689,13 +731,33 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFi
         members: kind.messages.clone(),
         aligned: sizes_differ,
         starts,
+        origins: Vec::new(),
+        raw_tokens: 0,
     }
+}
+
+/// Onde cortar tokens colados, por sentido: calculado sobre as mensagens de todos os tipos do sentido (sem opcode), para
+/// que um tipo visto uma vez corte como os irmãos.
+fn glue_by_direction(flows: &[Flow], types: &TypeAnalysis) -> HashMap<Direction, fields_text::Glue> {
+    let mut by_direction: HashMap<Direction, Vec<&[u8]>> = HashMap::new();
+    for kind in types.types.iter().filter(|kind| kind.opcode.is_none()) {
+        let messages = by_direction.entry(kind.direction).or_default();
+        for index in kind.messages.iter().take(align::MAX_ALIGN_MESSAGES) {
+            let message = &types.messages[*index];
+            messages.push(&flows[message.flow].data[message.range.clone()]);
+        }
+    }
+    by_direction
+        .into_iter()
+        .map(|(direction, messages)| (direction, fields_text::glue_of(&messages)))
+        .collect()
 }
 
 /// Infere os campos de cada tipo. `analyses[i]` é a análise de `flows[i]`; `types` vem de `infer_types` sobre os
 /// mesmos fluxos.
 pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnalysis) -> FieldAnalysis {
     let mut result = FieldAnalysis::default();
+    let glues = glue_by_direction(flows, types);
     for kind in &types.types {
         let Some(first) = kind.messages.first() else {
             // Mantém a ordem de `TypeAnalysis::types`: tipo sem mensagens sai sem campos.
@@ -705,6 +767,8 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
                 members: Vec::new(),
                 aligned: false,
                 starts: Vec::new(),
+                origins: Vec::new(),
+                raw_tokens: 0,
             });
             continue;
         };
@@ -735,7 +799,8 @@ pub fn infer_fields(flows: &[Flow], analyses: &[FlowAnalysis], types: &TypeAnaly
         }
         let mut analysed = kind.clone();
         analysed.messages = capped.to_vec();
-        let mut fields = infer_type(&analysed, &bytes, framing);
+        let glue = glues.get(&kind.direction).cloned().unwrap_or_default();
+        let mut fields = infer_type(&analysed, &bytes, framing, &glue);
         if capped.len() == 1 {
             for field in &mut fields.fields {
                 field

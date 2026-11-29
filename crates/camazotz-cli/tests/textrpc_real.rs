@@ -217,8 +217,26 @@ fn token_from_end(message: &[u8], back: usize) -> String {
         .to_string()
 }
 
+/// O caminho de um pedido: o id vem colado ao endereço do servidor no primeiro token; depois vêm o endereço do
+/// cliente, o papel e o caminho.
 fn path_of(message: &[u8]) -> String {
     token(message, 3)
+}
+
+/// Caracteres do id de transação (alfanumérico), colado ao que vem depois no primeiro token.
+const ID_CHARS: usize = 6;
+
+/// Ordem dos dígitos do contador do id: 0-9, a-z, A-Z.
+const BASE62: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/// O id de transação de um pedido (os 6 caracteres depois do byte de início).
+fn id_of(request: &[u8]) -> String {
+    token(request, 0)[1..=ID_CHARS].to_string()
+}
+
+/// O endereço:porta do cliente num pedido: o segundo token.
+fn endpoint_of(request: &[u8]) -> String {
+    token(request, 1)
 }
 
 /// Endereço:porta de cliente novo, na forma e na largura do gravado: o último dígito do host e os dígitos da porta,
@@ -239,11 +257,13 @@ fn other_endpoint(recorded: &[u8]) -> Vec<u8> {
     endpoint
 }
 
-/// O pedido gravado com um id de transação novo, na mesma largura, e com um endereço:porta de cliente novo: a
-/// gravação tem uma sessão só, e mesmo assim o endereço do cliente não pode entrar no casamento.
+/// O pedido gravado com um id de transação novo (outro prefixo, outro contador em base 62, mesma largura) colado ao
+/// endereço do servidor, e com um endereço:porta de cliente novo: a gravação tem uma sessão só, e mesmo assim o
+/// endereço do cliente não pode entrar no casamento.
 fn renewed(request: &[u8], serial: usize) -> Vec<u8> {
     let mut parts: Vec<Vec<u8>> = request.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect();
-    parts[0] = [&[0x01][..], format!("{:06}", 500 + serial).as_bytes()].concat();
+    let id = [b"7799", &[BASE62[serial / 62 % 62], BASE62[serial % 62]][..]].concat();
+    parts[0] = [&[0x01][..], &id, &parts[0][1 + ID_CHARS..]].concat();
     parts[1] = other_endpoint(&parts[1]);
     parts.join(&0)
 }
@@ -350,19 +370,20 @@ fn simulator_dials_stays_quiet_then_answers_the_handshake_and_every_resource() {
             .expect("clock after the epoch");
 
         let name = path_of(request);
+        // Pedido: id+endereço; resposta: id+serial, endereço, papel, caminho.
         assert_eq!(
-            token(&response, 0)[1..],
-            token(&sent, 0)[1..],
+            token(&response, 0)[1..=ID_CHARS],
+            id_of(&sent),
             "{name}: the id is echoed"
         );
         assert_eq!(
-            token(&response, 2),
-            token(&sent, 1),
+            token(&response, 1),
+            endpoint_of(&sent),
             "{name}: the client endpoint is echoed"
         );
-        assert_eq!(token(&response, 3), "RSP", "{name}: it is a response");
+        assert_eq!(token(&response, 2), "RSP", "{name}: it is a response");
         assert_eq!(
-            token(&response, 4),
+            token(&response, 3),
             name,
             "{name}: the response is of the asked resource"
         );
