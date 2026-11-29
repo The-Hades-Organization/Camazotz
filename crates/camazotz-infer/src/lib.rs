@@ -7,6 +7,7 @@
 //! [`infer_types`] agrupa as mensagens em tipos, acha o campo de opcode, registra o sentido e pareia pedidos com
 //! respostas. [`infer_fields`] alinha as mensagens de cada tipo, divide em campos e infere largura e ordem dos bytes.
 //! Cada decisão leva nota de confiança e evidência. Classes semânticas ficam para a etapa de detectores.
+//! [`infer_states`] infere a máquina de estados da conversa por k-tails sobre as sessões.
 
 mod align;
 mod analyze;
@@ -30,6 +31,8 @@ mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
+mod fsm;
+mod ktails;
 mod length_prefix;
 mod message_types;
 mod opcode;
@@ -50,9 +53,10 @@ pub use framing::{
     AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
-pub use spec_build::{build_spec, infer_spec};
+pub use spec_build::{build_spec, build_spec_with_states, infer_spec};

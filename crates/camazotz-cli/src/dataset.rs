@@ -40,6 +40,8 @@ pub struct Dataset {
     pub role: DeviceRole,
     /// Mensagens na ordem de chegada, os dois sentidos juntos.
     pub timeline: Vec<Observed>,
+    /// Índice (na ordem fluxo por fluxo de `camazotz-infer`) de cada mensagem, na ordem de chegada global.
+    pub arrival_order: Vec<usize>,
     /// Contagens da leitura de pacotes; só existe para `pcap`/`pcapng`.
     pub stats: Option<Stats>,
     /// Porta do lado servidor da primeira sessão, quando a captura a mostra.
@@ -135,6 +137,7 @@ impl Dataset {
             analyses: Vec::new(),
             role,
             timeline,
+            arrival_order: Vec::new(),
             stats: None,
             service_port: None,
         })
@@ -155,12 +158,13 @@ impl Dataset {
             )));
         }
         let analyses = analyze(&flows);
-        let timeline = timeline(&flows, &analyses, arrivals);
+        let (timeline, arrival_order) = timeline(&flows, &analyses, arrivals);
         Ok(Self {
             flows,
             analyses,
             role,
             timeline,
+            arrival_order,
             stats,
             service_port,
         })
@@ -277,8 +281,10 @@ impl Arrivals {
     }
 }
 
-fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> Vec<Observed> {
-    let mut entries: Vec<(usize, usize, usize, Range<usize>)> = Vec::new();
+fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (Vec<Observed>, Vec<usize>) {
+    // (sequência, fluxo, início, faixa, índice na ordem fluxo por fluxo)
+    let mut entries: Vec<(usize, usize, usize, Range<usize>, usize)> = Vec::new();
+    let mut flow_order = 0;
     for (index, analysis) in analyses.iter().enumerate() {
         for range in &analysis.messages {
             entries.push((
@@ -286,15 +292,19 @@ fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> V
                 index,
                 range.start,
                 range.clone(),
+                flow_order,
             ));
+            flow_order += 1;
         }
     }
-    entries.sort_by_key(|(sequence, flow, start, _)| (*sequence, *flow, *start));
-    entries
+    entries.sort_by_key(|(sequence, flow, start, _, _)| (*sequence, *flow, *start));
+    let order = entries.iter().map(|entry| entry.4).collect();
+    let observed = entries
         .into_iter()
-        .map(|(_, flow, _, range)| Observed {
+        .map(|(_, flow, _, range, _)| Observed {
             direction: spec_direction(flows[flow].direction),
             bytes: flows[flow].data[range].to_vec(),
         })
-        .collect()
+        .collect();
+    (observed, order)
 }

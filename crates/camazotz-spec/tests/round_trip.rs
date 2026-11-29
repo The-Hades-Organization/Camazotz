@@ -3,7 +3,7 @@
 use camazotz_spec::{
     Confidence, CounterRule, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
     Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION,
-    SemanticClass, SizeRule, SizeSpan, Spec, SpecError, StringEncoding, Transport,
+    SemanticClass, SizeRule, SizeSpan, Spec, SpecError, State, StateMachine, StringEncoding, Transition, Transport,
 };
 
 fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
@@ -314,4 +314,81 @@ fn field_written_before_the_rule_key_still_reads() {
         r#"{"name":"seq","offset":0,"width":2,"endianness":"big","class":"counter","confidence":0.9,"evidence":[1]}"#;
     let field: Field = serde_json::from_str(json).unwrap();
     assert_eq!(field.rule, None);
+}
+
+fn with_states(transitions: Vec<Transition>) -> Spec {
+    let mut spec = sample();
+    spec.states = Some(StateMachine {
+        initial: "s0".to_owned(),
+        k: 2,
+        sessions: 2,
+        confidence: Confidence::new(0.5).unwrap(),
+        states: ["s0", "s1"]
+            .iter()
+            .map(|id| State {
+                id: (*id).to_owned(),
+                tags: Vec::new(),
+                ends: 0,
+            })
+            .collect(),
+        transitions,
+        notes: Vec::new(),
+    });
+    spec
+}
+
+fn transition(from: &str, message_type: &str) -> Transition {
+    Transition {
+        from: from.to_owned(),
+        to: "s1".to_owned(),
+        message_type: message_type.to_owned(),
+        direction: Direction::ClientToDevice,
+        count: 2,
+        evidence: vec![0, 1],
+        tags: Vec::new(),
+    }
+}
+
+#[test]
+fn given_a_spec_with_states_when_serialized_and_read_back_then_it_is_identical() {
+    let spec = with_states(vec![transition("s0", "read-request")]);
+    spec.validate().unwrap();
+    assert_eq!(Spec::from_json(&spec.to_json().unwrap()).unwrap(), spec);
+}
+
+#[test]
+fn given_a_spec_without_states_when_serialized_then_the_section_is_omitted() {
+    assert!(!sample().to_json().unwrap().contains("\"states\""));
+}
+
+#[test]
+fn given_a_transition_with_an_unknown_message_type_when_validated_then_it_is_invalid() {
+    assert_invalid(&with_states(vec![transition("s0", "ghost")]), "unknown message type");
+}
+
+#[test]
+fn given_an_initial_state_that_does_not_exist_when_validated_then_it_is_invalid() {
+    let mut spec = with_states(vec![transition("s0", "read-request")]);
+    spec.states.as_mut().unwrap().initial = "s9".to_owned();
+    assert_invalid(&spec, "initial state");
+}
+
+#[test]
+fn given_two_transitions_for_the_same_state_and_type_when_validated_then_it_is_invalid() {
+    let spec = with_states(vec![transition("s0", "read-request"), transition("s0", "read-request")]);
+    assert_invalid(&spec, "two transitions");
+}
+
+#[test]
+fn given_a_transition_to_an_unknown_state_when_validated_then_it_is_invalid() {
+    let mut bad = transition("s0", "read-request");
+    bad.to = "s7".to_owned();
+    assert_invalid(&with_states(vec![bad]), "unknown state");
+}
+
+#[test]
+fn given_a_transition_with_the_wrong_direction_when_validated_then_it_is_invalid() {
+    let mut bad = transition("s0", "read-request");
+    bad.direction = Direction::DeviceToClient;
+    assert_invalid(&with_states(vec![bad]), "direction");
 }

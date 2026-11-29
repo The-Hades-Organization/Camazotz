@@ -115,6 +115,31 @@ Text and hybrid protocols carry tokens whose width changes from message to messa
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
 
+## States
+
+Optional `states` section: the conversation as a deterministic automaton, learned by k-tails over the sessions of the capture.
+
+| Key | Meaning |
+|---|---|
+| `initial` | `id` of the state every session starts in (`s0`) |
+| `k` | Length of the tails compared when states are merged |
+| `sessions` | Sessions that support the automaton |
+| `confidence` | 0–1; grows with the number of sessions, drops when the order between directions was rebuilt instead of observed |
+| `states` | `{id, tags?, ends?}`; ids follow a breadth-first search from `s0`; `tags`: `handshake`, `loop`, `end`; `ends`: sessions that ended there |
+| `transitions` | `{from, to, message_type, direction, count, evidence, tags?}`; `message_type` is a message `id`; `tags`: `handshake`, `loop`, `authentication`, `closing` |
+| `notes` | Caveats of the inference (few sessions, rebuilt order, truncated session) |
+
+```json
+"states": {
+  "initial": "s0", "k": 2, "sessions": 3, "confidence": 0.55,
+  "states": [{ "id": "s0" }, { "id": "s1", "tags": ["loop"] }, { "id": "s2", "tags": ["end"], "ends": 3 }],
+  "transitions": [
+    { "from": "s0", "to": "s1", "message_type": "hello", "direction": "client_to_device",
+      "count": 3, "evidence": [0, 7, 15], "tags": ["handshake"] }
+  ]
+}
+```
+
 ## Fidelity record
 
 | Key | Values |
@@ -131,4 +156,5 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a field has width 0 or an `offset + width` that overflows;
+- a `states` section has a duplicate state `id`, an `initial` that does not exist, a transition to or from an unknown state, a `message_type` that is not a message `id` or whose `direction` differs from the type's, or two transitions for the same state and type;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

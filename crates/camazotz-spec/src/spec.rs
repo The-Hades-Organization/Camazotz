@@ -7,6 +7,7 @@ use crate::fidelity::FidelityLevel;
 use crate::field::FieldRule;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
+use crate::states::StateMachine;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -18,6 +19,9 @@ pub struct Spec {
     pub schema_version: u32,
     pub protocol: Protocol,
     pub messages: Vec<MessageType>,
+    /// Máquina de estados da conversa; ausente em especificações sem ela (o simulador responde então tipo a tipo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub states: Option<StateMachine>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -34,6 +38,7 @@ impl Spec {
             schema_version: SCHEMA_VERSION,
             protocol,
             messages: Vec::new(),
+            states: None,
         }
     }
 
@@ -73,6 +78,9 @@ impl Spec {
         }
         for message in &self.messages {
             validate_message(message, &ids, &self.messages)?;
+        }
+        if let Some(states) = &self.states {
+            states.validate(&self.messages)?;
         }
         Ok(())
     }

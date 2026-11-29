@@ -3,7 +3,8 @@
 //!
 //! Em disco, a especificação é JSON (`docs/decisions.md`); o formato está em `docs/spec-format.md`. Esta versão cobre
 //! o que o v0.1.0 precisa: protocolo, tipos de mensagem, campos com as seis classes semânticas e o registro de
-//! fidelidade por resposta. CRC, timestamp e estado entram no v0.2.0, como valores novos das enumerações.
+//! fidelidade por resposta. A máquina de estados da conversa (`states`) entra como seção opcional; CRC e timestamp entram
+//! no v0.2.0, como valores novos das enumerações.
 
 mod error;
 mod fidelity;
@@ -12,6 +13,7 @@ mod hex;
 mod message;
 mod protocol;
 mod spec;
+mod states;
 
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
@@ -24,3 +26,4 @@ pub use message::{
 };
 pub use protocol::{DeviceRole, Protocol, Transport};
 pub use spec::{SCHEMA_VERSION, Spec};
+pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
