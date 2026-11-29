@@ -120,7 +120,6 @@ fn given_a_baseline_of_the_same_run_when_measuring_then_request_keyed_shows_no_d
 }
 
 #[test]
-#[ignore = "enabled at the v0.2.1 consolidation"]
 fn given_the_corpus_when_measuring_fidelity_then_request_keyed_reaches_95_percent() {
     let (_, json) = fidelity(&infer(), &[]);
     let percent = json["request_keyed"]["total"]["percent"].as_f64().expect("measured");

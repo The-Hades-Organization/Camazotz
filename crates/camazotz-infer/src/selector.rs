@@ -124,8 +124,9 @@ impl<'a> Group<'a> {
             let response = spec.messages.iter().find(|message| message.id == kind.id)?;
             let response_body = spec.bodies.iter().find(|body| body.message == kind.id);
             group.note_echoes(response, response_body);
+            let mut replies = Vec::new();
             for (request_index, response_index) in &kind.responds_to.as_ref()?.pairs {
-                if group.exchanges.len() >= MAX_EXCHANGES {
+                if group.exchanges.len() + replies.len() >= MAX_EXCHANGES {
                     break;
                 }
                 let (Some(bytes), Some(reply)) = (
@@ -134,10 +135,14 @@ impl<'a> Group<'a> {
                 ) else {
                     continue;
                 };
+                replies.push((*request_index, bytes, signature_parts(response, response_body, reply)));
+            }
+            let noisy = noisy_parts(&replies);
+            for (request, bytes, parts) in replies {
                 group.exchanges.push(Exchange {
-                    request: *request_index,
+                    request,
                     bytes,
-                    signature: signature(response, response_body, reply),
+                    signature: join_signature(response, &parts, &noisy),
                 });
             }
         }
@@ -328,24 +333,53 @@ fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, index: usize) -> O
     flows.get(reference.flow)?.data.get(reference.range.clone())
 }
 
-/// O que a resposta tem de estável: o tipo, os bytes dos campos que não mudam sozinhos e, do corpo JSON, só a forma
-/// (caminho e tipo). Leituras repetidas de um recurso variam o valor e mantêm a forma.
-fn signature(response: &MessageType, body: Option<&MessageBody>, bytes: &[u8]) -> Vec<u8> {
-    let mut out = response.id.as_bytes().to_vec();
+/// As partes da assinatura da resposta, por posição de campo: os bytes dos campos que não mudam sozinhos e, do corpo
+/// JSON, só a forma (caminho e tipo). Leituras repetidas de um recurso variam o valor e mantêm a forma. Campo derivado
+/// por regra (eco do pedido, tamanho, soma) não descreve o recurso: varia com o pedido ou com a mensagem.
+fn signature_parts(response: &MessageType, body: Option<&MessageBody>, bytes: &[u8]) -> Vec<(usize, Vec<u8>)> {
+    let mut parts = Vec::new();
     for (position, field) in response.fields.iter().enumerate() {
-        if is_self_changing(&field.semantics) || matches!(field.semantics, SemanticClass::Echo) {
+        let echoed = matches!(field.semantics, SemanticClass::Echo) || field.rule.is_some();
+        if is_self_changing(&field.semantics) || echoed {
             continue;
         }
-        out.extend_from_slice(&(position as u64).to_be_bytes());
         let Some(span) = response.field_span(bytes, position) else {
-            out.push(0);
+            parts.push((position, vec![0]));
             continue;
         };
         if body.is_some_and(|body| body.field == position) {
-            out.extend_from_slice(&json_shape(bytes.get(span.start..).unwrap_or_default()));
+            parts.push((position, json_shape(bytes.get(span.start..).unwrap_or_default())));
         } else {
-            out.extend_from_slice(bytes.get(span).unwrap_or_default());
+            parts.push((position, bytes.get(span).unwrap_or_default().to_vec()));
         }
+    }
+    parts
+}
+
+/// Posições de campo que quase nunca repetem valor entre as respostas (horário em texto, identificador de sessão): um
+/// valor que muda a cada troca não identifica o recurso e só esconderia a dependência.
+fn noisy_parts(replies: &[(usize, &[u8], Vec<(usize, Vec<u8>)>)]) -> BTreeSet<usize> {
+    let mut values: BTreeMap<usize, BTreeSet<&[u8]>> = BTreeMap::new();
+    for (_, _, parts) in replies {
+        for (position, value) in parts {
+            values.entry(*position).or_default().insert(value.as_slice());
+        }
+    }
+    if replies.len() < MIN_EXCHANGES {
+        return BTreeSet::new();
+    }
+    values
+        .into_iter()
+        .filter(|(_, distinct)| distinct.len() * 2 > replies.len())
+        .map(|(position, _)| position)
+        .collect()
+}
+
+fn join_signature(response: &MessageType, parts: &[(usize, Vec<u8>)], noisy: &BTreeSet<usize>) -> Vec<u8> {
+    let mut out = response.id.as_bytes().to_vec();
+    for (position, value) in parts.iter().filter(|(position, _)| !noisy.contains(position)) {
+        out.extend_from_slice(&(*position as u64).to_be_bytes());
+        out.extend_from_slice(value);
     }
     out
 }

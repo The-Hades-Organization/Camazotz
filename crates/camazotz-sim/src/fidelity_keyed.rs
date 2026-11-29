@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::diff_compare::Comparer;
+use camazotz_spec::{JsonClass, Spec};
+
+use crate::diff_compare::{Comparer, Divergence};
 use crate::fidelity::{KeyedType, RequestKeyed, Score, UNMATCHED_TYPE};
 use crate::fidelity_measure::{Exchange, MeasureOptions};
 use crate::fidelity_rhythm::Driver;
@@ -66,7 +68,8 @@ pub(crate) fn measure_request_keyed(
         };
         let simulated = reply.response.as_ref().map(|response| response.bytes.as_slice());
         let comparison = comparer.compare(index, Some(&exchange.request), Some(recorded), simulated);
-        let right = simulated == Some(recorded) || (simulated.is_some() && comparison.divergences.is_empty());
+        let right = simulated == Some(recorded)
+            || (simulated.is_some() && only_counter_bodies(spec, &comparison.divergences));
         let name = reply.request_type.unwrap_or_else(|| UNMATCHED_TYPE.to_string());
         let (applicable, passed) = by_type.entry(name).or_default();
         *applicable += 1;
@@ -85,6 +88,79 @@ pub(crate) fn measure_request_keyed(
             })
             .collect(),
     })
+}
+
+/// Vale como acerto quando não há divergência, ou quando as únicas são corpos JSON que só diferem em caminhos de
+/// contador: o contador anda com a ordem da conversa, e embaralhada ela não é a gravada.
+fn only_counter_bodies(spec: &Spec, divergences: &[Divergence]) -> bool {
+    divergences.iter().all(|divergence| {
+        let (Some(reference), Some(candidate)) = (&divergence.reference, &divergence.candidate) else {
+            return false;
+        };
+        let Some(body) = spec
+            .bodies
+            .iter()
+            .find(|body| Some(&body.message) == divergence.message_type.as_ref())
+        else {
+            return false;
+        };
+        let is_body = spec
+            .messages
+            .iter()
+            .find(|message| message.id == body.message)
+            .and_then(|message| message.fields.get(body.field))
+            .is_some_and(|field| field.name == divergence.field);
+        let counters: Vec<&str> = body
+            .schema
+            .json_fields()
+            .iter()
+            .filter(|field| matches!(field.semantics, JsonClass::Counter { .. }))
+            .map(|field| field.path.as_str())
+            .collect();
+        let (Some(left), Some(right)) = (from_hex(reference), from_hex(candidate)) else {
+            return false;
+        };
+        is_body && !counters.is_empty() && equal_without(&left, &right, &counters)
+    })
+}
+
+/// Os dois corpos JSON são iguais depois de tirar os caminhos dados (`$.a.b`, só por objetos).
+fn equal_without(left: &[u8], right: &[u8], paths: &[&str]) -> bool {
+    let (Ok(mut left), Ok(mut right)) = (
+        serde_json::from_slice::<serde_json::Value>(left),
+        serde_json::from_slice::<serde_json::Value>(right),
+    ) else {
+        return false;
+    };
+    for path in paths {
+        remove_path(&mut left, path);
+        remove_path(&mut right, path);
+    }
+    left == right
+}
+
+fn remove_path(value: &mut serde_json::Value, path: &str) {
+    let mut keys: Vec<&str> = path.trim_start_matches('$').split('.').filter(|key| !key.is_empty()).collect();
+    let Some(last) = keys.pop() else { return };
+    let mut node = value;
+    for key in keys {
+        let Some(next) = node.get_mut(key) else { return };
+        node = next;
+    }
+    if let Some(object) = node.as_object_mut() {
+        object.remove(last);
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    (text.len() % 2 == 0)
+        .then(|| {
+            (0..text.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+                .collect()
+        })
+        .flatten()
 }
 
 #[cfg(test)]
