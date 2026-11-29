@@ -1,0 +1,368 @@
+//! Relatório em Markdown gerado da especificação. A saída é determinística: a mesma entrada produz o mesmo texto,
+//! sem hora, sem aleatoriedade e sem iterar mapas de ordem indefinida.
+
+use std::fmt::Write as _;
+use std::ops::Range;
+
+use camazotz_spec::{
+    Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType, Opcode, SemanticClass, Spec,
+    StringEncoding, Transport,
+};
+
+/// Campo com confiança abaixo deste valor entra nos avisos.
+pub const LOW_CONFIDENCE_THRESHOLD: f64 = 0.7;
+/// Quantos exemplos em hex cada tipo de mensagem mostra.
+pub const MAX_EXAMPLES: usize = 3;
+/// Acima disto o exemplo é cortado, para uma mensagem grande não dominar a seção.
+const MAX_EXAMPLE_BYTES: usize = 48;
+
+/// Trecho de uma mensagem da captura com entropia alta (provável cifra ou compressão).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntropyFlag {
+    /// Índice da mensagem na captura, o mesmo que a evidência dos campos usa.
+    pub message: usize,
+    /// Bytes do trecho, relativos ao início da mensagem.
+    pub range: Range<usize>,
+    pub bits_per_byte: f64,
+}
+
+/// O que o relatório precisa além da especificação: ela guarda só índices de evidência, então os bytes das mensagens
+/// e os avisos da inferência chegam por aqui.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReportContext {
+    /// Bytes das mensagens da captura; a posição no vetor é o índice citado na evidência.
+    pub messages: Vec<Vec<u8>>,
+    /// Descrição do enquadramento detectado (por exemplo `length prefix, 2 bytes, big-endian`), quando conhecida.
+    pub framing: Option<String>,
+    pub entropy_flags: Vec<EntropyFlag>,
+    /// Índices das mensagens da captura que nenhum tipo explica.
+    pub unexplained: Vec<usize>,
+}
+
+/// Gera o relatório da especificação. Não valida: quem lê a especificação já validou.
+pub fn render_report(spec: &Spec, context: &ReportContext) -> String {
+    let mut out = String::new();
+    write_title(&mut out, spec);
+    write_overview(&mut out, spec, context);
+    write_fidelity(&mut out, spec);
+    for message in &spec.messages {
+        write_message(&mut out, spec, message, context);
+    }
+    write_warnings(&mut out, spec, context);
+    out
+}
+
+fn write_title(out: &mut String, spec: &Spec) {
+    let _ = writeln!(out, "# Protocol report: {}\n", code(&spec.protocol.name));
+}
+
+fn write_overview(out: &mut String, spec: &Spec, context: &ReportContext) {
+    let protocol = &spec.protocol;
+    let requests = spec.messages.iter().filter(|m| m.role == MessageRole::Request).count();
+    let responses = spec.messages.len() - requests;
+    let port = protocol.port.map_or_else(|| "unknown".to_string(), |p| p.to_string());
+    let framing = context.framing.as_deref().unwrap_or("not recorded");
+
+    out.push_str("## Overview\n\n| | |\n|---|---|\n");
+    let _ = writeln!(out, "| Transport | {} |", transport_name(protocol.transport));
+    let _ = writeln!(out, "| Port | {port} |");
+    let _ = writeln!(out, "| Framing | {} |", cell(framing));
+    let _ = writeln!(out, "| Device role | {} |", device_role_text(protocol.device_role));
+    let _ = writeln!(
+        out,
+        "| Message types | {} ({requests} requests, {responses} responses) |\n",
+        spec.messages.len()
+    );
+}
+
+fn device_role_text(role: camazotz_spec::DeviceRole) -> &'static str {
+    match role {
+        camazotz_spec::DeviceRole::Server => "server (the client connects to the device)",
+        camazotz_spec::DeviceRole::Client => "client (the device dials out)",
+    }
+}
+
+fn write_fidelity(out: &mut String, spec: &Spec) {
+    out.push_str("## Expected fidelity\n\n");
+    let tagged: Vec<(&MessageType, camazotz_spec::ResponseFidelity)> = spec
+        .messages
+        .iter()
+        .filter_map(|m| m.fidelity.map(|f| (m, f)))
+        .collect();
+    let Some(floor) = tagged.iter().map(|(_, f)| f.level).min() else {
+        out.push_str("No response carries a fidelity record yet, so no level is claimed.\n\n");
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "The simulator is expected to answer at **{}** or above for every response; the weakest response sets the \
+         floor ([levels](fidelity.md)).\n",
+        level_name(floor)
+    );
+    out.push_str("| Response | Level | Fallback reason |\n|---|---|---|\n");
+    for (message, fidelity) in tagged {
+        let reason = fidelity.fallback_reason.map_or("-", fallback_text);
+        let _ = writeln!(
+            out,
+            "| {} | {} | {reason} |",
+            code(&message.id),
+            level_name(fidelity.level)
+        );
+    }
+    out.push('\n');
+}
+
+fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: &ReportContext) {
+    let _ = writeln!(out, "## Message type {}\n", code(&message.id));
+    let _ = writeln!(out, "- Direction: {}", direction_text(message.direction));
+    let _ = writeln!(out, "- Role: {}", role_text(message.role));
+    let _ = writeln!(
+        out,
+        "- Opcode: {}",
+        message.opcode.as_ref().map_or_else(|| "none".to_string(), opcode_text)
+    );
+    write_pairing(out, spec, message);
+    if let Some(fidelity) = message.fidelity {
+        let _ = writeln!(out, "- Fidelity: {}", level_name(fidelity.level));
+    }
+    out.push('\n');
+    write_field_table(out, &message.fields);
+    write_examples(out, message, context);
+}
+
+fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
+    match message.role {
+        MessageRole::Response => {
+            let target = message
+                .responds_to
+                .as_deref()
+                .map_or_else(|| "unknown".to_string(), code);
+            let _ = writeln!(out, "- Responds to: {target}");
+        }
+        MessageRole::Request => {
+            let answers: Vec<String> = spec
+                .messages
+                .iter()
+                .filter(|m| m.responds_to.as_deref() == Some(message.id.as_str()))
+                .map(|m| code(&m.id))
+                .collect();
+            let text = if answers.is_empty() {
+                "none".to_string()
+            } else {
+                answers.join(", ")
+            };
+            let _ = writeln!(out, "- Answered by: {text}");
+        }
+    }
+}
+
+fn write_field_table(out: &mut String, fields: &[Field]) {
+    if fields.is_empty() {
+        out.push_str("No fields were inferred for this type.\n\n");
+        return;
+    }
+    out.push_str("| Field | Offset | Width | Endianness | Class | Confidence |\n|---|---|---|---|---|---|\n");
+    for field in fields {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {:.2} |",
+            code(&field.name),
+            field.offset,
+            field.width,
+            endianness_text(field.endianness),
+            cell(&class_text(&field.semantics)),
+            field.confidence.get()
+        );
+    }
+    out.push('\n');
+}
+
+fn write_examples(out: &mut String, message: &MessageType, context: &ReportContext) {
+    let indexes = example_indexes(message, context);
+    if indexes.is_empty() {
+        out.push_str("No example available: the evidence does not point to a recorded message.\n\n");
+        return;
+    }
+    out.push_str("Examples from the evidence:\n\n```text\n");
+    for index in indexes {
+        let _ = writeln!(out, "#{index}: {}", hex_preview(&context.messages[index]));
+    }
+    out.push_str("```\n\n");
+}
+
+/// Índices distintos citados pela evidência dos campos, em ordem crescente, que existem na captura fornecida.
+fn example_indexes(message: &MessageType, context: &ReportContext) -> Vec<usize> {
+    let mut indexes: Vec<usize> = message
+        .fields
+        .iter()
+        .flat_map(|field| field.evidence.iter().copied())
+        .filter(|index| *index < context.messages.len())
+        .collect();
+    indexes.sort_unstable();
+    indexes.dedup();
+    indexes.truncate(MAX_EXAMPLES);
+    indexes
+}
+
+fn write_warnings(out: &mut String, spec: &Spec, context: &ReportContext) {
+    out.push_str("## Warnings\n\n");
+    let mut any = false;
+
+    for flag in sorted_flags(&context.entropy_flags) {
+        any = true;
+        let _ = writeln!(
+            out,
+            "- High entropy: message #{} bytes {}..{} ({:.2} bits per byte), likely encrypted or compressed.",
+            flag.message, flag.range.start, flag.range.end, flag.bits_per_byte
+        );
+    }
+    for message in &spec.messages {
+        for field in message
+            .fields
+            .iter()
+            .filter(|f| f.confidence.get() < LOW_CONFIDENCE_THRESHOLD)
+        {
+            any = true;
+            let _ = writeln!(
+                out,
+                "- Low confidence: {} has confidence {:.2} (below {LOW_CONFIDENCE_THRESHOLD:.2}).",
+                code(&format!("{}.{}", message.id, field.name)),
+                field.confidence.get()
+            );
+        }
+    }
+    for message in &spec.messages {
+        let unknown = message
+            .fields
+            .iter()
+            .filter(|f| f.semantics == SemanticClass::Unknown)
+            .count();
+        if unknown > 0 {
+            any = true;
+            let _ = writeln!(
+                out,
+                "- Unexplained fields: {} has {unknown} field(s) of class `unknown`.",
+                code(&message.id)
+            );
+        }
+    }
+    if !context.unexplained.is_empty() {
+        any = true;
+        let mut indexes = context.unexplained.clone();
+        indexes.sort_unstable();
+        indexes.dedup();
+        let list: Vec<String> = indexes.iter().map(|i| format!("#{i}")).collect();
+        let _ = writeln!(
+            out,
+            "- Unexplained messages: {} not covered by any type ({}).",
+            indexes.len(),
+            list.join(", ")
+        );
+    }
+    if !any {
+        out.push_str("None.\n");
+    }
+}
+
+fn sorted_flags(flags: &[EntropyFlag]) -> Vec<&EntropyFlag> {
+    let mut sorted: Vec<&EntropyFlag> = flags.iter().collect();
+    sorted.sort_by_key(|f| (f.message, f.range.start, f.range.end));
+    sorted
+}
+
+fn hex_preview(bytes: &[u8]) -> String {
+    let shown = &bytes[..bytes.len().min(MAX_EXAMPLE_BYTES)];
+    let mut text = shown.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+    if bytes.len() > shown.len() {
+        let _ = write!(text, " ... ({} bytes)", bytes.len());
+    }
+    text
+}
+
+fn opcode_text(opcode: &Opcode) -> String {
+    let mask = opcode.mask.map_or_else(String::new, |m| format!(", mask 0x{m:x}"));
+    format!(
+        "offset {}, width {}, {}{mask}, value 0x{:x}",
+        opcode.offset,
+        opcode.width,
+        endianness_text(opcode.endianness),
+        opcode.value
+    )
+}
+
+fn class_text(class: &SemanticClass) -> String {
+    match class {
+        SemanticClass::Constant { value } => {
+            let hex: String = value.iter().map(|b| format!("{b:02x}")).collect();
+            format!("constant `{hex}`")
+        }
+        SemanticClass::Size => "size".to_string(),
+        SemanticClass::Counter => "counter".to_string(),
+        SemanticClass::Enumeration { values } => {
+            let list: Vec<String> = values.iter().map(u64::to_string).collect();
+            format!("enumeration {{{}}}", list.join(", "))
+        }
+        SemanticClass::String { encoding } => match encoding {
+            StringEncoding::Ascii => "string (ascii)".to_string(),
+            StringEncoding::Utf8 => "string (utf8)".to_string(),
+        },
+        SemanticClass::Unknown => "unknown".to_string(),
+    }
+}
+
+fn transport_name(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Tcp => "TCP",
+        Transport::Udp => "UDP",
+    }
+}
+
+fn direction_text(direction: Direction) -> &'static str {
+    match direction {
+        Direction::ClientToDevice => "client to device",
+        Direction::DeviceToClient => "device to client",
+    }
+}
+
+fn role_text(role: MessageRole) -> &'static str {
+    match role {
+        MessageRole::Request => "request",
+        MessageRole::Response => "response",
+    }
+}
+
+fn endianness_text(endianness: Endianness) -> &'static str {
+    match endianness {
+        Endianness::Big => "big-endian",
+        Endianness::Little => "little-endian",
+    }
+}
+
+fn level_name(level: FidelityLevel) -> &'static str {
+    match level {
+        FidelityLevel::Replay => "N0 replay",
+        FidelityLevel::DynamicFields => "N1 dynamic fields",
+        FidelityLevel::ConversationState => "N2 conversation state",
+        FidelityLevel::StatefulData => "N3 stateful data",
+        FidelityLevel::TimingAndEvents => "N4 timing and events",
+        FidelityLevel::Behavior => "N5 behavior",
+    }
+}
+
+fn fallback_text(reason: FallbackReason) -> &'static str {
+    match reason {
+        FallbackReason::UnknownRequest => "unknown request",
+        FallbackReason::PlanDidNotReproduce => "plan did not reproduce its recordings",
+        FallbackReason::UnlinkedWrite => "unlinked write",
+    }
+}
+
+/// Texto em código inline; ids e nomes vêm da especificação e podem ter crases ou barras verticais.
+fn code(text: &str) -> String {
+    format!("`{}`", text.replace('`', "'").replace('|', "/"))
+}
+
+/// Texto numa célula de tabela: a barra vertical fecharia a célula.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
+}
