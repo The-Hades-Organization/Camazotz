@@ -2,7 +2,7 @@
 
 use camazotz_spec::{Direction, Field, MessageType, SemanticClass};
 
-use crate::wire::Place;
+use crate::wire::{NumberFormat, Place};
 
 /// Fim do trecho que identifica o tipo: o opcode e os campos constantes.
 pub fn signature_len(message: &MessageType) -> usize {
@@ -36,6 +36,7 @@ pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
             offset: opcode.offset,
             width: opcode.width,
             endianness: opcode.endianness,
+            format: NumberFormat::Binary,
         };
         let Some(raw) = place.read(bytes) else { return false };
         if raw & opcode.mask.unwrap_or(u64::MAX) != opcode.value {

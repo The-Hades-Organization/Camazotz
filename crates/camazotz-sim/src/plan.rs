@@ -5,10 +5,13 @@
 //! como gravado, com o motivo `plan_did_not_reproduce`.
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use camazotz_spec::{Direction, FallbackReason, FidelityLevel, MessageRole, ResponseFidelity, Spec};
 
-use crate::dynamic::{Rule, apply_rules, derive_rules, dynamic_places, equal_outside};
+use crate::dynamic::{Context, Rule, apply_rules, derive_rules, dynamic_places, equal_outside, timestamp_places};
 use crate::error::SimError;
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
@@ -39,8 +42,22 @@ struct TypePlan {
     rules: Vec<Rule>,
     /// Campos que variam de um pedido para outro e não contam ao casar com o pedido gravado.
     request_places: Vec<Place>,
+    /// Timestamps da resposta: o valor gerado agora nunca é igual ao gravado, e a conferência os ignora.
+    timestamp_places: Vec<Place>,
     frame: FrameRule,
     mode: Mode,
+}
+
+/// Fonte do horário que as regras de timestamp escrevem; injetada para o teste não depender do relógio.
+pub type PlanClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+
+#[derive(Clone)]
+struct Now(PlanClock);
+
+impl fmt::Debug for Now {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Now(..)")
+    }
 }
 
 /// Um pedido gravado e a resposta que o dispositivo deu.
@@ -100,6 +117,7 @@ pub struct Plan {
     types: Vec<TypePlan>,
     exchanges: Vec<Exchange>,
     greetings: Vec<Greeting>,
+    now: Now,
 }
 
 impl Plan {
@@ -124,7 +142,11 @@ impl Plan {
             .iter()
             .zip(&samples)
             .map(|(message, samples)| {
-                let rules = derive_rules(message, samples);
+                let request = message
+                    .responds_to
+                    .as_deref()
+                    .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
+                let rules = derive_rules(message, samples, request);
                 let frame = derive_frame(&rules, samples);
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
@@ -135,6 +157,7 @@ impl Plan {
                 TypePlan {
                     rules,
                     request_places: dynamic_places(message),
+                    timestamp_places: timestamp_places(message),
                     frame,
                     mode,
                 }
@@ -150,10 +173,17 @@ impl Plan {
             types,
             exchanges,
             greetings,
+            now: Now(Arc::new(SystemTime::now)),
         };
         plan.check_framing();
         plan.check_reproduction();
         Ok(plan)
+    }
+
+    /// Troca a fonte de horário dos timestamps (por padrão, o relógio do sistema).
+    pub fn with_clock(mut self, clock: PlanClock) -> Self {
+        self.now = Now(clock);
+        self
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -180,7 +210,7 @@ impl Plan {
     pub fn opening(&self, state: &mut SessionState) -> Vec<Response> {
         self.greetings
             .iter()
-            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes))
+            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes, None))
             .collect()
     }
 
@@ -192,7 +222,8 @@ impl Plan {
         let exchange = kind.and_then(|index| self.find_exchange(index, request));
         Reply {
             request_type,
-            response: exchange.map(|exchange| self.render(state, exchange.response_type, &exchange.response)),
+            response: exchange
+                .map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request))),
         }
     }
 
@@ -213,7 +244,7 @@ impl Plan {
             })
     }
 
-    fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8]) -> Response {
+    fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
@@ -225,7 +256,12 @@ impl Plan {
             Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
             Mode::Dynamic => {
                 let mut bytes = recorded.to_vec();
-                match apply_rules(&plan.rules, &mut bytes, emitted) {
+                let context = Context {
+                    emitted,
+                    request,
+                    now: (self.now.0)(),
+                };
+                match apply_rules(&plan.rules, &mut bytes, &context) {
                     Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
                     Err(_) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
@@ -312,12 +348,18 @@ impl Plan {
         }
     }
 
+    /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
+    fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        equal_outside(&self.types[kind].timestamp_places, generated, recorded)
+    }
+
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
     fn check_reproduction(&mut self) {
         let mut state = self.new_session();
         let mut failing = BTreeSet::new();
         for greeting in &self.greetings {
-            if self.render(&mut state, greeting.message_type, &greeting.bytes).bytes != greeting.bytes {
+            let rendered = self.render(&mut state, greeting.message_type, &greeting.bytes, None);
+            if !self.reproduces(greeting.message_type, &rendered.bytes, &greeting.bytes) {
                 failing.insert(greeting.message_type);
             }
         }
@@ -325,7 +367,7 @@ impl Plan {
             let reply = self.respond(&mut state, &exchange.request);
             if reply
                 .response
-                .is_none_or(|response| response.bytes != exchange.response)
+                .is_none_or(|response| !self.reproduces(exchange.response_type, &response.bytes, &exchange.response))
             {
                 failing.insert(exchange.response_type);
             }

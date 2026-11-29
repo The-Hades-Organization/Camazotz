@@ -3,13 +3,18 @@
 
 use std::collections::HashSet;
 
-use camazotz_spec::{Direction, MessageRole, MessageType, SemanticClass, Spec};
+use camazotz_spec::{Direction, Field, FieldRule, MessageRole, MessageType, SemanticClass, Spec, TimestampFormat};
 use serde::Serialize;
 
 use crate::diff_rules::{
     CounterTracker, LENGTH_FIELD, MESSAGE_FIELD, RESPONSE_FIELD, check_field, field_bytes, field_value, match_type,
     to_hex,
 };
+use crate::timestamp::{distance_seconds, parse_seconds};
+
+/// Diferença máxima, em segundos, entre o timestamp do candidato e o da referência. Os dois lados respondem ao mesmo
+/// pedido quase ao mesmo tempo; mais que isso é relógio errado ou formato errado, não atraso.
+pub const TIMESTAMP_TOLERANCE_SECONDS: i64 = 5;
 
 /// Natureza de uma divergência.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -17,7 +22,7 @@ use crate::diff_rules::{
 pub enum DivergenceKind {
     /// Constante, enumeração, texto ou campo desconhecido com valores diferentes.
     Value,
-    /// Tamanho ou contador do candidato fora da regra.
+    /// Tamanho, contador, eco ou timestamp do candidato fora da regra.
     Rule,
     /// Tamanho total diferente, em tipo sem campo de tamanho.
     Length,
@@ -92,7 +97,16 @@ impl<'a> Comparer<'a> {
     }
 
     /// Compara as respostas do pedido `exchange`; `None` é a ausência de resposta de um lado.
-    pub fn compare(&mut self, exchange: usize, reference: Option<&[u8]>, candidate: Option<&[u8]>) -> Comparison {
+    ///
+    /// `request` é o pedido que as duas respostas respondem, quando o chamador o tem: o eco do candidato é conferido
+    /// contra ele. Sem pedido, o eco cai para igualdade com a referência, com aviso.
+    pub fn compare(
+        &mut self,
+        exchange: usize,
+        request: Option<&[u8]>,
+        reference: Option<&[u8]>,
+        candidate: Option<&[u8]>,
+    ) -> Comparison {
         let (reference, candidate) = match (reference, candidate) {
             (None, None) => return Comparison::default(),
             (Some(reference), Some(candidate)) => (reference, candidate),
@@ -120,7 +134,7 @@ impl<'a> Comparer<'a> {
         let candidate_type = match_type(spec, Direction::DeviceToClient, Some(MessageRole::Response), candidate);
         match (reference_type, candidate_type) {
             (Some(left), Some(right)) if left.id == right.id => {
-                self.compare_fields(exchange, left, reference, candidate)
+                self.compare_fields(exchange, left, request, reference, candidate)
             }
             (None, None) => self.compare_unexplained(exchange, reference, candidate),
             (left, right) => Comparison {
@@ -168,9 +182,11 @@ impl<'a> Comparer<'a> {
         &mut self,
         exchange: usize,
         message_type: &MessageType,
+        request: Option<&[u8]>,
         reference: &[u8],
         candidate: &[u8],
     ) -> Comparison {
+        let spec = self.spec;
         let id = message_type.id.as_str();
         let mut divergences = Vec::new();
         let mut divergence =
@@ -248,6 +264,51 @@ impl<'a> Comparer<'a> {
                         );
                     }
                 }
+                SemanticClass::Echo => {
+                    let left = field_bytes(reference, field);
+                    let right = field_bytes(candidate, field);
+                    let expected = request.and_then(|request| echo_source(spec, message_type, field, request));
+                    if request.is_none() || expected.is_none() {
+                        pending_warnings.push((
+                            field.name.clone(),
+                            "echo compared with the reference: no request to check it against",
+                        ));
+                    }
+                    // O candidato tem que repetir o campo do pedido; sem pedido, o que a referência repetiu.
+                    let wanted = expected.or(left);
+                    if right != wanted {
+                        divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some("does not repeat the request field".to_string()),
+                        );
+                    }
+                }
+                SemanticClass::Timestamp => {
+                    let left = field_bytes(reference, field);
+                    let right = field_bytes(candidate, field);
+                    match timestamp_verdict(field, left, right) {
+                        TimestampVerdict::Holds => {}
+                        TimestampVerdict::ReferenceUnreadable => {
+                            pending_warnings.push((
+                                field.name.clone(),
+                                "timestamp on the reference is not in the rule's format",
+                            ));
+                        }
+                        TimestampVerdict::Violates(reason) => divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some(reason),
+                        ),
+                    }
+                }
+                SemanticClass::Volatile => {
+                    pending_warnings.push((field.name.clone(), "volatile field ignored"));
+                }
                 class => {
                     if matches!(class, SemanticClass::Unknown) {
                         pending_warnings.push((field.name.clone(), "unknown field compared by equality"));
@@ -289,6 +350,47 @@ impl<'a> Comparer<'a> {
         }
         Comparison { divergences }
     }
+}
+
+/// O campo do pedido que o eco repete, quando a regra o aponta e o pedido o contém.
+fn echo_source<'a>(spec: &Spec, message_type: &MessageType, field: &Field, request: &'a [u8]) -> Option<&'a [u8]> {
+    let Some(FieldRule::Echo(echo)) = field.rule else {
+        return None;
+    };
+    let request_type = spec
+        .messages
+        .iter()
+        .find(|candidate| Some(candidate.id.as_str()) == message_type.responds_to.as_deref())?;
+    field_bytes(request, request_type.fields.get(echo.request_field)?)
+}
+
+enum TimestampVerdict {
+    Holds,
+    /// A referência não tem o formato da regra: não há com o que medir a tolerância.
+    ReferenceUnreadable,
+    Violates(String),
+}
+
+/// Timestamp do candidato: formato válido e dentro da tolerância em relação à referência.
+fn timestamp_verdict(field: &Field, reference: Option<&[u8]>, candidate: Option<&[u8]>) -> TimestampVerdict {
+    let format = match field.rule {
+        Some(FieldRule::Timestamp(rule)) => rule.format,
+        _ => TimestampFormat::Iso8601,
+    };
+    let name = format!("{format:?}");
+    let Some(candidate_seconds) = candidate.and_then(|bytes| parse_seconds(format, bytes)) else {
+        return TimestampVerdict::Violates(format!("not a valid {name} timestamp"));
+    };
+    let Some(reference_seconds) = reference.and_then(|bytes| parse_seconds(format, bytes)) else {
+        return TimestampVerdict::ReferenceUnreadable;
+    };
+    let gap = distance_seconds(format, candidate_seconds, reference_seconds);
+    if gap > TIMESTAMP_TOLERANCE_SECONDS {
+        return TimestampVerdict::Violates(format!(
+            "differs from the reference by {gap} s (tolerance {TIMESTAMP_TOLERANCE_SECONDS} s)"
+        ));
+    }
+    TimestampVerdict::Holds
 }
 
 /// Trechos de `0..length` que nenhum campo cobre.
