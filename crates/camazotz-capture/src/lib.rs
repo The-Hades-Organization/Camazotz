@@ -10,6 +10,7 @@ mod mask;
 mod mask_detect;
 mod mask_json;
 mod mask_rules;
+mod mask_spec;
 mod pcap;
 mod pcap_decode;
 mod pcap_filter;
@@ -20,8 +21,10 @@ mod stream_tcp;
 
 pub use export::{ExportSummary, SYNTHETIC_MSS, export_sanitized, is_recording_file, sanitize_recording, write_pcap};
 pub use mask::{KindCount, MIN_LITERAL_LEN, MaskReport, Masker, SensitiveKind, random_seed};
+pub use mask_detect::{key_kind, value_kind};
 pub use mask_json::{JsonPath, JsonPathError};
 pub use mask_rules::{FieldRef, MaskRules, MaskRulesError};
+pub use mask_spec::{mask_spec, register_field_literals};
 pub use pcap::{Capture, CaptureError, LinkType, Packet, Packets, Timestamp};
 pub use pcap_decode::Transport;
 pub use pcap_filter::Filter;

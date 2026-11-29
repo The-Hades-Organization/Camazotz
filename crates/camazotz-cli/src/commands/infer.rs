@@ -54,8 +54,9 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
         },
         port: profile.port.or(dataset.service_port),
     };
-    let spec = camazotz_infer::build_spec(protocol, &types, &fields, &detections)
+    let mut spec = camazotz_infer::build_spec(protocol, &types, &fields, &detections)
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
+    camazotz_infer::mark_sensitive(&mut spec);
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 

@@ -70,6 +70,33 @@ pub fn find_sensitive(data: &[u8]) -> Vec<Span> {
     resolve_overlaps(spans)
 }
 
+/// Classe do valor quando `key` (uma palavra como `user` ou `X-Api-Key`, sem `:`/`=`) é uma chave conhecida: a palavra
+/// inteira ou o fim dela depois de `_`/`-` (`new_password`).
+pub fn key_kind(key: &[u8]) -> Option<SensitiveKind> {
+    let lower = key.to_ascii_lowercase();
+    let ends_with_key = |keys: &[&str]| {
+        keys.iter().any(|name| {
+            lower.ends_with(name.as_bytes())
+                && (lower.len() == name.len() || matches!(lower[lower.len() - name.len() - 1], b'_' | b'-'))
+        })
+    };
+    if ends_with_key(CREDENTIAL_KEYS) {
+        Some(SensitiveKind::Credential)
+    } else if ends_with_key(SERIAL_KEYS) {
+        Some(SensitiveKind::Serial)
+    } else {
+        None
+    }
+}
+
+/// Classe de um valor isolado que se reconhece pelo conteúdo (MAC ou IPv4), sem precisar de chave.
+pub fn value_kind(value: &[u8]) -> Option<SensitiveKind> {
+    find_sensitive(value)
+        .into_iter()
+        .map(|span| span.kind)
+        .find(|kind| matches!(kind, SensitiveKind::Mac | SensitiveKind::Ip))
+}
+
 fn priority(kind: SensitiveKind) -> u8 {
     match kind {
         SensitiveKind::Credential | SensitiveKind::Custom => 0,
