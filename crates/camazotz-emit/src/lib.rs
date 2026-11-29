@@ -14,5 +14,7 @@ pub use diagram::{DiagramError, DiagramFormat, render_diagram};
 pub use dissector::{
     DissectorAnchor, DissectorError, DissectorFraming, DissectorLength, DissectorOptions, render_dissector,
 };
-pub use report::{EntropyFlag, LOW_CONFIDENCE_THRESHOLD, MAX_EXAMPLES, ReportContext, render_report};
+pub use report::{
+    EntropyFlag, LOW_AGREEMENT_THRESHOLD, LOW_CONFIDENCE_THRESHOLD, MAX_EXAMPLES, ReportContext, render_report,
+};
 pub use simulator::{CamazotzSource, GeneratedFile, SimulatorError, SimulatorOptions, generate_simulator};

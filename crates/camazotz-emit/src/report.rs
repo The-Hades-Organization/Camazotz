@@ -352,7 +352,10 @@ fn write_segmentation(out: &mut String, spec: &Spec, message: &MessageType, cont
             boundary
                 .support
                 .map_or_else(|| "-".to_string(), |share| format!("{:.0}%", share * 100.0)),
-            sample.map_or_else(|| "-".to_string(), |bytes| boundary_bytes(bytes, boundary.offset)),
+            sample.map_or_else(
+                || "-".to_string(),
+                |bytes| cell(&boundary_bytes(bytes, boundary.offset))
+            ),
         );
     }
     out.push('\n');
