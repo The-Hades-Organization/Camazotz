@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::hex;
 use crate::plan::{Response, Unprompted};
+use crate::schedule::Spontaneous;
 
 /// Fonte de horário injetada, para o teste não depender do relógio.
 pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
@@ -20,6 +21,7 @@ enum Event {
     Sent,
     Error,
     Summary,
+    Seed,
 }
 
 #[derive(Serialize)]
@@ -94,6 +96,41 @@ impl SessionLog {
             hex: Some(hex::encode(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
+            detail: Some(&detail),
+        })
+    }
+
+    /// Mensagem sem pedido mandada pelo ritmo medido ou pelo script de eventos.
+    pub(crate) fn sent_spontaneous(&self, session: u64, spontaneous: &Spontaneous) -> io::Result<()> {
+        let response = &spontaneous.response;
+        let mut detail = spontaneous.detail.clone();
+        if let Some(reason) = &response.rewrite_reason {
+            detail.push_str("; ");
+            detail.push_str(reason);
+        }
+        self.write(Entry {
+            timestamp: String::new(),
+            session,
+            event: Event::Sent,
+            message_type: Some(&response.type_id),
+            hex: Some(hex::encode(&response.bytes)),
+            level: Some(response.fidelity.level),
+            fallback_reason: response.fidelity.fallback_reason,
+            detail: Some(&detail),
+        })
+    }
+
+    /// Semente do sorteio de tempo: com ela a sessão se repete.
+    pub fn seed(&self, session: u64, base: u64, session_seed: u64) -> io::Result<()> {
+        let detail = format!("seed={base} session_seed={session_seed}");
+        self.write(Entry {
+            timestamp: String::new(),
+            session,
+            event: Event::Seed,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
             detail: Some(&detail),
         })
     }
