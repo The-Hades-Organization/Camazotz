@@ -265,6 +265,46 @@ fn detect_common(streams: &[&[u8]], total: usize) -> Vec<Proposal> {
     proposals
 }
 
+/// Mínimo de quadros para um par início/fim valer por cortar todos: com poucos, a coincidência ainda é plausível.
+const MIN_FULL_PAIR_FRAMES: usize = 8;
+
+/// `framing` é um delimitador de 1 byte que corta todos os quadros de todos os fluxos, todos começando com o mesmo
+/// byte (diferente do delimitador) e terminando nele, sem bytes sobrando e sem o byte de início se repetir por dentro.
+pub(crate) fn cuts_every_frame(streams: &[&[u8]], framing: &Framing) -> bool {
+    let Framing::Delimiter { delimiter } = framing else {
+        return false;
+    };
+    let [end] = delimiter[..] else {
+        return false;
+    };
+    let mut start: Option<u8> = None;
+    let mut frames = 0usize;
+    for stream in streams {
+        let parts = split(stream, delimiter);
+        // Uma captura cortada deixa só um pedaço no fim; sobra maior que isso é corte errado.
+        if parts.remainder.len() as f32 > MAX_REMAINDER_SHARE * stream.len() as f32 {
+            return false;
+        }
+        for range in &parts.messages {
+            let first = stream[range.start];
+            if first == end || *start.get_or_insert(first) != first {
+                return false;
+            }
+        }
+        frames += parts.messages.len();
+    }
+    let Some(start_byte) = start else {
+        return false;
+    };
+    let starts_inside: usize = streams
+        .iter()
+        .map(|stream| stream.iter().filter(|byte| **byte == start_byte).count())
+        .sum();
+    !start_byte.is_ascii_alphanumeric()
+        && frames >= MIN_FULL_PAIR_FRAMES
+        && starts_inside as f32 <= frames as f32 * MAX_START_REPEAT
+}
+
 fn show(delimiter: &[u8]) -> String {
     delimiter
         .iter()

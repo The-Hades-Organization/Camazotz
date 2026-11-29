@@ -54,6 +54,10 @@ pub enum LengthAnchor {
     /// Logo depois da `count`-ésima ocorrência de `byte` (a primeira é `count == 1`); serve quando o cabeçalho
     /// antes do campo tem campos de largura variável separados por esse byte.
     AfterSeparator { byte: u8, count: usize },
+    /// No primeiro token de exatamente `digits` dígitos que vem logo depois de `byte` (e não é seguido de outro dígito),
+    /// seja qual for o número de separadores antes dele; serve quando campos de largura variável (e até campos a mais)
+    /// deslocam o campo de tamanho de uma mensagem para outra.
+    DigitToken { byte: u8 },
 }
 
 /// Tamanho escrito em dígitos ASCII decimais de largura fixa (por exemplo `00042`).
@@ -157,6 +161,35 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
             "no delimiter, length prefix or fixed size explains the {total} bytes with enough evidence"
         )]);
     }
+    let mut set_aside = Vec::new();
+    // Um par início/fim que corta todos os quadros vence uma leitura com fronteiras diferentes e sem marcadores: o
+    // prefixo de tamanho de 1 byte lendo texto cai em qualquer lugar e também "fecha" o fluxo.
+    if let Some(pair) = accepted
+        .iter()
+        .position(|decision| delimiter::cuts_every_frame(streams, &decision.framing))
+    {
+        let pair_framing = accepted[pair].framing.clone();
+        let mut index = 0;
+        accepted.retain(|decision| {
+            let keep = index == pair
+                || same_boundaries(streams, &decision.framing, &pair_framing)
+                || has_frame_markers(streams, &decision.framing);
+            if !keep {
+                set_aside.push(format!(
+                    "set aside: {:?} (confidence {:.2}) cuts differently from the start/end pair, which marks every frame, and its own frames share no start and end markers",
+                    decision.framing, decision.confidence
+                ));
+            }
+            index += 1;
+            keep
+        });
+        let paired = accepted
+            .iter()
+            .position(|decision| decision.framing == pair_framing)
+            .unwrap_or(0);
+        let preferred = accepted.remove(paired);
+        accepted.insert(0, preferred);
+    }
     // Um tamanho em dígitos explica a estrutura; o delimitador que dá as mesmas fronteiras é só consequência dela.
     if matches!(accepted[0].framing, Framing::Delimiter { .. })
         && let Some(index) = accepted.iter().position(|decision| {
@@ -168,6 +201,7 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
         accepted.insert(0, preferred);
     }
     let mut best = accepted.remove(0);
+    best.evidence.extend(set_aside);
     let mut distinct = false;
     for other in &accepted {
         if same_boundaries(streams, &best.framing, &other.framing) {
@@ -190,6 +224,19 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
     best
 }
 
+/// Todas as mensagens do corte começam com o mesmo byte e terminam com o mesmo byte.
+fn has_frame_markers(streams: &[&[u8]], framing: &Framing) -> bool {
+    let mut ends = (None, None);
+    streams.iter().all(|stream| {
+        split(framing, stream).messages.iter().all(|range| {
+            let (first, last) = (stream[range.start], stream[range.end - 1]);
+            let starts_alike = *ends.0.get_or_insert(first) == first;
+            let ends_alike = *ends.1.get_or_insert(last) == last;
+            starts_alike && ends_alike
+        })
+    })
+}
+
 /// Dois enquadramentos cortam todos os fluxos nos mesmos pontos.
 fn same_boundaries(streams: &[&[u8]], a: &Framing, b: &Framing) -> bool {
     streams.iter().all(|stream| {
@@ -202,6 +249,10 @@ fn same_boundaries(streams: &[&[u8]], a: &Framing, b: &Framing) -> bool {
 pub(crate) fn confidence_from_count(messages: usize) -> f32 {
     1.0 - 0.5f32.powf(messages as f32 / 3.0)
 }
+
+/// Teto absoluto de valores distintos numa posição de cabeçalho para ela valer como estável (o primeiro byte do MQTT,
+/// com tipo e flags, é o caso mais variado dos protocolos de referência).
+pub(crate) const MAX_STABLE_DISTINCT: usize = 16;
 
 /// Mínimo de mensagens para aceitar um enquadramento: abaixo disso o encaixe pode ser acaso.
 pub(crate) const MIN_MESSAGES: usize = 4;
@@ -255,7 +306,10 @@ pub(crate) struct Regularity {
 
 impl Regularity {
     /// Poucos valores distintos para o número de mensagens: um oitavo delas, no máximo (e nunca menos que dois).
+    ///
+    /// O limite relativo cresce com o fluxo; sem um teto absoluto, um corte errado que gera milhares de pedaços sempre
+    /// acharia uma posição "estável" dentro de texto comum.
     pub(crate) fn is_stable(&self) -> bool {
-        self.distinct <= (self.seen / 8).max(2)
+        self.distinct <= (self.seen / 8).clamp(2, MAX_STABLE_DISTINCT)
     }
 }
