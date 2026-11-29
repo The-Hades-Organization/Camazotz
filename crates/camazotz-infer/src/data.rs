@@ -42,7 +42,10 @@ pub fn with_data(
         if hits.pairs.len() < MIN_HITS || hits.values.len() < MIN_DISTINCT_VALUES {
             continue;
         }
-        let total = writes_of_type.get(write.message.as_str()).copied().unwrap_or(hits.pairs.len());
+        let total = writes_of_type
+            .get(write.message.as_str())
+            .copied()
+            .unwrap_or(hits.pairs.len());
         links.push(DataLink {
             confidence: confidence_of(&hits, total)?,
             evidence: evidence_of(&hits),

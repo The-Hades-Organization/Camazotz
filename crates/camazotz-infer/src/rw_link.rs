@@ -51,7 +51,12 @@ pub(crate) fn locate(spec: &Spec, kind: usize, bytes: &[u8], session: SessionId)
                     continue;
                 }
                 if let Some(value) = parsed.scalar(&json.path) {
-                    found.push((DataTarget::Json { path: json.path.clone() }, value.to_string().into_bytes()));
+                    found.push((
+                        DataTarget::Json {
+                            path: json.path.clone(),
+                        },
+                        value.to_string().into_bytes(),
+                    ));
                 }
             }
         } else if message.fields[index].delimiter.is_none()
@@ -112,7 +117,10 @@ pub(crate) fn find_links(
         let values = locate(spec, kind, bytes, reference.session);
         match spec_type.role {
             MessageRole::Request => {
-                for earlier in pending.iter_mut().filter(|earlier| earlier.session == reference.session) {
+                for earlier in pending
+                    .iter_mut()
+                    .filter(|earlier| earlier.session == reference.session)
+                {
                     earlier.age += 1;
                 }
                 pending.retain(|earlier| earlier.age < LOOKAHEAD);

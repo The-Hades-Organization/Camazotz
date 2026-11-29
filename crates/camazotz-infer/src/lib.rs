@@ -49,11 +49,11 @@ mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};
+pub use data::with_data;
 pub use detect::{
     Alternative, Candidate, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES, TypeDetections, class_name,
     detect_fields,
 };
-pub use data::with_data;
 pub use detect_checksum::ChecksumFinding;
 pub use detect_sensitive::{detect_sensitive, mark_sensitive};
 pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
