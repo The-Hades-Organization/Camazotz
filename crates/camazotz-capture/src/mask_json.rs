@@ -92,7 +92,12 @@ pub(crate) fn find_json_values(data: &[u8], rules: &[JsonPath]) -> Vec<(usize, u
     let mut index = 0;
     while index < data.len() {
         if data[index] == b'{' || data[index] == b'[' {
-            let mut scan = Scan { data, rules, path: Vec::new(), found: Vec::new() };
+            let mut scan = Scan {
+                data,
+                rules,
+                path: Vec::new(),
+                found: Vec::new(),
+            };
             if let Some(end) = scan.value(index, 0) {
                 found.append(&mut scan.found);
                 index = end;

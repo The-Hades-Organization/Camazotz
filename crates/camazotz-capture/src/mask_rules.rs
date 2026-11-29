@@ -52,12 +52,20 @@ pub struct MaskRules {
 impl MaskRules {
     /// Só os detectores embutidos.
     pub fn builtin() -> Self {
-        Self { builtin: true, json_paths: Vec::new(), regexes: Vec::new(), fields: Vec::new() }
+        Self {
+            builtin: true,
+            json_paths: Vec::new(),
+            regexes: Vec::new(),
+            fields: Vec::new(),
+        }
     }
 
     /// Só as regras manuais, sem os detectores embutidos.
     pub fn manual_only() -> Self {
-        Self { builtin: false, ..Self::builtin() }
+        Self {
+            builtin: false,
+            ..Self::builtin()
+        }
     }
 
     /// Acrescenta as regras de um arquivo de máscara.
@@ -84,10 +92,16 @@ impl MaskRules {
             } else if line.starts_with('$') {
                 let path = JsonPath::parse(line).map_err(|err: JsonPathError| fail(err.to_string()))?;
                 self.json_paths.push(path);
-            } else if let Some((message, field)) = line.rsplit_once('.').filter(|(m, f)| !m.is_empty() && !f.is_empty()) {
-                self.fields.push(FieldRef { message: message.to_string(), field: field.to_string() });
+            } else if let Some((message, field)) = line.rsplit_once('.').filter(|(m, f)| !m.is_empty() && !f.is_empty())
+            {
+                self.fields.push(FieldRef {
+                    message: message.to_string(),
+                    field: field.to_string(),
+                });
             } else {
-                return Err(fail("expected `type.field`, a JSON path starting with `$`, or `re:<pattern>`".to_string()));
+                return Err(fail(
+                    "expected `type.field`, a JSON path starting with `$`, or `re:<pattern>`".to_string(),
+                ));
             }
         }
         Ok(())

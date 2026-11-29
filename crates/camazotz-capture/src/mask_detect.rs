@@ -34,7 +34,17 @@ const CREDENTIAL_KEYS: &[&str] = &[
 ];
 
 /// Chaves cujo valor identifica o dispositivo.
-const SERIAL_KEYS: &[&str] = &["serialnumber", "serial_number", "serial-number", "serialno", "serial", "deviceid", "device_id", "imei", "sn"];
+const SERIAL_KEYS: &[&str] = &[
+    "serialnumber",
+    "serial_number",
+    "serial-number",
+    "serialno",
+    "serial",
+    "deviceid",
+    "device_id",
+    "imei",
+    "sn",
+];
 
 /// Cabeçalhos cujo valor inteiro é credencial (depois do esquema, quando há).
 const AUTH_HEADERS: &[&str] = &["proxy-authorization", "authorization", "x-auth-token"];
@@ -150,7 +160,9 @@ fn value_after_key(data: &[u8], key_start: usize, key_end: usize, kind: Sensitiv
         return None;
     }
     let literal = &data[start..end];
-    let is_json_literal = JSON_LITERALS.iter().any(|word| literal.eq_ignore_ascii_case(word.as_bytes()));
+    let is_json_literal = JSON_LITERALS
+        .iter()
+        .any(|word| literal.eq_ignore_ascii_case(word.as_bytes()));
     if is_json_literal && data.get(value_start) != Some(&b'"') {
         return None;
     }
@@ -198,7 +210,11 @@ fn find_auth_headers(data: &[u8], spans: &mut Vec<Span>) {
 }
 
 fn header_line(data: &[u8], start: usize, end: usize, spans: &mut Vec<Span>) {
-    let Some(colon) = data[start..end].iter().position(|byte| *byte == b':').map(|offset| start + offset) else {
+    let Some(colon) = data[start..end]
+        .iter()
+        .position(|byte| *byte == b':')
+        .map(|offset| start + offset)
+    else {
         return;
     };
     let name = &data[start..colon];
@@ -206,15 +222,25 @@ fn header_line(data: &[u8], start: usize, end: usize, spans: &mut Vec<Span>) {
     if value_start >= end {
         return;
     }
-    if AUTH_HEADERS.iter().any(|header| name.eq_ignore_ascii_case(header.as_bytes())) {
+    if AUTH_HEADERS
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header.as_bytes()))
+    {
         // `Basic dXNlcjpwdw==`: o esquema fica, as credenciais saem. Sem esquema, o valor inteiro sai.
         let scheme_end = data[value_start..end]
             .iter()
             .position(|byte| *byte == b' ')
             .map(|offset| skip_spaces(data, value_start + offset));
         let credentials = scheme_end.filter(|at| *at < end).unwrap_or(value_start);
-        spans.push(Span { start: credentials, end, kind: SensitiveKind::Credential });
-    } else if COOKIE_HEADERS.iter().any(|header| name.eq_ignore_ascii_case(header.as_bytes())) {
+        spans.push(Span {
+            start: credentials,
+            end,
+            kind: SensitiveKind::Credential,
+        });
+    } else if COOKIE_HEADERS
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header.as_bytes()))
+    {
         cookie_values(data, value_start, end, spans);
     }
 }
@@ -229,7 +255,11 @@ fn cookie_values(data: &[u8], start: usize, end: usize, spans: &mut Vec<Span>) {
         if let Some(equals) = data[pair_start..pair_end].iter().position(|byte| *byte == b'=') {
             let value = pair_start + equals + 1;
             if value < pair_end {
-                spans.push(Span { start: value, end: pair_end, kind: SensitiveKind::Credential });
+                spans.push(Span {
+                    start: value,
+                    end: pair_end,
+                    kind: SensitiveKind::Credential,
+                });
             }
         }
         pair_start = skip_spaces(data, pair_end + 1);
@@ -245,7 +275,11 @@ fn find_macs(data: &[u8], spans: &mut Vec<Span>) {
     let mut index = 0;
     while index + length <= data.len() {
         if is_hex(data[index]) && (index == 0 || !is_hex(data[index - 1])) && mac_at(data, index) {
-            spans.push(Span { start: index, end: index + length, kind: SensitiveKind::Mac });
+            spans.push(Span {
+                start: index,
+                end: index + length,
+                kind: SensitiveKind::Mac,
+            });
             index += length;
         } else {
             index += 1;
@@ -284,7 +318,11 @@ fn find_ipv4(data: &[u8], spans: &mut Vec<Span>) {
             && (index == 0 || !(data[index - 1].is_ascii_alphanumeric() || data[index - 1] == b'.'));
         match starts_here.then(|| ipv4_end(data, index)).flatten() {
             Some(end) => {
-                spans.push(Span { start: index, end, kind: SensitiveKind::Ip });
+                spans.push(Span {
+                    start: index,
+                    end,
+                    kind: SensitiveKind::Ip,
+                });
                 index = end;
             }
             None => index += 1,

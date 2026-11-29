@@ -229,7 +229,8 @@ impl Masker {
         }
         let mut candidate = original.to_vec();
         for attempt in 0..MAX_ATTEMPTS {
-            let mut rng = Rng(self.seed ^ digest(original).rotate_left(17) ^ attempt.wrapping_mul(0xA24B_AED4_963E_E407));
+            let mut rng =
+                Rng(self.seed ^ digest(original).rotate_left(17) ^ attempt.wrapping_mul(0xA24B_AED4_963E_E407));
             candidate = invent(kind, original, &mut rng);
             let free = self.taken.get(&candidate).is_none_or(|owner| owner == original);
             if candidate != original && free {
@@ -320,7 +321,11 @@ fn local_unicast(first_octet: u8) -> u8 {
 
 fn invent_text_mac(original: &[u8], rng: &mut Rng) -> Vec<u8> {
     let upper = original.iter().any(u8::is_ascii_uppercase);
-    let digits: &[u8; 16] = if upper { b"0123456789ABCDEF" } else { b"0123456789abcdef" };
+    let digits: &[u8; 16] = if upper {
+        b"0123456789ABCDEF"
+    } else {
+        b"0123456789abcdef"
+    };
     let mut octets: Vec<u8> = (0..MAC_LEN).map(|_| rng.byte()).collect();
     octets[0] = local_unicast(octets[0]);
     let mut out = original.to_vec();
@@ -403,7 +408,11 @@ mod tests {
         assert!(is_text_mac(mac.as_bytes()), "{mac}");
         assert_ne!(mac, "00:1A:2B:3C:4D:5E");
         assert_eq!(u8::from_str_radix(&mac[0..2], 16).unwrap() & 0x03, 0x02);
-        assert!(mac.chars().filter(char::is_ascii_alphabetic).all(|c| c.is_ascii_uppercase()));
+        assert!(
+            mac.chars()
+                .filter(char::is_ascii_alphabetic)
+                .all(|c| c.is_ascii_uppercase())
+        );
     }
 
     #[test]
@@ -483,7 +492,10 @@ mod tests {
     #[test]
     fn text_without_sensitive_values_is_untouched() {
         let mut masker = masker();
-        assert_eq!(masked(&mut masker, "status ok temperature 21"), "status ok temperature 21");
+        assert_eq!(
+            masked(&mut masker, "status ok temperature 21"),
+            "status ok temperature 21"
+        );
         assert_eq!(masker.report().total(), 0);
     }
 }
