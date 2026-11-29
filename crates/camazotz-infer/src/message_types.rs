@@ -268,12 +268,21 @@ fn groups_from_type_key(proposal: &type_key::Proposal, indexes: &[usize], total:
             }),
             members: members.iter().map(|member| indexes[*member]).collect(),
             confidence: type_key::group_confidence(proposal, members.len()),
-            evidence: vec![format!(
-                "token {} (separator {:#04x}) of the header is {value:?} in {} of {total} message(s)",
-                proposal.field.index,
-                proposal.field.separator,
-                members.len()
-            )],
+            evidence: {
+                let mut evidence = vec![format!(
+                    "token {} (separator {:#04x}) of the header is {value:?} in {} of {total} message(s)",
+                    proposal.field.index,
+                    proposal.field.separator,
+                    members.len()
+                )];
+                if members.len() == 1 {
+                    evidence.push(
+                        "seen once: the key position is set by the other messages, the value itself does not recur"
+                            .to_string(),
+                    );
+                }
+                evidence
+            },
         })
         .collect()
 }
