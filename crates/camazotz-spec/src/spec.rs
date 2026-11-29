@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
+use crate::field::FieldRule;
 use crate::message::{MessageRole, MessageType};
 use crate::protocol::Protocol;
 
@@ -71,7 +72,7 @@ impl Spec {
             }
         }
         for message in &self.messages {
-            validate_message(message, &ids)?;
+            validate_message(message, &ids, &self.messages)?;
         }
         Ok(())
     }
@@ -81,7 +82,7 @@ fn invalid(reason: String) -> SpecError {
     SpecError::Invalid(reason)
 }
 
-fn validate_message(message: &MessageType, ids: &HashSet<&str>) -> Result<(), SpecError> {
+fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageType]) -> Result<(), SpecError> {
     let id = &message.id;
     if let Some(target) = &message.responds_to {
         if message.role != MessageRole::Response {
@@ -110,6 +111,19 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>) -> Result<(), Sp
             return Err(invalid(format!(
                 "field `{id}.{name}` overflows the message offset range"
             )));
+        }
+        if let Some(FieldRule::Echo(echo)) = field.rule {
+            // O eco aponta para um campo do pedido a que o tipo responde.
+            let source = message
+                .responds_to
+                .as_deref()
+                .and_then(|target| all.iter().find(|candidate| candidate.id == target));
+            if !source.is_some_and(|request| echo.request_field < request.fields.len()) {
+                return Err(invalid(format!(
+                    "field `{id}.{name}` echoes request field {} that does not exist",
+                    echo.request_field
+                )));
+            }
         }
     }
     Ok(())
