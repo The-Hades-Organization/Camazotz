@@ -98,12 +98,20 @@ pub(crate) fn detect(messages: &[&[u8]]) -> Option<Proposal> {
             && recurring as f32 >= MIN_RECURRING * seen as f32
     });
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    // Mensagens sem chave (vazias ou sem o bloco filho esperado) vão para o ruído em vez de sumirem.
+    let mut skipped: Vec<usize> = Vec::new();
     for (position, message) in messages.iter().enumerate() {
-        let Some(first) = message.first() else { continue };
+        let Some(first) = message.first() else {
+            skipped.push(position);
+            continue;
+        };
         let key = match (parsed[position].as_ref(), child_index) {
             (Some(tags), Some(index)) => match tags.get(index) {
                 Some(tag) => format!("{first:02x}/{tag:02x}"),
-                None => continue,
+                None => {
+                    skipped.push(position);
+                    continue;
+                }
             },
             _ => format!("{first:02x}"),
         };
@@ -116,7 +124,7 @@ pub(crate) fn detect(messages: &[&[u8]]) -> Option<Proposal> {
     {
         return None;
     }
-    let mut noise: Vec<usize> = single.into_values().flatten().collect();
+    let mut noise: Vec<usize> = single.into_values().flatten().chain(skipped).collect();
     noise.sort_unstable();
     Some(Proposal {
         confidence: covered as f32 / messages.len() as f32,

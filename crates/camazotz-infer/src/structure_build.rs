@@ -87,7 +87,10 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
 
     // Cada estrutura entra sozinha e só fica se a especificação continua válida (um eco de outro tipo pode apontar
     // para um campo que a fusão apaga); a que não passa deixa o tipo plano.
-    for item in &found {
+    // Pedidos primeiro: o eco de uma resposta se valida contra a estrutura do pedido, que precisa já estar na cópia.
+    let mut order: Vec<&Found> = found.iter().collect();
+    order.sort_by_key(|item| types.types[item.type_index].direction != camazotz_capture::Direction::ToDevice);
+    for item in order {
         let kind = &types.types[item.type_index];
         let echoes = echoes_of(item, &found, types);
         let mut candidate = spec.clone();

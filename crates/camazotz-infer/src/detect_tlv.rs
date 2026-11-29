@@ -530,7 +530,7 @@ pub(crate) fn best_fit(
 ) -> Option<Fitted> {
     let mut best: Option<(usize, usize, Fitted)> = None;
     for encoding in candidates() {
-        let Ok(found) = fit(regions, encoding) else { return None };
+        let Ok(found) = fit(regions, encoding) else { continue };
         let Some(found) = found else { continue };
         let lost = unexplained(&found, sessions, message_len);
         let better = best.as_ref().is_none_or(|(current_lost, current_depth, _)| {

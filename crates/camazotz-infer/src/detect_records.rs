@@ -26,7 +26,7 @@ const LOW_DISTINCT: usize = 8;
 pub(crate) struct Column {
     pub offset: usize,
     pub width: usize,
-    /// O valor (big endian) é o índice do registro mais uma base fixa, em toda mensagem.
+    /// O valor (big endian) é o índice do registro mais uma base, em toda mensagem, em toda mensagem.
     pub counter: bool,
 }
 
@@ -107,7 +107,13 @@ fn columns_of(tables: &[&[u8]], record: usize) -> Vec<Column> {
             for table in tables {
                 seen.extend(table.chunks(record).map(|row| row[column]));
             }
+            // Coluna que incrementa de linha em linha conta como baixa mesmo com mais de LOW_DISTINCT valores.
             seen.len() <= LOW_DISTINCT
+                || (tables.iter().any(|table| table.len() >= 2 * record)
+                    && tables.iter().all(|table| {
+                        let values: Vec<u8> = table.chunks(record).map(|row| row[column]).collect();
+                        values.windows(2).all(|pair| pair[1] == pair[0].wrapping_add(1))
+                    }))
         })
         .collect();
     let mut columns: Vec<Column> = Vec::new();
@@ -189,5 +195,13 @@ mod tests {
             .collect();
         let refs: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
         assert!(detect(&refs).is_none());
+    }
+
+    #[test]
+    fn given_more_than_eight_rows_when_detecting_then_the_incrementing_column_is_still_a_counter() {
+        let messages: Vec<Vec<u8>> = [12u8, 15, 10, 13, 11, 14].iter().map(|n| table(*n, *n * 13)).collect();
+        let refs: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
+        let found = detect(&refs).expect("registros");
+        assert!(found.columns.iter().any(|column| column.counter && column.offset == 0));
     }
 }

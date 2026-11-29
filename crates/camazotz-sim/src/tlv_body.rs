@@ -176,6 +176,19 @@ impl TlvPlan {
         })
     }
 
+    /// `bytes` com as folhas dinâmicas vazias (o prefixo antes da estrutura fica como está); `None` quando a região
+    /// não fecha como a estrutura. Serve para comparar a resposta gerada com a gravada sem as folhas que mudam de
+    /// valor e de largura.
+    pub(crate) fn masked(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let blocks = parse(bytes.get(self.offset..)?, self.shape, &self.constructed).ok()?;
+        let mut out = bytes[..self.offset].to_vec();
+        encode(self.shape, &blocks, "", &mut out, &mut |path, _| {
+            Ok(self.leaves.contains_key(path).then(Vec::new))
+        })
+        .ok()?;
+        Some(out)
+    }
+
     /// Os valores do pedido de que o eco precisa; vazio quando nenhuma folha ecoa.
     fn request_values(&self, request: Option<&[u8]>) -> Result<Requested, RuleError> {
         let mut asked = Requested::default();
@@ -221,6 +234,18 @@ fn encode(
     out: &mut Vec<u8>,
     replace: &mut Replace,
 ) -> Result<(), RuleError> {
+    encode_in(shape, blocks, parent, out, replace, &mut HashSet::new())
+}
+
+/// `done` guarda os caminhos já trocados: só a primeira ocorrência do documento vale, também entre pais repetidos.
+fn encode_in(
+    shape: Shape,
+    blocks: &[Block],
+    parent: &str,
+    out: &mut Vec<u8>,
+    replace: &mut Replace,
+    done: &mut HashSet<String>,
+) -> Result<(), RuleError> {
     let mut seen: BTreeMap<&[u8], usize> = BTreeMap::new();
     let length_of = |block: &Block, size: usize| -> Result<Vec<u8>, RuleError> {
         if size == block.recorded_size {
@@ -235,7 +260,11 @@ fn encode(
         *occurrence += 1;
         match &block.body {
             Body::Leaf(value) => {
-                let replaced = if first { replace(&path, value)? } else { None };
+                let replaced = if first && done.insert(path.clone()) {
+                    replace(&path, value)?
+                } else {
+                    None
+                };
                 let value = replaced.as_deref().unwrap_or(value);
                 out.extend_from_slice(&block.tag);
                 out.extend_from_slice(&length_of(block, value.len())?);
@@ -243,7 +272,7 @@ fn encode(
             }
             Body::Constructed(children) => {
                 let mut inner = Vec::new();
-                encode(shape, children, &path, &mut inner, replace)?;
+                encode_in(shape, children, &path, &mut inner, replace, done)?;
                 out.extend_from_slice(&block.tag);
                 out.extend_from_slice(&length_of(block, inner.len())?);
                 out.extend_from_slice(&inner);
@@ -642,5 +671,22 @@ mod tests {
         let plan = TlvPlan::build(&counted, &response, &[&recorded], None).unwrap();
         let patched = plan.apply(&recorded, None, 3).unwrap();
         assert_eq!(patched.bytes, vec![0x01, 0x30, 0x03, 0x02, 0x01, 0x08]);
+    }
+
+    #[test]
+    fn given_a_repeated_parent_when_applying_then_only_the_first_occurrence_is_replaced() {
+        let recorded = [0x01, 0x30, 0x03, 0x02, 0x01, 0x07, 0x30, 0x03, 0x02, 0x01, 0x08];
+        let patched = plan().apply(&recorded, Some(&request(&[9])), 0).unwrap();
+        assert_eq!(
+            patched.bytes,
+            [0x01, 0x30, 0x03, 0x02, 0x01, 0x09, 0x30, 0x03, 0x02, 0x01, 0x08]
+        );
+    }
+
+    #[test]
+    fn given_ids_of_other_widths_when_masking_then_the_responses_compare_equal() {
+        let plan = plan();
+        assert_eq!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[1, 2, 3], b"abc")));
+        assert_ne!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[7], b"abd")));
     }
 }

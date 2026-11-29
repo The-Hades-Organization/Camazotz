@@ -1294,6 +1294,14 @@ impl Plan {
                 json.neutralize(&blank(generated)) == json.neutralize(&blank(recorded))
                     && self.checksums_hold(kind, generated, recorded)
             }
+            // Folhas TLV que ecoam ou contam mudam de valor e de largura: compara sem elas (o resto igual, byte a byte).
+            None if self.types[kind].tlv.is_some() => {
+                let tlv = self.types[kind].tlv.as_ref().expect("conferido acima");
+                match (tlv.masked(generated), tlv.masked(recorded)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => self.reproduces_flat(kind, generated, recorded),
+                }
+            }
             None => self.reproduces_flat(kind, generated, recorded),
         }
     }
