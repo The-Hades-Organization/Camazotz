@@ -6,6 +6,7 @@
 //! fidelidade por resposta. A máquina de estados da conversa (`states`) entra como seção opcional; CRC e timestamp entram
 //! no v0.2.0, como valores novos das enumerações.
 
+mod actions;
 mod body;
 mod checksum;
 mod error;
@@ -19,6 +20,7 @@ mod sensitive;
 mod spec;
 mod states;
 
+pub use actions::MessageActions;
 pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };

@@ -1,17 +1,25 @@
-//! Formato de gravação do `relay` (versão 1).
+//! Formato de gravação do `relay` (versão 2; a versão 1 continua sendo lida).
 //!
 //! Todos os inteiros são big-endian. O arquivo é um cabeçalho seguido de registros, sem preenchimento:
 //!
 //! ```text
-//! cabeçalho  magic "CMZRELAY" (8 bytes) | versão u8 (=1) | papel u8 (0 = servidor, 1 = cliente)
+//! cabeçalho  magic "CMZRELAY" (8 bytes) | versão u8 (=2) | papel u8 (0 = servidor, 1 = cliente)
 //! registro   sessão u64 | instante u64 | direção u8 | tamanho u32 | payload (tamanho bytes)
 //! ```
 //!
 //! - `sessão`: identificador da conexão atendida pelo relay, começa em 1 e cresce por conexão aceita.
 //! - `instante`: nanossegundos desde a época Unix, em UTC.
-//! - `direção`: 0 = `ToDevice`, 1 = `FromDevice`.
+//! - `direção`: 0 = `ToDevice`, 1 = `FromDevice`, 2 = marca de ação (só na versão 2).
 //! - `payload`: um bloco de bytes como saiu de um `read`; não é uma mensagem do protocolo, e o limite
 //!   por bloco é [`MAX_PAYLOAD`]. Os blocos de uma direção, concatenados na ordem, reproduzem o fluxo.
+//!
+//! # Marcas de ação (versão 2)
+//!
+//! Um registro com direção 2 não é tráfego: é um rótulo que o operador pôs durante a gravação
+//! (`camazotz mark`). A sessão vale 0 e o payload é o nome da ação em UTF-8 (até [`MAX_ACTION`] bytes). Payload vazio
+//! encerra a ação aberta; um nome novo também a encerra e abre a seguinte. Os blocos de tráfego que vêm depois de uma
+//! marca, até a próxima, pertencem à ação dela. A versão 2 só acrescenta esse valor de direção ao formato 1: toda
+//! gravação da versão 1 é lida igual, sem marcas.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -19,7 +27,8 @@ use std::io::{self, Read, Write};
 use crate::{DeviceRole, Direction};
 
 const MAGIC: [u8; 8] = *b"CMZRELAY";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+const OLDEST_READABLE_VERSION: u8 = 1;
 const HEADER_LEN: usize = MAGIC.len() + 2;
 const RECORD_HEAD_LEN: usize = 8 + 8 + 1 + 4;
 
@@ -27,9 +36,41 @@ const ROLE_SERVER: u8 = 0;
 const ROLE_CLIENT: u8 = 1;
 const DIRECTION_TO_DEVICE: u8 = 0;
 const DIRECTION_FROM_DEVICE: u8 = 1;
+const DIRECTION_MARK: u8 = 2;
+/// Sessão dos registros de marca: não pertencem a nenhuma conexão.
+const MARK_SESSION: u64 = 0;
 
 /// Maior payload aceito num registro, na escrita e na leitura (limita a memória de um arquivo corrompido).
 pub const MAX_PAYLOAD: usize = 64 * 1024;
+
+/// Maior nome de ação aceito numa marca, em bytes.
+pub const MAX_ACTION: usize = 256;
+
+/// Rótulo posto pelo operador durante a gravação.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// Nanossegundos desde a época Unix (UTC) em que o relay recebeu a marca.
+    pub timestamp_ns: u64,
+    /// Ação que começa; `None` encerra a ação aberta sem abrir outra.
+    pub action: Option<String>,
+}
+
+/// O que um registro da gravação contém.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// Bloco de tráfego.
+    Data(Record),
+    /// Marca de ação (só em gravações da versão 2).
+    Mark(Mark),
+}
+
+/// Valida o nome de uma ação: não vazio, sem controle, até [`MAX_ACTION`] bytes.
+pub fn check_action(action: &str) -> Result<(), RecordingError> {
+    if action.is_empty() || action.len() > MAX_ACTION || action.chars().any(char::is_control) {
+        return Err(RecordingError::InvalidAction);
+    }
+    Ok(())
+}
 
 /// Um bloco de bytes gravado pelo relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +102,8 @@ pub enum RecordingError {
     Truncated,
     /// Payload maior que [`MAX_PAYLOAD`].
     PayloadTooLarge(usize),
+    /// Nome de ação vazio, longo demais, com caractere de controle ou que não é UTF-8.
+    InvalidAction,
 }
 
 impl fmt::Display for RecordingError {
@@ -73,6 +116,10 @@ impl fmt::Display for RecordingError {
             Self::BadDirection(b) => write!(f, "invalid direction byte {b}"),
             Self::Truncated => write!(f, "recording is truncated"),
             Self::PayloadTooLarge(n) => write!(f, "record payload of {n} bytes exceeds {MAX_PAYLOAD}"),
+            Self::InvalidAction => write!(
+                f,
+                "invalid action name (must be 1 to {MAX_ACTION} bytes of UTF-8 without control characters)"
+            ),
         }
     }
 }
@@ -111,23 +158,47 @@ impl<W: Write> RecordingWriter<W> {
 
     /// Acrescenta um registro e descarrega o destino.
     pub fn write_record(&mut self, record: &Record) -> Result<(), RecordingError> {
-        let len = record.payload.len();
-        if len > MAX_PAYLOAD {
-            return Err(RecordingError::PayloadTooLarge(len));
-        }
         let direction = match record.direction {
             Direction::ToDevice => DIRECTION_TO_DEVICE,
             Direction::FromDevice => DIRECTION_FROM_DEVICE,
         };
+        self.write_raw(record.session, record.timestamp_ns, direction, &record.payload)
+    }
+
+    /// Acrescenta uma marca de ação e descarrega o destino.
+    pub fn write_mark(&mut self, mark: &Mark) -> Result<(), RecordingError> {
+        let name = match &mark.action {
+            Some(action) => {
+                check_action(action)?;
+                action.as_bytes()
+            }
+            None => &[],
+        };
+        self.write_raw(MARK_SESSION, mark.timestamp_ns, DIRECTION_MARK, name)
+    }
+
+    /// Acrescenta um registro de qualquer tipo.
+    pub fn write_entry(&mut self, entry: &Entry) -> Result<(), RecordingError> {
+        match entry {
+            Entry::Data(record) => self.write_record(record),
+            Entry::Mark(mark) => self.write_mark(mark),
+        }
+    }
+
+    fn write_raw(&mut self, session: u64, timestamp_ns: u64, direction: u8, payload: &[u8]) -> Result<(), RecordingError> {
+        let len = payload.len();
+        if len > MAX_PAYLOAD {
+            return Err(RecordingError::PayloadTooLarge(len));
+        }
         // MAX_PAYLOAD cabe em u32, então a conversão não falha depois da checagem acima.
         let len_u32 = u32::try_from(len).map_err(|_| RecordingError::PayloadTooLarge(len))?;
         let mut head = [0u8; RECORD_HEAD_LEN];
-        head[..8].copy_from_slice(&record.session.to_be_bytes());
-        head[8..16].copy_from_slice(&record.timestamp_ns.to_be_bytes());
+        head[..8].copy_from_slice(&session.to_be_bytes());
+        head[8..16].copy_from_slice(&timestamp_ns.to_be_bytes());
         head[16] = direction;
         head[17..].copy_from_slice(&len_u32.to_be_bytes());
         self.out.write_all(&head)?;
-        self.out.write_all(&record.payload)?;
+        self.out.write_all(payload)?;
         self.out.flush()?;
         Ok(())
     }
@@ -142,6 +213,7 @@ impl<W: Write> RecordingWriter<W> {
 pub struct RecordingReader<R: Read> {
     input: R,
     role: DeviceRole,
+    version: u8,
 }
 
 impl<R: Read> RecordingReader<R> {
@@ -154,7 +226,7 @@ impl<R: Read> RecordingReader<R> {
         if header[..8] != MAGIC {
             return Err(RecordingError::BadMagic);
         }
-        if header[8] != VERSION {
+        if !(OLDEST_READABLE_VERSION..=VERSION).contains(&header[8]) {
             return Err(RecordingError::UnsupportedVersion(header[8]));
         }
         let role = match header[9] {
@@ -162,7 +234,16 @@ impl<R: Read> RecordingReader<R> {
             ROLE_CLIENT => DeviceRole::Client,
             other => return Err(RecordingError::BadRole(other)),
         };
-        Ok(Self { input, role })
+        Ok(Self {
+            input,
+            role,
+            version: header[8],
+        })
+    }
+
+    /// Versão do formato do arquivo (1 ou 2).
+    pub fn version(&self) -> u8 {
+        self.version
     }
 
     /// Papel do dispositivo na sessão gravada.
@@ -170,15 +251,28 @@ impl<R: Read> RecordingReader<R> {
         self.role
     }
 
-    /// Próximo registro; `None` no fim limpo do arquivo.
+    /// Próximo registro de tráfego; `None` no fim limpo do arquivo. As marcas de ação são puladas: quem precisa delas
+    /// usa [`next_entry`](Self::next_entry).
     pub fn next_record(&mut self) -> Result<Option<Record>, RecordingError> {
+        loop {
+            match self.next_entry()? {
+                Some(Entry::Data(record)) => return Ok(Some(record)),
+                Some(Entry::Mark(_)) => {}
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// Próximo registro, de tráfego ou marca; `None` no fim limpo do arquivo.
+    pub fn next_entry(&mut self) -> Result<Option<Entry>, RecordingError> {
         let mut head = [0u8; RECORD_HEAD_LEN];
         if !read_exact_or_eof(&mut self.input, &mut head)? {
             return Ok(None);
         }
         let direction = match head[16] {
-            DIRECTION_TO_DEVICE => Direction::ToDevice,
-            DIRECTION_FROM_DEVICE => Direction::FromDevice,
+            DIRECTION_TO_DEVICE => Some(Direction::ToDevice),
+            DIRECTION_FROM_DEVICE => Some(Direction::FromDevice),
+            DIRECTION_MARK if self.version >= 2 => None,
             other => return Err(RecordingError::BadDirection(other)),
         };
         let len = u32::from_be_bytes([head[17], head[18], head[19], head[20]]) as usize;
@@ -187,14 +281,25 @@ impl<R: Read> RecordingReader<R> {
         }
         let mut payload = vec![0u8; len];
         self.input.read_exact(&mut payload).map_err(truncated_or_io)?;
-        Ok(Some(Record {
+        let timestamp_ns = u64::from_be_bytes([
+            head[8], head[9], head[10], head[11], head[12], head[13], head[14], head[15],
+        ]);
+        let Some(direction) = direction else {
+            let action = if payload.is_empty() {
+                None
+            } else {
+                let name = String::from_utf8(payload).map_err(|_| RecordingError::InvalidAction)?;
+                check_action(&name)?;
+                Some(name)
+            };
+            return Ok(Some(Entry::Mark(Mark { timestamp_ns, action })));
+        };
+        Ok(Some(Entry::Data(Record {
             session: u64::from_be_bytes([head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7]]),
-            timestamp_ns: u64::from_be_bytes([
-                head[8], head[9], head[10], head[11], head[12], head[13], head[14], head[15],
-            ]),
+            timestamp_ns,
             direction,
             payload,
-        }))
+        })))
     }
 }
 

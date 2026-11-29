@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::mask::Masker;
 use crate::pcap::{Capture, LinkType, Timestamp};
-use crate::relay::recording::{Record, RecordingReader, RecordingWriter};
+use crate::relay::recording::{Entry, Record, RecordingReader, RecordingWriter};
 use crate::sanitize::{SanitizeError, SanitizeStats, Sanitized, SanitizedFrame, fix_checksums, sanitize_capture};
 use crate::{DeviceRole, Direction};
 
@@ -73,7 +73,15 @@ pub fn is_recording_file(path: &Path) -> bool {
 /// Grava em `output` um `pcap` saneado de `input` (captura ou gravação).
 pub fn export_sanitized(input: &Path, output: &Path, masker: &mut Masker) -> Result<ExportSummary, SanitizeError> {
     let (sanitized, records) = if is_recording(input)? {
-        let (records, role) = read_recording(input)?;
+        let (entries, role) = read_recording(input)?;
+        // O `pcap` sintético só carrega tráfego: as marcas de ação ficam de fora.
+        let records = entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Data(record) => Some(record),
+                Entry::Mark(_) => None,
+            })
+            .collect();
         let records = mask_records(records, masker);
         let count = records.len() as u64;
         (synthesize(&records, role), count)
@@ -90,12 +98,12 @@ pub fn export_sanitized(input: &Path, output: &Path, masker: &mut Masker) -> Res
 
 /// Saneia uma gravação `CMZRELAY`, mantendo o formato, o tamanho e a ordem dos registros.
 pub fn sanitize_recording(input: &Path, output: &Path, masker: &mut Masker) -> Result<ExportSummary, SanitizeError> {
-    let (records, role) = read_recording(input)?;
-    let records = mask_records(records, masker);
-    let count = records.len() as u64;
+    let (entries, role) = read_recording(input)?;
+    let entries = mask_entries(entries, masker);
+    let count = entries.iter().filter(|entry| matches!(entry, Entry::Data(_))).count() as u64;
     let mut writer = RecordingWriter::new(BufWriter::new(File::create(output)?), role)?;
-    for record in &records {
-        writer.write_record(record)?;
+    for entry in &entries {
+        writer.write_entry(entry)?;
     }
     writer.into_inner().flush()?;
     Ok(ExportSummary {
@@ -104,14 +112,42 @@ pub fn sanitize_recording(input: &Path, output: &Path, masker: &mut Masker) -> R
     })
 }
 
-fn read_recording(path: &Path) -> Result<(Vec<Record>, DeviceRole), SanitizeError> {
+fn read_recording(path: &Path) -> Result<(Vec<Entry>, DeviceRole), SanitizeError> {
     let mut reader = RecordingReader::new(BufReader::new(File::open(path)?))?;
     let role = reader.role();
-    let mut records = Vec::new();
-    while let Some(record) = reader.next_record()? {
-        records.push(record);
+    let mut entries = Vec::new();
+    while let Some(entry) = reader.next_entry()? {
+        entries.push(entry);
     }
-    Ok((records, role))
+    Ok((entries, role))
+}
+
+/// Mascara o tráfego e deixa as marcas de ação como estão (são rótulos do operador, não tráfego), na mesma ordem.
+fn mask_entries(entries: Vec<Entry>, masker: &mut Masker) -> Vec<Entry> {
+    let mut slots: Vec<Option<usize>> = Vec::with_capacity(entries.len());
+    let mut records: Vec<Record> = Vec::new();
+    let mut marks = Vec::new();
+    for entry in entries {
+        match entry {
+            Entry::Data(record) => {
+                slots.push(Some(records.len()));
+                records.push(record);
+            }
+            Entry::Mark(mark) => {
+                slots.push(None);
+                marks.push(mark);
+            }
+        }
+    }
+    let mut records = mask_records(records, masker).into_iter();
+    let mut marks = marks.into_iter();
+    slots
+        .into_iter()
+        .filter_map(|slot| match slot {
+            Some(_) => records.next().map(Entry::Data),
+            None => marks.next().map(Entry::Mark),
+        })
+        .collect()
 }
 
 /// Mascara o fluxo de cada (sessão, direção) inteiro, para um valor cortado entre dois blocos ser pego, e devolve

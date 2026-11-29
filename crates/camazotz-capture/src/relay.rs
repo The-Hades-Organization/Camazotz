@@ -8,12 +8,37 @@
 //!
 //! O formato da gravação está documentado no módulo [`recording`].
 
+#[cfg(unix)]
+pub mod control;
+#[cfg(not(unix))]
+mod control {
+    //! Sem socket Unix não há canal de controle: o relay grava, só que sem marcas.
+    use std::io;
+
+    use tokio::sync::mpsc;
+
+    use super::{Clock, Entry};
+
+    pub(super) const MAX_CONTROL_CONNECTIONS: usize = 1;
+    pub(super) struct ControlListener;
+    pub(super) struct Stream;
+
+    impl ControlListener {
+        pub(super) async fn accept(&self) -> io::Result<Stream> {
+            std::future::pending().await
+        }
+    }
+
+    pub(super) async fn serve(_stream: Stream, _clock: Clock, _records: mpsc::Sender<Entry>) {}
+}
 pub mod recording;
 
 use std::fmt;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,7 +50,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
 use crate::{DeviceRole, Direction};
-pub use recording::{MAX_PAYLOAD, Record, RecordingError, RecordingReader, RecordingWriter};
+pub use recording::{Entry, MAX_ACTION, MAX_PAYLOAD, Mark, Record, RecordingError, RecordingReader, RecordingWriter};
 
 const READ_BLOCK: usize = 16 * 1024;
 const RECORD_QUEUE: usize = 1024;
@@ -62,6 +87,9 @@ pub struct RelayConfig {
     pub idle_timeout: Duration,
     /// Conexões simultâneas; as excedentes são fechadas na hora.
     pub max_sessions: usize,
+    /// Socket Unix em que o relay recebe `camazotz mark`; sem ele a gravação não tem marcas. Ver [`control`].
+    #[cfg(unix)]
+    pub control: Option<PathBuf>,
 }
 
 impl RelayConfig {
@@ -74,6 +102,8 @@ impl RelayConfig {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             max_sessions: DEFAULT_MAX_SESSIONS,
+            #[cfg(unix)]
+            control: None,
         }
     }
 }
@@ -89,6 +119,8 @@ pub enum RelayError {
     Recording(RecordingError),
     /// `max_sessions` igual a zero.
     NoSessionSlots,
+    /// Não foi possível abrir o canal de controle.
+    Control(io::Error),
 }
 
 impl fmt::Display for RelayError {
@@ -98,6 +130,7 @@ impl fmt::Display for RelayError {
             Self::Accept(e) => write!(f, "accept failed: {e}"),
             Self::Recording(e) => write!(f, "recording failed: {e}"),
             Self::NoSessionSlots => write!(f, "max_sessions must be at least 1"),
+            Self::Control(e) => write!(f, "cannot open the control socket: {e}"),
         }
     }
 }
@@ -105,7 +138,7 @@ impl fmt::Display for RelayError {
 impl std::error::Error for RelayError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Bind(e) | Self::Accept(e) => Some(e),
+            Self::Bind(e) | Self::Accept(e) | Self::Control(e) => Some(e),
             Self::Recording(e) => Some(e),
             Self::NoSessionSlots => None,
         }
@@ -153,7 +186,8 @@ pub struct Relay {
     listener: TcpListener,
     config: RelayConfig,
     clock: Clock,
-    records: mpsc::Sender<Record>,
+    records: mpsc::Sender<Entry>,
+    control: Option<control::ControlListener>,
     writer: JoinHandle<Result<(), RecordingError>>,
 }
 
@@ -164,12 +198,21 @@ impl Relay {
             return Err(RelayError::NoSessionSlots);
         }
         let listener = TcpListener::bind(config.listen).await.map_err(RelayError::Bind)?;
+        #[cfg(unix)]
+        let control = config
+            .control
+            .as_deref()
+            .map(control::ControlListener::bind)
+            .transpose()
+            .map_err(RelayError::Control)?;
+        #[cfg(not(unix))]
+        let control: Option<control::ControlListener> = None;
         let mut recording = RecordingWriter::new(out, config.role).map_err(RelayError::Recording)?;
-        let (records, mut queue) = mpsc::channel::<Record>(RECORD_QUEUE);
+        let (records, mut queue) = mpsc::channel::<Entry>(RECORD_QUEUE);
         // Escrita síncrona fica fora das tarefas de rede, numa thread própria.
         let writer = tokio::task::spawn_blocking(move || {
-            while let Some(record) = queue.blocking_recv() {
-                recording.write_record(&record)?;
+            while let Some(entry) = queue.blocking_recv() {
+                recording.write_entry(&entry)?;
             }
             Ok(())
         });
@@ -178,6 +221,7 @@ impl Relay {
             config,
             clock: system_clock(),
             records,
+            control,
             writer,
         })
     }
@@ -201,6 +245,7 @@ impl Relay {
             config,
             clock,
             records,
+            control,
             mut writer,
         } = self;
         let slots = Arc::new(Semaphore::new(config.max_sessions));
@@ -212,6 +257,8 @@ impl Relay {
         // uma próxima sessão tentar enviar para descobrir a falha.
         let mut writer_outcome = None;
         tokio::pin!(shutdown);
+        let control_slots = Arc::new(Semaphore::new(control::MAX_CONTROL_CONNECTIONS));
+        let mut control_tasks: JoinSet<()> = JoinSet::new();
 
         loop {
             tokio::select! {
@@ -246,6 +293,17 @@ impl Relay {
                         outcome
                     });
                 }
+                accepted = accept_control(&control) => {
+                    // Falha ao aceitar no canal de controle não derruba a gravação.
+                    if let (Ok(stream), Ok(permit)) = (accepted, Arc::clone(&control_slots).try_acquire_owned()) {
+                        let (clock, records) = (Arc::clone(&clock), records.clone());
+                        control_tasks.spawn(async move {
+                            control::serve(stream, clock, records).await;
+                            drop(permit);
+                        });
+                    }
+                }
+                Some(_) = control_tasks.join_next(), if !control_tasks.is_empty() => {}
                 Some(joined) = sessions.join_next(), if !sessions.is_empty() => {
                     match joined {
                         Ok(Ok(())) => {}
@@ -265,6 +323,12 @@ impl Relay {
 
         sessions.abort_all();
         while sessions.join_next().await.is_some() {}
+        {
+            control_tasks.abort_all();
+            while control_tasks.join_next().await.is_some() {}
+            // Dono do socket: sai do disco junto com o relay.
+            drop(control);
+        }
         drop(records);
         let finished = match writer_outcome {
             Some(finished) => finished,
@@ -279,6 +343,14 @@ impl Relay {
     }
 }
 
+/// Próxima conexão do canal de controle; sem canal, nunca completa.
+async fn accept_control(control: &Option<control::ControlListener>) -> io::Result<control::Stream> {
+    match control {
+        Some(listener) => listener.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
 struct SessionContext {
     id: u64,
     role: DeviceRole,
@@ -286,7 +358,7 @@ struct SessionContext {
     connect_timeout: Duration,
     idle_timeout: Duration,
     clock: Clock,
-    records: mpsc::Sender<Record>,
+    records: mpsc::Sender<Entry>,
 }
 
 /// Estado compartilhado pelas duas direções de uma sessão.
@@ -294,7 +366,7 @@ struct Pump {
     session: u64,
     idle_timeout: Duration,
     clock: Clock,
-    records: mpsc::Sender<Record>,
+    records: mpsc::Sender<Entry>,
     started: Instant,
     /// Milissegundos desde `started` da última atividade em qualquer direção.
     last_activity_ms: Arc<AtomicU64>,
@@ -354,12 +426,12 @@ where
         pump.touch();
         let block = &buf[..read];
         pump.records
-            .send(Record {
+            .send(Entry::Data(Record {
                 session: pump.session,
                 timestamp_ns: (pump.clock)(),
                 direction,
                 payload: block.to_vec(),
-            })
+            }))
             .await
             .map_err(|_| SessionError::RecordingClosed)?;
         tokio::time::timeout(pump.idle_timeout, to.write_all(block))

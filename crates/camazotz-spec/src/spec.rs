@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::actions::MessageActions;
 use crate::body::{JsonClass, MessageBody};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
@@ -30,6 +31,9 @@ pub struct Spec {
     /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitive: Vec<SensitiveMark>,
+    /// Ações do operador em que cada tipo apareceu (só em gravações do `relay` com marcas); ausente quando não há.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<MessageActions>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -49,6 +53,7 @@ impl Spec {
             states: None,
             bodies: Vec::new(),
             sensitive: Vec::new(),
+            actions: Vec::new(),
         }
     }
 
@@ -106,8 +111,28 @@ impl Spec {
                 )));
             }
         }
+        validate_actions(&self.actions, &ids)?;
         Ok(())
     }
+}
+
+fn validate_actions(actions: &[MessageActions], ids: &HashSet<&str>) -> Result<(), SpecError> {
+    let mut seen = HashSet::new();
+    for entry in actions {
+        if !ids.contains(entry.message.as_str()) {
+            return Err(invalid(format!(
+                "actions name `{}`, which is not a message type of the specification",
+                entry.message
+            )));
+        }
+        if !seen.insert(entry.message.as_str()) {
+            return Err(invalid(format!("actions repeat the message type `{}`", entry.message)));
+        }
+        if entry.actions.is_empty() || entry.actions.iter().any(String::is_empty) {
+            return Err(invalid(format!("actions of `{}` must be non-empty names", entry.message)));
+        }
+    }
+    Ok(())
 }
 
 fn invalid(reason: String) -> SpecError {

@@ -1,7 +1,9 @@
 //! Um módulo por subcomando.
 
+pub mod capture;
 pub mod emit;
 pub mod infer;
+pub mod mark;
 pub mod mask;
 pub mod relay;
 pub mod simulate;

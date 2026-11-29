@@ -28,6 +28,10 @@ pub struct InferArgs {
     /// Window of the k-tails merge that builds the conversation state machine (1 to 4; default 2).
     #[arg(long, value_name = "K")]
     pub states_k: Option<usize>,
+    /// Use only the traffic recorded under this action (`camazotz mark "<action>"` while `relay` records). Needs a
+    /// relay recording.
+    #[arg(long, value_name = "ACTION")]
+    pub label: Option<String>,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
@@ -35,7 +39,7 @@ pub struct InferArgs {
 
 pub fn run(args: &InferArgs) -> Result<(), CliError> {
     let profile = args.target.resolve(CaptureRole::Server)?;
-    let dataset = Dataset::load(&args.capture, &profile)?;
+    let dataset = Dataset::load_labelled(&args.capture, &profile, args.label.as_deref())?;
 
     let types = infer_types(&dataset.flows, &dataset.analyses);
     let fields = infer_fields(&dataset.flows, &dataset.analyses, &types);
@@ -68,6 +72,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
     camazotz_infer::mark_sensitive(&mut spec);
+    spec.actions = dataset.actions_by_type(&types);
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 
@@ -99,6 +104,9 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
                 decision.confidence
             );
         }
+    }
+    if !dataset.labels.actions.is_empty() {
+        let _ = writeln!(out, "Actions: {}", dataset.labels.actions.join(", "));
     }
     let requests = spec.messages.iter().filter(|m| m.role == MessageRole::Request).count();
     let _ = writeln!(
@@ -132,9 +140,14 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         } else {
             confidences.iter().sum::<f64>() / confidences.len() as f64
         };
+        let seen_in = spec
+            .actions
+            .iter()
+            .find(|entry| entry.message == message.id)
+            .map_or_else(String::new, |entry| format!(", actions: {}", entry.actions.join(", ")));
         let _ = writeln!(
             out,
-            "  {:<24} {} fields, mean confidence {mean:.2}",
+            "  {:<24} {} fields, mean confidence {mean:.2}{seen_in}",
             message.id,
             message.fields.len()
         );

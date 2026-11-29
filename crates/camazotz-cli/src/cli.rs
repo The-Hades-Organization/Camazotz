@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{emit, infer, mask, relay, simulate, validate};
+use crate::commands::{capture, emit, infer, mark, mask, relay, simulate, validate};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -22,6 +22,10 @@ pub enum Command {
     Infer(infer::InferArgs),
     /// Record a conversation between a legitimate client and a device (a recording proxy).
     Relay(relay::RelayArgs),
+    /// Mark the start of an action in the recording a running `relay` is writing.
+    Mark(mark::MarkArgs),
+    /// Capture a network interface live to a `pcapng` (needs a build with the `live` feature).
+    Capture(capture::CaptureArgs),
     /// Serve a specification as a simulated device, answering by replay.
     Simulate(simulate::SimulateArgs),
     /// Send the same requests to two targets and compare the responses field by field.
@@ -43,6 +47,8 @@ pub async fn dispatch(command: &Command) -> Result<(), CliError> {
     match command {
         Command::Infer(args) => infer::run(args),
         Command::Relay(args) => relay::run(args).await,
+        Command::Mark(args) => mark::run(args).await,
+        Command::Capture(args) => capture::run(args).await,
         Command::Simulate(args) => simulate::run(args).await,
         Command::Diff(args) => validate::diff(args).await,
         Command::Coverage(args) => validate::coverage(args),
