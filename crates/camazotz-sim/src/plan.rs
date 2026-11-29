@@ -22,6 +22,7 @@ use crate::error::SimError;
 use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
+use crate::timing::TimingPlan;
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::wire::Place;
 
@@ -86,14 +87,14 @@ struct Exchange {
 
 /// Mensagem que o dispositivo manda por iniciativa própria, no ponto da conversa em que a gravação a mostra.
 #[derive(Debug, Clone)]
-struct Initiated {
-    message_type: usize,
-    bytes: Vec<u8>,
+pub(crate) struct Initiated {
+    pub(crate) message_type: usize,
+    pub(crate) bytes: Vec<u8>,
     /// Quantos pedidos a gravação tinha recebido quando a mensagem saiu; ela só sai depois do mesmo número de pedidos.
-    after_requests: usize,
+    pub(crate) after_requests: usize,
     /// Tempo gravado entre a mensagem anterior da conversa e esta.
-    delay: Duration,
-    basis: InitiativeBasis,
+    pub(crate) delay: Duration,
+    pub(crate) basis: InitiativeBasis,
 }
 
 /// Mensagem enviada sem pedido, com o motivo que o log registra.
@@ -171,6 +172,7 @@ pub struct Plan {
     now: Now,
     session_ids: SessionIds,
     assigned_sessions: Arc<Sequence>,
+    timing: TimingPlan,
 }
 
 impl Plan {
@@ -229,11 +231,13 @@ impl Plan {
         if exchanges.is_empty() && initiated.is_empty() {
             return Err(SimError::NothingToReplay);
         }
+        let timing = TimingPlan::build(&spec, &initiated);
         let mut plan = Self {
             spec,
             types,
             exchanges,
             initiated,
+            timing,
             now: Now(Arc::new(SystemTime::now)),
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
@@ -267,6 +271,50 @@ impl Plan {
 
     pub fn spec(&self) -> &Spec {
         &self.spec
+    }
+
+    pub(crate) fn timing(&self) -> &TimingPlan {
+        &self.timing
+    }
+
+    /// Índice do tipo de mensagem com esse `id`.
+    pub(crate) fn kind_of(&self, id: &str) -> Option<usize> {
+        self.spec.messages.iter().position(|message| message.id == id)
+    }
+
+    /// Uma mensagem gravada do tipo: a primeira espontânea ou, na falta, a primeira resposta.
+    pub(crate) fn sample_of(&self, kind: usize) -> Option<&[u8]> {
+        self.initiated
+            .iter()
+            .find(|item| item.message_type == kind)
+            .map(|item| item.bytes.as_slice())
+            .or_else(|| {
+                self.exchanges
+                    .iter()
+                    .find(|exchange| exchange.response_type == kind)
+                    .map(|exchange| exchange.response.as_slice())
+            })
+    }
+
+    /// Como `new_session`, sem as mensagens espontâneas que o ritmo medido (periódicas) passa a conduzir.
+    pub(crate) fn new_session_scheduled(&self) -> SessionState {
+        let mut state = self.new_session();
+        state
+            .pending
+            .retain(|index| !self.timing.is_periodic(self.initiated[*index].message_type));
+        state
+    }
+
+    /// Mensagem sem pedido, fora da lista gravada (ritmo medido ou script de eventos).
+    pub(crate) fn spontaneous(
+        &self,
+        state: &mut SessionState,
+        kind: usize,
+        bytes: &[u8],
+        shift: Option<(usize, isize)>,
+    ) -> Response {
+        state.sent_unprompted += 1;
+        self.render_shifted(state, kind, bytes, None, shift)
     }
 
     pub fn new_session(&self) -> SessionState {
@@ -440,6 +488,18 @@ impl Plan {
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
+        self.render_shifted(state, kind, recorded, request, None)
+    }
+
+    /// `shift`: (fim do trecho, delta) quando `recorded` já traz o corpo reescrito com outra largura.
+    fn render_shifted(
+        &self,
+        state: &mut SessionState,
+        kind: usize,
+        recorded: &[u8],
+        request: Option<&[u8]>,
+        shift: Option<(usize, isize)>,
+    ) -> Response {
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
@@ -452,7 +512,10 @@ impl Plan {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
-                let rules = self.rules_for(kind, recorded, request);
+                let rules = self.rules_for(kind, recorded, request).and_then(|rules| match shift {
+                    Some((boundary, delta)) => shift_rules(&rules, boundary, delta).ok(),
+                    None => Some(rules),
+                });
                 if let Some(rules) = &rules {
                     self.assign_session_id(state, rules);
                 }
