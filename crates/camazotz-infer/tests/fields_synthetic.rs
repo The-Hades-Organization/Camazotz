@@ -222,3 +222,43 @@ fn given_inferred_fields_when_mapping_to_the_spec_then_every_field_is_unknown_an
         assert!((0.0..=1.0).contains(&field.confidence.get()));
     }
 }
+
+#[test]
+fn given_a_type_without_messages_between_two_others_when_inferring_then_the_result_keeps_the_type_order() {
+    let flows = [datagram_flow(&[vec![1, 2, 3, 4], vec![1, 2, 3, 5]])];
+    let analyses = analyze(&flows);
+    let mut types = single_type(&flows, &analyses);
+    let mut empty = types.types[0].clone();
+    empty.id = "to_device.t02".to_string();
+    empty.messages.clear();
+    let mut last = types.types[0].clone();
+    last.id = "to_device.t03".to_string();
+    types.types.push(empty);
+    types.types.push(last);
+
+    let analysis = infer_fields(&flows, &analyses, &types);
+
+    let ids: Vec<&str> = analysis.types.iter().map(|kind| kind.type_id.as_str()).collect();
+    assert_eq!(ids, ["to_device.t01", "to_device.t02", "to_device.t03"]);
+    assert!(analysis.types[1].fields.is_empty());
+}
+
+#[test]
+fn given_long_messages_of_the_same_size_when_inferring_then_no_truncation_warning_is_raised() {
+    let mut next = noise(7);
+    let messages: Vec<Vec<u8>> = (0..8).map(|_| (0..300).map(|_| next()).collect()).collect();
+    let flows = [datagram_flow(&messages)];
+    let analyses = analyze(&flows);
+    let types = single_type(&flows, &analyses);
+
+    let analysis = infer_fields(&flows, &analyses, &types);
+
+    assert!(
+        analysis
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("were not analysed")),
+        "{:?}",
+        analysis.warnings
+    );
+}
