@@ -126,7 +126,7 @@ impl MessageType {
     }
 
     /// O tipo com `offset` e `width` de cada campo refeitos para `message`. Campo com `delimiter` mede até a primeira
-    /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida. `None` quando
+    /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida; o token delimitado vazio fica com largura zero. `None` quando
     /// a mensagem não comporta os campos. Sem campo variável devolve uma cópia.
     pub fn resolved(&self, message: &[u8]) -> Option<MessageType> {
         let mut resolved = self.clone();
@@ -143,7 +143,8 @@ impl MessageType {
                 Some(delimiter) => rest.iter().position(|byte| *byte == delimiter).unwrap_or(rest.len()),
                 None => original.width,
             };
-            if width == 0 || width > rest.len() {
+            // Um token delimitado pode vir vazio (o parâmetro ausente); o campo fixo nunca tem largura zero.
+            if (width == 0 && original.delimiter.is_none()) || width > rest.len() {
                 return None;
             }
             field.offset = cursor;
@@ -242,7 +243,17 @@ mod resolved_tests {
     fn a_message_that_does_not_fit_does_not_resolve() {
         let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
         assert_eq!(ty.resolved(b"abc\x00z"), None);
-        assert_eq!(ty.resolved(b"\x00\x00zz"), None);
+        assert_eq!(ty.resolved(b"\x00\x00"), None);
+    }
+
+    #[test]
+    fn a_delimited_token_may_be_empty_but_a_fixed_field_may_not() {
+        let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
+        let resolved = ty.resolved(b"\x00\x00zz").expect("empty token");
+        let spans: Vec<_> = resolved.fields.iter().map(|f| (f.offset, f.width)).collect();
+        assert_eq!(spans, vec![(0, 0), (0, 1), (1, 2)]);
+        let fixed = message_type(vec![field(0, 2, None), field(2, 1, Some(0))]);
+        assert_eq!(fixed.resolved(b"a"), None);
     }
 
     #[test]

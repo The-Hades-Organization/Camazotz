@@ -364,7 +364,7 @@ fn simulator_dials_stays_quiet_then_answers_the_handshake_and_every_resource() {
     let mut seen = BTreeSet::new();
     let mut forms = BTreeSet::new();
     for (serial, request) in recorded.iter().enumerate() {
-        let empty_form = path_of(request) == PARAMS_PATH && token(request, 4).is_empty();
+        let empty_form = path_of(request) == PARAMS_PATH && token(request, 5).is_empty();
         if !forms.insert((path_of(request), empty_form)) {
             continue;
         }

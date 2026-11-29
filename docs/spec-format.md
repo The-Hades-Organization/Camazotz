@@ -88,6 +88,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Extra keys | Meaning |
 |---|---|---|
 | `constant` | `value`: hex string | Same bytes in every message of the type |
+| `variants` | `values`: array of hex strings | Delimited token seen in a few forms in the type, the empty one among them (an optional parameter present in most messages and empty in others). Each value is a hex string, `""` for the empty token. Additive: a reader that does not know it can treat the field as `unknown` |
 | `size` | none | Length of the message or of a part of it |
 | `counter` | none | Grows with each message |
 | `enumeration` | `values`: array of integers | Small closed set of observed values |
@@ -99,7 +100,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 
 ### Variable-width fields
 
-Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. The field never has zero width.
+Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. In the file the field always has `width` of at least 1; in a message where the token is empty (two delimiters in a row) the walk gives it width 0, and the simulator accepts that.
 
 ### Field rule
 

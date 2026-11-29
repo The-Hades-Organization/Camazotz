@@ -22,6 +22,7 @@ mod detect_enumeration;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;
+mod detect_variants;
 mod detect_volatile;
 mod entropy;
 mod fields;

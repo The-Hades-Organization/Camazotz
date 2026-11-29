@@ -35,6 +35,7 @@ use crate::detect_enumeration;
 use crate::detect_size;
 use crate::detect_string;
 use crate::detect_timestamp;
+use crate::detect_variants;
 use crate::detect_volatile;
 use crate::fields::{FieldAnalysis, FieldLength, InferredField, TypeFields};
 use crate::flow::Flow;
@@ -243,6 +244,7 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
         SemanticClass::Size => "size",
         SemanticClass::Counter => "counter",
         SemanticClass::Enumeration { .. } => "enumeration",
+        SemanticClass::Variants { .. } => "variants",
         SemanticClass::String { .. } => "string",
         SemanticClass::Echo => "echo",
         SemanticClass::Timestamp => "timestamp",
@@ -258,6 +260,7 @@ pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
         detect_echo::detect(samples),
         detect_volatile::detect_endpoint(samples),
         detect_constant::detect(samples),
+        detect_variants::detect(samples),
         detect_size::detect(samples),
         detect_counter::detect(samples),
         detect_volatile::detect_alnum_counter(samples),
@@ -357,7 +360,9 @@ fn samples_of<'a>(
             FieldLength::Fixed => start + field.width,
             FieldLength::Variable { .. } => next_start.unwrap_or(bytes.len()),
         };
-        if start >= end || end > bytes.len() {
+        // Token delimitado vazio é uma amostra (a forma sem o parâmetro); só um campo fixo que não cabe sai.
+        let empty_token = start == end && field.delimiter.is_some();
+        if (start >= end && !empty_token) || end > bytes.len() {
             continue;
         }
         let next_len = next_start.map(|next| {

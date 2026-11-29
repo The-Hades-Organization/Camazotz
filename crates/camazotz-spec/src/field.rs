@@ -28,6 +28,11 @@ pub enum SemanticClass {
         #[serde(with = "hex")]
         value: Vec<u8>,
     },
+    /// Token delimitado que aparece em poucas formas no tipo (a vazia entre elas): os valores observados.
+    Variants {
+        #[serde(with = "hex::list")]
+        values: Vec<Vec<u8>>,
+    },
     /// Tamanho da mensagem ou de uma parte dela.
     Size,
     /// Valor que cresce a cada mensagem.
