@@ -41,7 +41,7 @@ Brought forward from v0.2.0 so that protocols made of text and a decimal length 
 
 Known limits: the field stage splits variable-length text imprecisely, so echo of a whole transaction id and the date/time fields are not always recognised on `textrpc`, and `diff` needs listen mode (`--listen-a`/`--listen-b`, see [architecture.md](architecture.md#diff-listen-mode)) for a device that dials the server.
 
-## v0.2.0: stateful simulator (N2–N4)
+## v0.2.0: stateful simulator (N2–N4), delivered 2026-11-29
 
 | Area | Feature |
 |---|---|
@@ -64,6 +64,8 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
 | Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
+
+Left out of v0.2.0: N5 is not inferred and not measured by `fidelity` (hooks are written by a human, see [hooks.md](hooks.md)); the crate from `emit simulator` does not carry `--identity-file` or the target profile options; timestamp offsets are linked only in JSON bodies.
 
 ## v0.3.0: coverage and hard targets
 
