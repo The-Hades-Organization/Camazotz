@@ -23,6 +23,7 @@ mod selector;
 mod sensitive;
 mod spec;
 mod states;
+mod structure;
 mod timing;
 
 pub use actions::MessageActions;
@@ -52,4 +53,8 @@ pub use selector::{Selector, SelectorSource, TypeSelectors};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
+pub use structure::{
+    IdentifierEncoding, LengthForm, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure, StructureNode, StructureShape,
+    TagForm, ValueLengthRange, normalized_path, parent_path, path_steps,
+};
 pub use timing::{DurationStats, TimingModel, TypeTiming};

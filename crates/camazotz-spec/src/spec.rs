@@ -33,6 +33,10 @@ pub struct Spec {
     /// Corpos estruturados dos tipos (hoje JSON por caminho); ausente quando nenhum tipo traz corpo estruturado.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<MessageBody>,
+    /// Estruturas aninhadas (blocos tag-comprimento-valor, listas de registros) dos tipos; ausente quando nenhum campo
+    /// tem estrutura interna. Um leitor que não a conhece trata o campo como ele está em `fields`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures: Vec<crate::structure::Structure>,
     /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitive: Vec<SensitiveMark>,
@@ -77,6 +81,7 @@ impl Spec {
             messages: Vec::new(),
             states: None,
             bodies: Vec::new(),
+            structures: Vec::new(),
             sensitive: Vec::new(),
             timing: None,
             data: None,
@@ -128,6 +133,7 @@ impl Spec {
             states.validate(&self.messages)?;
         }
         validate_bodies(&self.bodies, &self.messages)?;
+        crate::structure::validate(&self.structures, &self.messages)?;
         crate::selector::validate(&self.selectors, &self.messages, &self.bodies)?;
         for mark in &self.sensitive {
             let known = self
@@ -146,7 +152,7 @@ impl Spec {
             timing.validate(|id| ids.contains(id))?;
         }
         if let Some(data) = &self.data {
-            validate_data(data, &self.messages, &self.bodies)?;
+            validate_data(data, &self.messages, &self.bodies, &self.structures)?;
         }
         validate_actions(&self.actions, &ids)?;
         validate_overrides(&self.overrides)?;
@@ -398,7 +404,12 @@ fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(
 }
 
 /// Cada referência de `data` aponta para um tipo, campo ou caminho que existe; a escrita é pedido e a leitura, resposta.
-fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBody]) -> Result<(), SpecError> {
+fn validate_data(
+    data: &DataModel,
+    messages: &[MessageType],
+    bodies: &[MessageBody],
+    structures: &[crate::structure::Structure],
+) -> Result<(), SpecError> {
     let check = |reference: &DataRef, role: MessageRole| -> Result<(), SpecError> {
         let id = &reference.message;
         let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
@@ -421,6 +432,19 @@ fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBo
                 } else {
                     Err(invalid(format!(
                         "data section points at path `{path}` of `{id}`, which is not in its body"
+                    )))
+                }
+            }
+            DataTarget::Tlv { path } => {
+                let known = structures.iter().filter(|structure| &structure.message == id).any(|structure| {
+                    matches!(&structure.shape, crate::structure::StructureShape::Tlv { nodes, .. }
+                        if nodes.iter().any(|node| &node.path == path))
+                });
+                if known {
+                    Ok(())
+                } else {
+                    Err(invalid(format!(
+                        "data section points at node `{path}` of `{id}`, which is not in its structures"
                     )))
                 }
             }
