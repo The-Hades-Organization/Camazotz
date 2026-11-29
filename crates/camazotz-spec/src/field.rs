@@ -39,6 +39,48 @@ pub enum SemanticClass {
     Unknown,
 }
 
+/// Trecho da mensagem que um campo de tamanho mede.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SizeSpan {
+    /// A mensagem inteira.
+    WholeMessage,
+    /// Do fim do campo ao fim da mensagem.
+    AfterField,
+    /// O campo seguinte.
+    NextField,
+}
+
+/// Regra de um campo de tamanho: `valor * scale + delta` é o comprimento, em bytes, de `span`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeRule {
+    pub span: SizeSpan,
+    pub scale: u64,
+    pub delta: i64,
+}
+
+/// Regra de um contador, por sessão e sentido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterRule {
+    /// Passo mais comum entre uma mensagem e a seguinte; ausente quando o passo varia (o contador também é
+    /// incrementado por mensagens de outros tipos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u64>,
+    /// Valor em que o contador volta a zero, quando a captura mostrou a volta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<u64>,
+    /// A sequência passa por mensagens de tipos diferentes (a da família, não só a do tipo).
+    pub shared_across_types: bool,
+}
+
+/// Regra que acompanha a classe `size` ou `counter`, para o simulador recalcular o campo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldRule {
+    Size(SizeRule),
+    Counter(CounterRule),
+}
+
 /// Confiança de uma inferência, entre 0 e 1 inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "f64", into = "f64")]
@@ -87,4 +129,7 @@ pub struct Field {
     pub confidence: Confidence,
     /// Índices das mensagens da captura que sustentam a classificação.
     pub evidence: Vec<usize>,
+    /// Como recalcular o campo; só acompanha as classes `size` e `counter`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<FieldRule>,
 }

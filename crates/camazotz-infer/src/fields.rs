@@ -125,6 +125,7 @@ impl TypeFields {
                 confidence: Confidence::new(f64::from(field.confidence.clamp(0.0, 1.0)))
                     .expect("confiança já limitada a 0..=1"),
                 evidence: field.messages.clone(),
+                rule: None,
             })
             .collect()
     }

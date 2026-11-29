@@ -15,7 +15,9 @@ mod spec;
 
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
-pub use field::{Confidence, Endianness, Field, SemanticClass, StringEncoding};
+pub use field::{
+    Confidence, CounterRule, Endianness, Field, FieldRule, SemanticClass, SizeRule, SizeSpan, StringEncoding,
+};
 pub use message::{Direction, MessageRole, MessageType, Opcode};
 pub use protocol::{DeviceRole, Protocol, Transport};
 pub use spec::{SCHEMA_VERSION, Spec};
