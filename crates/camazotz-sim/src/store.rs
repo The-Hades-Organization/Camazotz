@@ -33,18 +33,23 @@ struct StateFile {
 pub enum StoreError {
     /// O nome do dispositivo não vira um nome de arquivo seguro (só letras, dígitos, `-` e `_`).
     InvalidDevice(String),
-    Io { path: PathBuf, source: io::Error },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
     /// O arquivo existe mas não é um estado válido.
-    Malformed { path: PathBuf, reason: String },
+    Malformed {
+        path: PathBuf,
+        reason: String,
+    },
 }
 
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidDevice(name) => write!(
-                f,
-                "invalid device name `{name}`: use only letters, digits, `-` and `_`"
-            ),
+            Self::InvalidDevice(name) => {
+                write!(f, "invalid device name `{name}`: use only letters, digits, `-` and `_`")
+            }
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Malformed { path, reason } => write!(f, "{}: not a valid state file: {reason}", path.display()),
         }
@@ -85,7 +90,11 @@ impl DeviceStore {
 
     /// Estado em `<dir>/<device>.json`. O diretório é criado se faltar.
     pub fn in_dir(dir: &Path, device: &str) -> Result<Self, StoreError> {
-        if device.is_empty() || !device.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        if device.is_empty()
+            || !device
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
             return Err(StoreError::InvalidDevice(device.to_owned()));
         }
         fs::create_dir_all(dir).map_err(|source| StoreError::Io {
@@ -175,9 +184,7 @@ fn write_file(path: &Path, values: &Values) -> Result<(), StoreError> {
         path: path.to_path_buf(),
         source,
     };
-    let file = StateFile {
-        values: values.clone(),
-    };
+    let file = StateFile { values: values.clone() };
     let mut text = serde_json::to_string_pretty(&file).map_err(|err| StoreError::Malformed {
         path: path.to_path_buf(),
         reason: err.to_string(),
@@ -236,7 +243,11 @@ pub fn reset(dir: &Path, device: &str) -> Result<bool, StoreError> {
 
 /// Lê o estado de `device` em `dir` sem criar nada (para `state show`).
 pub fn show(dir: &Path, device: &str) -> Result<Values, StoreError> {
-    if device.is_empty() || !device.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if device.is_empty()
+        || !device
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return Err(StoreError::InvalidDevice(device.to_owned()));
     }
     read_file(&dir.join(format!("{device}.{FILE_EXTENSION}")))

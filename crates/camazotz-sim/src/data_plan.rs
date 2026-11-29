@@ -145,7 +145,9 @@ impl DataPlan {
                     let Some(encoded) = encode_field(value, field.width, field.endianness) else {
                         continue;
                     };
-                    bytes.get_mut(field.offset..field.offset + field.width)?.copy_from_slice(&encoded);
+                    bytes
+                        .get_mut(field.offset..field.offset + field.width)?
+                        .copy_from_slice(&encoded);
                     changed = true;
                 }
                 Target::Json(path) => {
@@ -211,7 +213,10 @@ fn decode_field(bytes: &[u8], endianness: Endianness) -> Value {
     }
     let number = match endianness {
         Endianness::Big => bytes.iter().fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte)),
-        Endianness::Little => bytes.iter().rev().fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte)),
+        Endianness::Little => bytes
+            .iter()
+            .rev()
+            .fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte)),
     };
     Value::from(number)
 }
@@ -273,7 +278,10 @@ mod tests {
 
     #[test]
     fn given_text_that_is_not_hex_of_the_right_size_when_encoding_then_nothing_is_written() {
-        assert_eq!(encode_field(&Value::String("0x0102".to_owned()), 3, Endianness::Big), None);
+        assert_eq!(
+            encode_field(&Value::String("0x0102".to_owned()), 3, Endianness::Big),
+            None
+        );
         assert_eq!(encode_field(&Value::String("zz".to_owned()), 1, Endianness::Big), None);
         assert_eq!(encode_field(&Value::Bool(true), 1, Endianness::Big), None);
     }

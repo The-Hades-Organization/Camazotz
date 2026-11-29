@@ -1,5 +1,6 @@
 //! Campos dinâmicos: regra inferida das gravações (tamanho, contador, eco, timestamp) e recálculo na resposta.
 
+use std::ops::Range;
 use std::time::SystemTime;
 
 use camazotz_spec::{ChecksumRule, FieldRule, MessageType, SemanticClass, SessionOrigin, SizeSpan};
@@ -455,6 +456,7 @@ pub fn relocate(
 
 /// `bytes` sem os trechos dos campos dinâmicos de `layout`, para comparar mensagens que só diferem neles (mesmo quando
 /// a largura do campo muda).
+#[cfg(test)]
 pub fn without_dynamic(layout: &MessageType, bytes: &[u8], echoed: &[usize]) -> Vec<u8> {
     without_dynamic_and(layout, bytes, echoed, &[])
 }
