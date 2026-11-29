@@ -10,6 +10,7 @@
 
 mod align;
 mod analyze;
+mod ascii_length;
 mod cluster;
 mod content;
 mod delimiter;
@@ -41,8 +42,8 @@ pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, 
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
-    Decision, Endianness, Framing, LengthCounts, LengthEncoding, LengthPrefix, MIN_CONFIDENCE, Split,
-    detect_stream_framing, split,
+    AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
+    MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,

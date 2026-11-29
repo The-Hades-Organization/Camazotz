@@ -8,7 +8,7 @@ use std::ops::Range;
 
 pub use camazotz_spec::Endianness;
 
-use crate::{delimiter, fixed_size, length_prefix};
+use crate::{ascii_length, delimiter, fixed_size, length_prefix};
 
 /// Teto de tamanho de mensagem aceito ao testar um enquadramento; um campo de tamanho acima disso é descartado.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
@@ -46,6 +46,27 @@ pub struct LengthPrefix {
     pub counts: LengthCounts,
 }
 
+/// Onde começa o campo de tamanho em dígitos ASCII, contado desde o início da mensagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthAnchor {
+    /// Posição fixa.
+    Fixed { offset: usize },
+    /// Logo depois da `count`-ésima ocorrência de `byte` (a primeira é `count == 1`); serve quando o cabeçalho
+    /// antes do campo tem campos de largura variável separados por esse byte.
+    AfterSeparator { byte: u8, count: usize },
+}
+
+/// Tamanho escrito em dígitos ASCII decimais de largura fixa (por exemplo `00042`).
+///
+/// A mensagem inteira mede o fim do campo, mais o valor, mais `trailer` bytes constantes depois do corpo (um
+/// terminador, por exemplo). Com `trailer == 0` o valor conta tudo o que resta da mensagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsciiLength {
+    pub anchor: LengthAnchor,
+    pub digits: u8,
+    pub trailer: usize,
+}
+
 /// O enquadramento decidido para um grupo de fluxos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Framing {
@@ -56,6 +77,8 @@ pub enum Framing {
         delimiter: Vec<u8>,
     },
     LengthPrefix(LengthPrefix),
+    /// Tamanho do corpo em dígitos ASCII decimais.
+    AsciiLength(AsciiLength),
     /// Mensagens de `size` bytes.
     FixedSize {
         size: usize,
@@ -108,6 +131,7 @@ pub fn split(framing: &Framing, data: &[u8]) -> Split {
     match framing {
         Framing::Delimiter { delimiter } => delimiter::split(data, delimiter),
         Framing::LengthPrefix(prefix) => length_prefix::split(data, prefix),
+        Framing::AsciiLength(length) => ascii_length::split(data, length),
         Framing::FixedSize { size } => fixed_size::split(data, *size),
         Framing::Datagram | Framing::None => Split::finish(Vec::new(), 0, data.len(), false),
     }
@@ -117,6 +141,7 @@ pub fn split(framing: &Framing, data: &[u8]) -> Split {
 pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
     let proposals = [
         length_prefix::detect(streams),
+        ascii_length::detect(streams),
         delimiter::detect(streams),
         fixed_size::detect(streams),
     ];
@@ -127,20 +152,50 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
         .filter(|decision| decision.confidence >= MIN_CONFIDENCE)
         .collect();
     accepted.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
-    let Some(mut best) = accepted.first().cloned() else {
+    if accepted.is_empty() {
         return Decision::none(vec![format!(
             "no delimiter, length prefix or fixed size explains the {total} bytes with enough evidence"
         )]);
-    };
-    if let Some(second) = accepted.get(1) {
-        // Duas hipóteses plausíveis: a nota cai e a evidência registra a alternativa.
+    }
+    // Um tamanho em dígitos explica a estrutura; o delimitador que dá as mesmas fronteiras é só consequência dela.
+    if matches!(accepted[0].framing, Framing::Delimiter { .. })
+        && let Some(index) = accepted.iter().position(|decision| {
+            matches!(decision.framing, Framing::AsciiLength(_))
+                && same_boundaries(streams, &decision.framing, &accepted[0].framing)
+        })
+    {
+        let preferred = accepted.remove(index);
+        accepted.insert(0, preferred);
+    }
+    let mut best = accepted.remove(0);
+    let mut distinct = false;
+    for other in &accepted {
+        if same_boundaries(streams, &best.framing, &other.framing) {
+            best.evidence.push(format!(
+                "equivalent reading with the same boundaries: {:?} (confidence {:.2})",
+                other.framing, other.confidence
+            ));
+        } else {
+            // Hipótese plausível com fronteiras diferentes: a nota cai e a evidência registra a alternativa.
+            distinct = true;
+            best.evidence.push(format!(
+                "also plausible, with different boundaries: {:?} (confidence {:.2})",
+                other.framing, other.confidence
+            ));
+        }
+    }
+    if distinct {
         best.confidence *= 0.85;
-        best.evidence.push(format!(
-            "also plausible: {:?} (confidence {:.2})",
-            second.framing, second.confidence
-        ));
     }
     best
+}
+
+/// Dois enquadramentos cortam todos os fluxos nos mesmos pontos.
+fn same_boundaries(streams: &[&[u8]], a: &Framing, b: &Framing) -> bool {
+    streams.iter().all(|stream| {
+        let (first, second) = (split(a, stream), split(b, stream));
+        first.messages == second.messages
+    })
 }
 
 /// Nota de confiança pela quantidade de mensagens que a hipótese explica: cresce rápido e satura.

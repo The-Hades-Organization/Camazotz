@@ -1,6 +1,6 @@
 //! Texto legível do enquadramento decidido pela inferência.
 
-use camazotz_infer::{Endianness, Framing, LengthCounts, LengthEncoding};
+use camazotz_infer::{Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding};
 
 use crate::hex;
 
@@ -8,6 +8,18 @@ pub fn framing(framing: &Framing) -> String {
     match framing {
         Framing::Datagram => "datagram (one message per UDP datagram)".to_string(),
         Framing::Delimiter { delimiter } => format!("delimiter 0x{}", hex::encode(delimiter)),
+        Framing::AsciiLength(length) => {
+            let anchor = match length.anchor {
+                LengthAnchor::Fixed { offset } => format!("at offset {offset}"),
+                LengthAnchor::AfterSeparator { byte, count } => {
+                    format!("after separator 0x{byte:02x} number {count}")
+                }
+            };
+            format!(
+                "{}-digit ASCII decimal length {anchor}, {} trailing byte(s) not counted",
+                length.digits, length.trailer
+            )
+        }
         Framing::FixedSize { size } => format!("fixed size, {size} bytes"),
         Framing::None => "none detected".to_string(),
         Framing::LengthPrefix(prefix) => {

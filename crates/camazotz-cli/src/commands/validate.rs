@@ -139,6 +139,9 @@ fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
                 })
             }
         },
+        Framing::AsciiLength(_) => Err(CliError::failure(
+            "the responses use an ASCII decimal length field, which this command cannot frame yet",
+        )),
         Framing::None => Err(CliError::failure(
             "no framing could be detected for the device responses in the capture",
         )),
