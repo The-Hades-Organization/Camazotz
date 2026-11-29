@@ -79,9 +79,9 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
-/// A inferência do `mqtt` não pareia as respostas gravadas (as confirmações saem como mensagens espontâneas): 145 das
-/// 147 trocas não têm resposta gravada nem simulada. Antes elas contavam como acerto (145/147 em N1); agora saem do
-/// denominador e o relatório as declara, então não há piso de N1 que um número vazio possa cumprir.
+/// Com as confirmações pareadas, o `mqtt` tem 102 das 147 trocas medidas (N1 em ~50%, não 100%). As 45 sem resposta
+/// gravada nem simulada saem do denominador e as 51 que nenhum tipo explica contam como falha: o relatório declara as
+/// duas contagens e o N1 real, sem esconder trocas. As 51 sem resposta do simulador são trabalho do pareamento.
 #[test]
 fn mqtt_declares_the_exchanges_it_could_not_compare() {
     let (spec, capture) = infer("mqtt");
@@ -89,17 +89,27 @@ fn mqtt_declares_the_exchanges_it_could_not_compare() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
     let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
+    let unclassified = json["unclassified"].as_u64().expect("unclassified is a number");
     let applicable = json["total"]["n1"]["applicable"]
         .as_u64()
         .expect("applicable is a number");
+    let n1_percent = json["total"]["n1"]["percent"].as_f64().expect("n1 is measured");
     assert!(
-        unpaired * 2 > exchanges,
-        "most exchanges have no response on either side: {json}"
+        unpaired > 0,
+        "exchanges with no response on either side are declared: {json}"
+    );
+    assert!(
+        unclassified > 0,
+        "exchanges no message type explains are declared: {json}"
     );
     assert_eq!(
         applicable + unpaired,
         exchanges,
         "every exchange is either measured or declared: {json}"
+    );
+    assert!(
+        n1_percent < N1_FLOOR_PERCENT,
+        "N1 is not inflated by the exchanges left out: {json}"
     );
 }
 
