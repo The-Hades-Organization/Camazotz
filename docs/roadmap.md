@@ -60,7 +60,7 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
 | Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5) |
 | Output | State machine diagram (Graphviz/Mermaid) |
-| Output | Lua dissector for Wireshark |
+| Output | Lua dissector for Wireshark: `camazotz emit dissector` (see [dissector.md](dissector.md)) |
 | Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
 | Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |

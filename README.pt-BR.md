@@ -81,6 +81,9 @@ camazotz emit report --spec spec.json --capture capture.pcap -o report.md
 
 # Máquina de estados da conversa como diagrama (Mermaid ou Graphviz DOT; `infer --states-k 1..4` ajusta a fusão)
 camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
+
+# Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
+camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
