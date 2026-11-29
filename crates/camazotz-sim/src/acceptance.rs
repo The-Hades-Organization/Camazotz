@@ -68,7 +68,9 @@ pub fn evaluate_script(spec: &Spec, script: &[ScriptStep], replies: &[Reply]) ->
                     Expectation::Response(bytes) => Some(bytes.as_slice()),
                     Expectation::Silence => None,
                 };
-                comparer.compare(step, expected, reply_bytes(reply)).divergences
+                comparer
+                    .compare(step, Some(&entry.request), expected, reply_bytes(reply))
+                    .divergences
             }
         };
         if !divergences.is_empty() {

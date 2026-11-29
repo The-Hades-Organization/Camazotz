@@ -130,7 +130,7 @@ pub fn format_utc(time: SystemTime) -> String {
 }
 
 /// Dias desde 1970-01-01 para data civil (algoritmo de Howard Hinnant, calendário gregoriano proléptico).
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
+pub(crate) fn civil_from_days(days: u64) -> (u64, u64, u64) {
     let shifted = days + 719_468;
     let era = shifted / 146_097;
     let day_of_era = shifted % 146_097;

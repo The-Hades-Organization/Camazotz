@@ -66,6 +66,19 @@ impl OpcodeField {
     }
 }
 
+/// Todos os bytes do campo, nas mensagens que o têm, são ASCII imprimível: o campo é texto (dígitos de um
+/// identificador), não um código binário de tipo.
+pub(crate) fn is_textual(field: &OpcodeField, messages: &[&[u8]]) -> bool {
+    let mut seen = false;
+    for bytes in messages.iter().filter_map(|message| message.get(field.range())) {
+        seen = true;
+        if !bytes.iter().all(|byte| (0x20..=0x7e).contains(byte)) {
+            return false;
+        }
+    }
+    seen
+}
+
 /// O melhor candidato, com os grupos que ele forma. Os índices são posições na fatia recebida.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Proposal {

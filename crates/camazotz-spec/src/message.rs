@@ -31,6 +31,39 @@ pub struct Opcode {
     pub value: u64,
 }
 
+/// Chave de tipo textual: um token do cabeçalho, entre separadores, cujo valor identifica o tipo (por exemplo um
+/// caminho de recurso). Serve a protocolos texto/híbridos que não têm opcode binário.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeKey {
+    /// Índice do token (começa em 0) ao dividir o cabeçalho pelo separador.
+    pub index: usize,
+    /// Byte que separa os tokens do cabeçalho (`0` para NUL, `32` para espaço, `47` para `/`).
+    pub separator: u8,
+    /// Valor do token neste tipo.
+    pub value: String,
+}
+
+/// Quantos bytes do início da mensagem formam o cabeçalho onde a chave textual é procurada (o mesmo alcance da
+/// inferência, para o casamento achar o token que a inferência viu).
+pub const TYPE_KEY_HEADER_REACH: usize = 128;
+
+impl TypeKey {
+    /// O token `index` do cabeçalho, dividido por `separator`, vale `value`. O último token da janela é descartado
+    /// quando a mensagem passa dela: ele pode estar cortado.
+    pub fn matches(&self, message: &[u8]) -> bool {
+        let truncated = message.len() > TYPE_KEY_HEADER_REACH;
+        let header = &message[..message.len().min(TYPE_KEY_HEADER_REACH)];
+        let mut tokens = header.split(|byte| *byte == self.separator);
+        let Some(found) = tokens.nth(self.index) else {
+            return false;
+        };
+        if truncated && tokens.next().is_none() {
+            return false;
+        }
+        found == self.value.as_bytes()
+    }
+}
+
 /// Um tipo de mensagem: o grupo de mensagens que compartilham opcode, sentido e estrutura de campos.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageType {
@@ -39,6 +72,9 @@ pub struct MessageType {
     /// Ausente quando o protocolo não tem opcode e o tipo vem só da estrutura.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opcode: Option<Opcode>,
+    /// Chave textual do tipo, quando o protocolo é texto/híbrido e não há opcode binário.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_key: Option<TypeKey>,
     pub direction: Direction,
     pub role: MessageRole,
     /// Para uma resposta, o `id` do tipo de pedido que ela responde.
@@ -48,4 +84,138 @@ pub struct MessageType {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<ResponseFidelity>,
     pub fields: Vec<Field>,
+}
+
+impl MessageType {
+    /// Algum campo tem largura variável (`delimiter`).
+    pub fn has_variable_fields(&self) -> bool {
+        self.fields.iter().any(|field| field.delimiter.is_some())
+    }
+
+    /// O tipo com `offset` e `width` de cada campo refeitos para `message`. Campo com `delimiter` mede até a primeira
+    /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida. `None` quando
+    /// a mensagem não comporta os campos. Sem campo variável devolve uma cópia.
+    pub fn resolved(&self, message: &[u8]) -> Option<MessageType> {
+        let mut resolved = self.clone();
+        if !self.has_variable_fields() {
+            return Some(resolved);
+        }
+        let mut cursor = self.fields.first().map_or(0, |field| field.offset);
+        let mut previous_end = cursor;
+        for (field, original) in resolved.fields.iter_mut().zip(&self.fields) {
+            cursor += original.offset.saturating_sub(previous_end);
+            previous_end = original.offset + original.width;
+            let rest = message.get(cursor..)?;
+            let width = match original.delimiter {
+                Some(delimiter) => rest.iter().position(|byte| *byte == delimiter).unwrap_or(rest.len()),
+                None => original.width,
+            };
+            if width == 0 || width > rest.len() {
+                return None;
+            }
+            field.offset = cursor;
+            field.width = width;
+            cursor += width;
+        }
+        Some(resolved)
+    }
+}
+
+#[cfg(test)]
+mod type_key_tests {
+    use super::*;
+
+    fn key(value: &str) -> TypeKey {
+        TypeKey {
+            index: 1,
+            separator: 0,
+            value: value.to_owned(),
+        }
+    }
+
+    #[test]
+    fn matches_the_token_at_the_index() {
+        assert!(key("/A/1").matches(b"x\x00/A/1\x00y"));
+    }
+
+    #[test]
+    fn a_different_value_with_the_same_prefix_does_not_match() {
+        assert!(!key("/A/1").matches(b"x\x00/A/10\x00y"));
+        assert!(!key("/A/1").matches(b"x\x00/A\x00y"));
+    }
+
+    #[test]
+    fn a_message_without_the_token_does_not_match() {
+        assert!(!key("/A").matches(b"only-one-token"));
+        assert!(!key("/A").matches(b""));
+    }
+
+    #[test]
+    fn a_token_cut_by_the_header_window_does_not_match() {
+        let mut message = b"x\x00/A".to_vec();
+        message.resize(TYPE_KEY_HEADER_REACH + 10, b'z');
+        assert!(!key("/A").matches(&message));
+    }
+}
+
+#[cfg(test)]
+mod resolved_tests {
+    use super::*;
+    use crate::field::{Confidence, SemanticClass};
+
+    fn field(offset: usize, width: usize, delimiter: Option<u8>) -> Field {
+        Field {
+            name: format!("f{offset}"),
+            offset,
+            width,
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Unknown,
+            confidence: Confidence::new(1.0).expect("valid"),
+            evidence: vec![],
+            rule: None,
+            delimiter,
+        }
+    }
+
+    fn message_type(fields: Vec<Field>) -> MessageType {
+        MessageType {
+            id: "t".to_owned(),
+            opcode: None,
+            type_key: None,
+            direction: Direction::ClientToDevice,
+            role: MessageRole::Request,
+            responds_to: None,
+            fidelity: None,
+            fields,
+        }
+    }
+
+    #[test]
+    fn a_type_without_variable_fields_resolves_to_itself() {
+        let ty = message_type(vec![field(0, 2, None)]);
+        assert_eq!(ty.resolved(b"ab"), Some(ty));
+    }
+
+    #[test]
+    fn variable_fields_follow_the_delimiter_in_each_message() {
+        let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
+        let resolved = ty.resolved(b"abcde\x00zz").expect("fits");
+        let spans: Vec<_> = resolved.fields.iter().map(|f| (f.offset, f.width)).collect();
+        assert_eq!(spans, vec![(0, 5), (5, 1), (6, 2)]);
+    }
+
+    #[test]
+    fn a_message_that_does_not_fit_does_not_resolve() {
+        let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
+        assert_eq!(ty.resolved(b"abc\x00z"), None);
+        assert_eq!(ty.resolved(b"\x00\x00zz"), None);
+    }
+
+    #[test]
+    fn the_gap_between_reference_fields_is_kept() {
+        let ty = message_type(vec![field(0, 2, Some(b'-')), field(3, 1, None)]);
+        let resolved = ty.resolved(b"abcd-x?").expect("fits");
+        let spans: Vec<_> = resolved.fields.iter().map(|f| (f.offset, f.width)).collect();
+        assert_eq!(spans, vec![(0, 4), (5, 1)]);
+    }
 }

@@ -306,6 +306,9 @@ fn class_text(class: &SemanticClass) -> String {
             StringEncoding::Ascii => "string (ascii)".to_string(),
             StringEncoding::Utf8 => "string (utf8)".to_string(),
         },
+        SemanticClass::Echo => "echo".to_string(),
+        SemanticClass::Timestamp => "timestamp".to_string(),
+        SemanticClass::Volatile => "volatile".to_string(),
         SemanticClass::Unknown => "unknown".to_string(),
     }
 }

@@ -93,7 +93,18 @@ fn given_the_modbus_spec_when_reading_the_json_then_every_semantic_class_is_one_
         .collect();
     for class in &classes {
         assert!(
-            ["constant", "size", "counter", "enumeration", "string", "unknown"].contains(class),
+            [
+                "constant",
+                "size",
+                "counter",
+                "enumeration",
+                "string",
+                "echo",
+                "timestamp",
+                "volatile",
+                "unknown",
+            ]
+            .contains(class),
             "{class}"
         );
     }

@@ -73,6 +73,8 @@ camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5
 # Validate: how much of a capture the spec explains, and how far a simulator is from the reference
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
 camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]
+# Same, for devices that dial the server: listen on two ports, one device dials each (active mode, needs --allow-active)
+camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
 
 # Report in Markdown

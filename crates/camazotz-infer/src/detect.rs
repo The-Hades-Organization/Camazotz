@@ -1,16 +1,25 @@
 //! Etapa de detectores: dá uma classe semântica a cada campo inferido pela etapa de campos.
 //!
-//! Cada detector é uma unidade isolada (`detect_constant`, `detect_size`, `detect_counter`, `detect_string`,
-//! `detect_enumeration`): recebe as amostras do campo e devolve uma [`Candidate`] com confiança e evidência, ou nada.
+//! Cada detector é uma unidade isolada (`detect_constant`, `detect_echo`, `detect_timestamp`, `detect_size`,
+//! `detect_counter`, `detect_volatile`, `detect_string`, `detect_enumeration`): recebe as amostras do campo e devolve
+//! uma [`Candidate`] com confiança e evidência, ou nada.
 //! Aqui ficam a montagem das amostras e a resolução de conflito entre detectores.
 //!
 //! Resolução de conflito, quando mais de um detector aceita o mesmo campo (a primeira classe da lista vence):
 //! 1. constante: um valor só é a explicação mais exata e a que o simulador repete sem perda. Se a constante vem de
-//!    menos de [`MIN_CONSTANT_SAMPLES`] mensagens, ela é fraca e cede a qualquer outra classe aceita;
-//! 2. tamanho: a relação exata com o tamanho da mensagem em todas as amostras é difícil de acontecer por acaso;
-//! 3. contador: a sequência crescente na sessão também é;
-//! 4. string: texto imprimível de 3 bytes ou mais;
-//! 5. enumeração: o que sobra de poucos valores recorrentes (vale para larguras de 1 e 2 bytes, que não são texto).
+//!    menos de [`MIN_CONSTANT_SAMPLES`] mensagens, ela é fraca e cede a qualquer outra classe aceita. Uma data ou hora
+//!    em texto vem antes dela: numa captura de um dia só a data é a mesma em todas as mensagens, e o simulador a
+//!    repetiria em vez de usar a atual;
+//! 2. eco: a igualdade, em todos os pares, com um campo do pedido pareado. Só existe em resposta (o pedido não tem
+//!    pedido pareado). Vem antes de tamanho e contador porque o id de transação repetido na resposta também cresce, e
+//!    o simulador copia o eco em vez de recalcular um contador; o contador fica entre as alternativas;
+//! 3. timestamp textual: data ou hora em texto de formato conhecido e com números em faixa; vem antes do contador
+//!    porque um relógio em texto também cresce;
+//! 4. tamanho: a relação exata com o tamanho da mensagem em todas as amostras é difícil de acontecer por acaso;
+//! 5. contador: a sequência crescente na sessão também é;
+//! 6. volátil: texto que muda por sessão e se repete dentro dela, sem regra; é mais específico que a string;
+//! 7. string: texto imprimível de 3 bytes ou mais;
+//! 8. enumeração: o que sobra de poucos valores recorrentes (vale para larguras de 1 e 2 bytes, que não são texto).
 //!
 //! As classes que perdem ficam em [`FieldDetection::alternatives`], com a confiança, para o relatório. Nenhum
 //! detector aceito: classe `Unknown`.
@@ -21,9 +30,12 @@ use camazotz_spec::{Endianness, SemanticClass};
 
 use crate::detect_constant;
 use crate::detect_counter;
+use crate::detect_echo;
 use crate::detect_enumeration;
 use crate::detect_size;
 use crate::detect_string;
+use crate::detect_timestamp;
+use crate::detect_volatile;
 use crate::fields::{FieldAnalysis, FieldLength, InferredField, TypeFields};
 use crate::flow::Flow;
 use crate::message_types::TypeAnalysis;
@@ -65,6 +77,17 @@ pub(crate) struct FieldSamples<'a> {
     /// Valores de todos os campos de mesma posição, largura e ordem dos bytes nos tipos do mesmo sentido, na ordem da
     /// captura: um contador de sessão passa por mensagens de tipos diferentes, e cada tipo só vê parte dele.
     pub family: Vec<FamilyValue>,
+    /// Campos do pedido pareado, para o detector de eco; vazio em tipos que não são resposta.
+    pub request_fields: Vec<RequestField<'a>>,
+}
+
+/// Um campo do tipo de pedido, com o valor dele no pedido pareado de cada amostra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RequestField<'a> {
+    /// Posição do campo na lista de campos do tipo de pedido.
+    pub index: usize,
+    /// Alinhado com `FieldSamples::samples`; `None` quando a amostra não tem pedido pareado ou o campo não cabe nele.
+    pub values: Vec<Option<&'a [u8]>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +104,25 @@ impl Sample<'_> {
     }
 }
 
-/// Lê até 8 bytes como inteiro sem sinal.
+/// Menor largura em que um campo todo em dígitos ASCII é lido como decimal em texto, e não como binário (a mesma regra
+/// do simulador).
+pub(crate) const MIN_DECIMAL_TEXT_WIDTH: usize = 3;
+
+/// Maior largura decimal que cabe em `u64`.
+const MAX_DECIMAL_TEXT_WIDTH: usize = 19;
+
+/// O campo é um número decimal em dígitos ASCII.
+pub(crate) fn is_decimal_text(bytes: &[u8]) -> bool {
+    (MIN_DECIMAL_TEXT_WIDTH..=MAX_DECIMAL_TEXT_WIDTH).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_digit)
+}
+
+/// Lê o campo como inteiro sem sinal: decimal ASCII quando são só dígitos (3 a 19), senão binário de até 8 bytes.
 pub(crate) fn read_number(bytes: &[u8], endianness: Endianness) -> Option<u64> {
+    if is_decimal_text(bytes) {
+        return bytes.iter().try_fold(0u64, |acc, byte| {
+            acc.checked_mul(10)?.checked_add(u64::from(byte - b'0'))
+        });
+    }
     if bytes.is_empty() || bytes.len() > MAX_NUMERIC_WIDTH {
         return None;
     }
@@ -204,6 +244,9 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
         SemanticClass::Counter => "counter",
         SemanticClass::Enumeration { .. } => "enumeration",
         SemanticClass::String { .. } => "string",
+        SemanticClass::Echo => "echo",
+        SemanticClass::Timestamp => "timestamp",
+        SemanticClass::Volatile => "volatile",
         SemanticClass::Unknown => "unknown",
     }
 }
@@ -211,9 +254,12 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
 /// Roda os detectores sobre as amostras de um campo, na ordem de prioridade.
 pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
     let candidates = [
+        detect_timestamp::detect(samples),
         detect_constant::detect(samples),
+        detect_echo::detect(samples),
         detect_size::detect(samples),
         detect_counter::detect(samples),
+        detect_volatile::detect(samples),
         detect_string::detect(samples),
         detect_enumeration::detect(samples),
     ];
@@ -224,6 +270,68 @@ pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
 fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, message: usize) -> &'a [u8] {
     let reference = &types.messages[message];
     &flows[reference.flow].data[reference.range.clone()]
+}
+
+/// Os bytes do campo `index` na mensagem `message` do tipo; `None` se o campo não cabe nela.
+fn field_slice<'a>(
+    flows: &'a [Flow],
+    types: &TypeAnalysis,
+    kind: &TypeFields,
+    message: usize,
+    index: usize,
+) -> Option<&'a [u8]> {
+    let starts = kind.starts(message)?;
+    let field = kind.fields.get(index)?;
+    let bytes = message_bytes(flows, types, message);
+    let start = *starts.get(index)?;
+    let end = match field.length {
+        FieldLength::Fixed => start + field.width,
+        FieldLength::Variable { .. } => starts.get(index + 1).copied().unwrap_or(bytes.len()),
+    };
+    (start < end && end <= bytes.len()).then(|| &bytes[start..end])
+}
+
+/// Os campos do pedido a que o tipo de resposta `kind` responde, com o valor de cada um no pedido pareado de cada
+/// amostra. Vazio se o tipo não responde a nenhum pedido.
+fn request_fields_of<'a>(
+    flows: &'a [Flow],
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+    kind: &TypeFields,
+    samples: &[Sample<'_>],
+) -> Vec<RequestField<'a>> {
+    let Some(pairing) = types
+        .types
+        .iter()
+        .find(|candidate| candidate.id == kind.type_id)
+        .and_then(|candidate| candidate.responds_to.as_ref())
+    else {
+        return Vec::new();
+    };
+    let Some(request_kind) = fields
+        .types
+        .iter()
+        .find(|candidate| candidate.type_id == pairing.request_type)
+    else {
+        return Vec::new();
+    };
+    let request_of: std::collections::BTreeMap<usize, usize> = pairing
+        .pairs
+        .iter()
+        .map(|(request, response)| (*response, *request))
+        .collect();
+    (0..request_kind.fields.len())
+        .map(|index| RequestField {
+            index,
+            values: samples
+                .iter()
+                .map(|sample| {
+                    let request = request_of.get(&sample.message)?;
+                    field_slice(flows, types, request_kind, *request, index)
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// As amostras do campo `index` de um tipo; mensagens em que o campo não cabe ficam de fora.
@@ -340,6 +448,7 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
                 width: field.width,
                 endianness: field.endianness,
                 variable: matches!(field.length, FieldLength::Variable { .. }),
+                request_fields: request_fields_of(flows, types, fields, kind, &samples),
                 samples,
                 family,
             };
@@ -410,6 +519,7 @@ pub(crate) mod testing {
             variable: bytes.iter().any(|field| field.len() != width),
             samples,
             family,
+            request_fields: Vec::new(),
         }
     }
 

@@ -40,6 +40,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         confidence: Confidence::new(1.0).unwrap(),
         evidence: Vec::new(),
         rule: None,
+        delimiter: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
             mask: None,
             value: op,
         }),
+        type_key: None,
         direction: if is_request {
             Direction::ClientToDevice
         } else {

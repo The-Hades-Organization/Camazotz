@@ -39,7 +39,12 @@ fn opcode_matches(message_type: &MessageType, bytes: &[u8]) -> Option<bool> {
     Some(value & opcode.mask.unwrap_or(u64::MAX) == opcode.value)
 }
 
-/// Tipos sem opcode só casam pelos campos constantes; sem nenhum campo constante, não há como distinguir e não casam.
+/// O tipo casa com a mensagem pela chave textual do cabeçalho.
+fn type_key_matches(message_type: &MessageType, bytes: &[u8]) -> Option<bool> {
+    message_type.type_key.as_ref().map(|key| key.matches(bytes))
+}
+
+/// Tipos sem opcode nem chave textual só casam pelos campos constantes; sem nenhum campo constante, não há como distinguir e não casam.
 fn constants_match(message_type: &MessageType, bytes: &[u8]) -> bool {
     let mut seen = false;
     for field in &message_type.fields {
@@ -68,13 +73,17 @@ pub fn match_type<'a>(
         .filter(|message_type| role.is_none_or(|wanted| message_type.role == wanted))
         .filter(|message_type| match opcode_matches(message_type, bytes) {
             Some(matched) => matched,
-            None => constants_match(message_type, bytes),
+            None => type_key_matches(message_type, bytes).unwrap_or_else(|| constants_match(message_type, bytes)),
         })
         .collect();
     candidates
         .iter()
         .copied()
-        .find(|message_type| rule_violations(message_type, bytes, &mut CounterTracker::default()).is_empty())
+        .find(|message_type| {
+            message_type
+                .resolved(bytes)
+                .is_some_and(|layout| rule_violations(&layout, bytes, &mut CounterTracker::default()).is_empty())
+        })
         .or_else(|| candidates.first().copied())
 }
 
@@ -121,10 +130,25 @@ impl CounterTracker {
     }
 }
 
+/// Menor largura em que um campo todo em dígitos ASCII é lido como decimal em texto (e não como binário).
+const MIN_DECIMAL_TEXT_WIDTH: usize = 3;
+
+/// O campo lido como decimal ASCII de largura fixa; `None` quando é curto demais ou tem outro byte além de dígitos.
+fn decimal_text(bytes: &[u8], field: &Field) -> Option<u64> {
+    if field.width < MIN_DECIMAL_TEXT_WIDTH || field.width > 19 {
+        return None;
+    }
+    field_bytes(bytes, field)?.iter().try_fold(0u64, |acc, byte| {
+        byte.is_ascii_digit().then(|| acc * 10 + u64::from(byte - b'0'))
+    })
+}
+
 /// Checa o tamanho pela regra: o valor é o tamanho da mensagem, o dela a partir do campo, ou o de um trecho que cabe
 /// depois do campo.
 fn size_holds(field: &Field, bytes: &[u8]) -> bool {
-    let Some(value) = field_value(bytes, field.offset, field.width, field.endianness) else {
+    let Some(value) =
+        decimal_text(bytes, field).or_else(|| field_value(bytes, field.offset, field.width, field.endianness))
+    else {
         return false;
     };
     let Ok(value) = usize::try_from(value) else {

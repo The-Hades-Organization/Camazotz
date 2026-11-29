@@ -3,10 +3,14 @@
 //! Se algum campo do pedido volta igual na resposta (identificador de transação, ID de consulta), o pareamento
 //! usa esse eco e é firme. Sem eco, só resta a ordem (o n-ésimo pedido com a n-ésima resposta), que assume
 //! alternância e por isso tem teto de confiança e cai quando as contagens não batem.
+//!
+//! Em protocolos texto/híbridos o eco é um token do cabeçalho (identificador de transação em ASCII) e não uma janela
+//! de bytes fixa; quando há chave de tipo, a resposta só se liga a um pedido da mesma chave.
 
 use std::collections::BTreeSet;
 
 use crate::framing::confidence_from_count;
+use crate::type_key::{self, KeyField};
 
 /// Quantos bytes do início da mensagem podem conter o campo ecoado.
 const MAX_ECHO_OFFSET: usize = 24;
@@ -33,6 +37,8 @@ const ORDER_CONFIDENCE_CAP: f32 = 0.6;
 pub enum PairingMethod {
     /// Um campo do pedido volta igual na resposta.
     Echo { offset: usize, width: usize },
+    /// Um token do cabeçalho do pedido (dividido por `separator`) volta igual na resposta.
+    TokenEcho { separator: u8, index: usize },
     /// O n-ésimo pedido da sessão com a n-ésima resposta.
     Order,
 }
@@ -60,79 +66,118 @@ fn ordinal_pairs(sessions: &[SessionMessages]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// De onde sai o valor ecoado.
+#[derive(Debug, Clone, Copy)]
+enum Extract {
+    Window { offset: usize, width: usize },
+    Token(KeyField),
+}
+
+impl Extract {
+    fn read<'a>(&self, message: &'a [u8]) -> Option<&'a [u8]> {
+        match self {
+            Extract::Window { offset, width } => message.get(*offset..*offset + *width),
+            Extract::Token(field) => type_key::token(message, *field).filter(|found| !found.is_empty()),
+        }
+    }
+}
+
 struct Echo {
-    offset: usize,
-    width: usize,
+    extract: Extract,
     distinct_share: f32,
     /// Respostas comparadas na detecção.
     comparable: usize,
 }
 
+fn window_candidates() -> Vec<Extract> {
+    (0..MAX_ECHO_OFFSET)
+        .flat_map(|offset| {
+            ECHO_WIDTHS
+                .into_iter()
+                .map(move |width| Extract::Window { offset, width })
+        })
+        .collect()
+}
+
+/// Os tokens candidatos a identificador de transação, menos o que já é a chave de tipo (que repete por construção).
+fn token_candidates(key: Option<KeyField>) -> Vec<Extract> {
+    type_key::SEPARATORS
+        .into_iter()
+        .flat_map(|separator| (0..type_key::MAX_TOKENS).map(move |index| KeyField { separator, index }))
+        .filter(|field| Some(*field) != key)
+        .map(Extract::Token)
+        .collect()
+}
+
 /// O campo que mais volta nas respostas com um valor que a sessão já tinha enviado em algum pedido, e que não é
 /// constante. Comparar com o conjunto de pedidos da sessão (e não com o pedido de mesma posição) deixa a detecção
 /// valer também quando as respostas chegam fora de ordem.
-fn detect_echo(sessions: &[SessionMessages], bytes: &[&[u8]]) -> Option<Echo> {
+fn detect_echo(sessions: &[SessionMessages], bytes: &[&[u8]], candidates: &[Extract]) -> Option<Echo> {
     let total_responses: usize = sessions.iter().map(|session| session.responses.len()).sum();
     if total_responses < MIN_ECHO_PAIRS {
         return None;
     }
     let mut best: Option<Echo> = None;
-    for offset in 0..MAX_ECHO_OFFSET {
-        for width in ECHO_WIDTHS {
-            let field = offset..offset + width;
-            let mut comparable = 0usize;
-            let mut matching = 0usize;
-            let mut distinct: BTreeSet<&[u8]> = BTreeSet::new();
-            for session in sessions {
-                let sent: BTreeSet<&[u8]> = session
-                    .requests
-                    .iter()
-                    .filter_map(|request| bytes[*request].get(field.clone()))
-                    .collect();
-                for response in &session.responses {
-                    let Some(value) = bytes[*response].get(field.clone()) else {
-                        continue;
-                    };
-                    comparable += 1;
-                    if sent.contains(value) {
-                        matching += 1;
-                        distinct.insert(value);
-                    }
+    for extract in candidates {
+        let mut comparable = 0usize;
+        let mut matching = 0usize;
+        let mut distinct: BTreeSet<&[u8]> = BTreeSet::new();
+        for session in sessions {
+            let sent: BTreeSet<&[u8]> = session
+                .requests
+                .iter()
+                .filter_map(|request| extract.read(bytes[*request]))
+                .collect();
+            for response in &session.responses {
+                let Some(value) = extract.read(bytes[*response]) else {
+                    continue;
+                };
+                comparable += 1;
+                if sent.contains(value) {
+                    matching += 1;
+                    distinct.insert(value);
                 }
             }
-            if comparable < MIN_ECHO_PAIRS || (matching as f32) < MIN_ECHO_MATCH * comparable as f32 {
-                continue;
-            }
-            let distinct_share = distinct.len() as f32 / comparable as f32;
-            if distinct_share >= MIN_ECHO_DISTINCT
-                && best
-                    .as_ref()
-                    .is_none_or(|current| distinct_share > current.distinct_share)
-            {
-                best = Some(Echo {
-                    offset,
-                    width,
-                    distinct_share,
-                    comparable,
-                });
-            }
+        }
+        if comparable < MIN_ECHO_PAIRS || (matching as f32) < MIN_ECHO_MATCH * comparable as f32 {
+            continue;
+        }
+        let distinct_share = distinct.len() as f32 / comparable as f32;
+        if distinct_share >= MIN_ECHO_DISTINCT
+            && best
+                .as_ref()
+                .is_none_or(|current| distinct_share > current.distinct_share)
+        {
+            best = Some(Echo {
+                extract: *extract,
+                distinct_share,
+                comparable,
+            });
         }
     }
     best
 }
 
-/// Liga cada resposta ao primeiro pedido ainda livre da sessão com o mesmo valor no campo ecoado.
-fn pair_by_echo(sessions: &[SessionMessages], bytes: &[&[u8]], echo: &Echo) -> (Vec<(usize, usize)>, usize) {
-    let field = echo.offset..echo.offset + echo.width;
+/// Liga cada resposta ao primeiro pedido ainda livre da sessão com o mesmo valor no campo ecoado e, quando os dois
+/// têm chave de tipo, a mesma chave.
+fn pair_by_echo(
+    sessions: &[SessionMessages],
+    bytes: &[&[u8]],
+    keys: &[Option<String>],
+    echo: &Echo,
+) -> (Vec<(usize, usize)>, usize) {
     let mut pairs = Vec::new();
     let mut total_responses = 0usize;
     for session in sessions {
         let mut taken: BTreeSet<usize> = BTreeSet::new();
         for response in &session.responses {
             total_responses += 1;
-            let wanted = bytes[*response].get(field.clone());
+            let wanted = echo.extract.read(bytes[*response]);
             let request = session.requests.iter().find(|request| {
-                !taken.contains(request) && wanted.is_some() && bytes[**request].get(field.clone()) == wanted
+                !taken.contains(request)
+                    && wanted.is_some()
+                    && echo.extract.read(bytes[**request]) == wanted
+                    && same_key(keys[**request].as_deref(), keys[*response].as_deref())
             });
             if let Some(request) = request {
                 taken.insert(*request);
@@ -143,22 +188,61 @@ fn pair_by_echo(sessions: &[SessionMessages], bytes: &[&[u8]], echo: &Echo) -> (
     (pairs, total_responses)
 }
 
-pub(crate) fn pair(sessions: &[SessionMessages], bytes: &[&[u8]]) -> Option<PairingResult> {
+fn same_key(request: Option<&str>, response: Option<&str>) -> bool {
+    match (request, response) {
+        (Some(request), Some(response)) => request == response,
+        _ => true,
+    }
+}
+
+fn echo_description(extract: &Extract) -> String {
+    match extract {
+        Extract::Window { offset, width } => format!("bytes {offset}..{}", offset + width),
+        Extract::Token(field) => format!("token {} (separator {:#04x})", field.index, field.separator),
+    }
+}
+
+fn echo_method(extract: &Extract) -> PairingMethod {
+    match extract {
+        Extract::Window { offset, width } => PairingMethod::Echo {
+            offset: *offset,
+            width: *width,
+        },
+        Extract::Token(field) => PairingMethod::TokenEcho {
+            separator: field.separator,
+            index: field.index,
+        },
+    }
+}
+
+/// Pareia pedidos e respostas. `keys[i]` é a chave de tipo textual da mensagem `i`, se houver; `key_field` diz onde
+/// ela mora, para o identificador de transação não ser confundido com ela.
+pub(crate) fn pair(
+    sessions: &[SessionMessages],
+    bytes: &[&[u8]],
+    keys: &[Option<String>],
+    key_field: Option<KeyField>,
+) -> Option<PairingResult> {
     let ordinal = ordinal_pairs(sessions);
     if ordinal.is_empty() {
         return None;
     }
-    if let Some(echo) = detect_echo(sessions, bytes) {
-        let (pairs, responses) = pair_by_echo(sessions, bytes, &echo);
+    // Com chave textual o cabeçalho é texto: o identificador de transação é um token, não uma janela fixa.
+    let mut candidates = Vec::new();
+    if key_field.is_some() {
+        candidates.extend(token_candidates(key_field));
+    }
+    candidates.extend(window_candidates());
+    if let Some(echo) = detect_echo(sessions, bytes, &candidates) {
+        let (pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
         if !pairs.is_empty() {
             let matched_share = pairs.len() as f32 / responses.max(1) as f32;
             return Some(PairingResult {
                 confidence: matched_share * confidence_from_count(pairs.len()),
                 evidence: vec![
                     format!(
-                        "bytes {}..{} of the request come back unchanged in the response ({:.0} distinct value(s) in {} response(s))",
-                        echo.offset,
-                        echo.offset + echo.width,
+                        "{} of the request come back unchanged in the response ({:.0} distinct value(s) in {} response(s))",
+                        echo_description(&echo.extract),
                         (echo.distinct_share * echo.comparable as f32).round(),
                         echo.comparable
                     ),
@@ -167,10 +251,7 @@ pub(crate) fn pair(sessions: &[SessionMessages], bytes: &[&[u8]]) -> Option<Pair
                         pairs.len()
                     ),
                 ],
-                method: PairingMethod::Echo {
-                    offset: echo.offset,
-                    width: echo.width,
-                },
+                method: echo_method(&echo.extract),
                 pairs,
             });
         }

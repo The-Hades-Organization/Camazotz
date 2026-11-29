@@ -5,10 +5,15 @@
 //! como gravado, com o motivo `plan_did_not_reproduce`.
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use camazotz_spec::{Direction, FallbackReason, FidelityLevel, MessageRole, ResponseFidelity, Spec};
 
-use crate::dynamic::{Rule, apply_rules, derive_rules, dynamic_places, equal_outside};
+use crate::dynamic::{
+    Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
+};
 use crate::error::SimError;
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
@@ -37,10 +42,20 @@ enum Mode {
 #[derive(Debug, Clone)]
 struct TypePlan {
     rules: Vec<Rule>,
-    /// Campos que variam de um pedido para outro e não contam ao casar com o pedido gravado.
-    request_places: Vec<Place>,
     frame: FrameRule,
     mode: Mode,
+}
+
+/// Fonte do horário que as regras de timestamp escrevem; injetada para o teste não depender do relógio.
+pub type PlanClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+
+#[derive(Clone)]
+struct Now(PlanClock);
+
+impl fmt::Debug for Now {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Now(..)")
+    }
 }
 
 /// Um pedido gravado e a resposta que o dispositivo deu.
@@ -100,6 +115,7 @@ pub struct Plan {
     types: Vec<TypePlan>,
     exchanges: Vec<Exchange>,
     greetings: Vec<Greeting>,
+    now: Now,
 }
 
 impl Plan {
@@ -124,7 +140,11 @@ impl Plan {
             .iter()
             .zip(&samples)
             .map(|(message, samples)| {
-                let rules = derive_rules(message, samples);
+                let request = message
+                    .responds_to
+                    .as_deref()
+                    .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
+                let rules = derive_rules(message, samples, request);
                 let frame = derive_frame(&rules, samples);
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
@@ -132,12 +152,7 @@ impl Plan {
                     }
                     _ => Mode::Dynamic,
                 };
-                TypePlan {
-                    rules,
-                    request_places: dynamic_places(message),
-                    frame,
-                    mode,
-                }
+                TypePlan { rules, frame, mode }
             })
             .collect();
 
@@ -150,10 +165,17 @@ impl Plan {
             types,
             exchanges,
             greetings,
+            now: Now(Arc::new(SystemTime::now)),
         };
         plan.check_framing();
         plan.check_reproduction();
         Ok(plan)
+    }
+
+    /// Troca a fonte de horário dos timestamps (por padrão, o relógio do sistema).
+    pub fn with_clock(mut self, clock: PlanClock) -> Self {
+        self.now = Now(clock);
+        self
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -180,7 +202,7 @@ impl Plan {
     pub fn opening(&self, state: &mut SessionState) -> Vec<Response> {
         self.greetings
             .iter()
-            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes))
+            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes, None))
             .collect()
     }
 
@@ -192,7 +214,8 @@ impl Plan {
         let exchange = kind.and_then(|index| self.find_exchange(index, request));
         Reply {
             request_type,
-            response: exchange.map(|exchange| self.render(state, exchange.response_type, &exchange.response)),
+            response: exchange
+                .map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request))),
         }
     }
 
@@ -206,14 +229,35 @@ impl Plan {
             .iter()
             .find(|exchange| exchange.request == request)
             .or_else(|| {
-                let places = &self.types[kind].request_places;
-                self.exchanges
-                    .iter()
-                    .find(|exchange| exchange.request_type == kind && equal_outside(places, &exchange.request, request))
+                let ty = &self.spec.messages[kind];
+                let wanted = without_dynamic(&ty.resolved(request)?, request);
+                self.exchanges.iter().find(|exchange| {
+                    exchange.request_type == kind
+                        && ty
+                            .resolved(&exchange.request)
+                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request) == wanted)
+                })
             })
     }
 
-    fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8]) -> Response {
+    /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois
+    /// tem campo de largura variável; `None` se o layout não comporta as regras.
+    fn rules_for(&self, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
+        let ty = &self.spec.messages[kind];
+        let parent = ty
+            .responds_to
+            .as_deref()
+            .and_then(|target| self.spec.messages.iter().find(|candidate| candidate.id == target));
+        let variable = ty.has_variable_fields() || parent.is_some_and(|parent| parent.has_variable_fields());
+        if !variable {
+            return Some(self.types[kind].rules.clone());
+        }
+        let layout = ty.resolved(recorded)?;
+        let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
+        relocate(&self.types[kind].rules, &layout, request_layout.as_ref(), recorded)
+    }
+
+    fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
@@ -225,9 +269,18 @@ impl Plan {
             Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
             Mode::Dynamic => {
                 let mut bytes = recorded.to_vec();
-                match apply_rules(&plan.rules, &mut bytes, emitted) {
+                let context = Context {
+                    emitted,
+                    request,
+                    now: (self.now.0)(),
+                };
+                let applied = self
+                    .rules_for(kind, recorded, request)
+                    .ok_or(RuleError)
+                    .and_then(|rules| apply_rules(&rules, &mut bytes, &context));
+                match applied {
                     Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
-                    Err(_) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
+                    Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
             }
         };
@@ -312,12 +365,28 @@ impl Plan {
         }
     }
 
+    /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
+    fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return generated == recorded;
+        };
+        let stamps = timestamp_places(&layout);
+        generated.len() == recorded.len()
+            && generated.iter().zip(recorded).enumerate().all(|(index, (a, b))| {
+                a == b
+                    || stamps
+                        .iter()
+                        .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(&index)))
+            })
+    }
+
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
     fn check_reproduction(&mut self) {
         let mut state = self.new_session();
         let mut failing = BTreeSet::new();
         for greeting in &self.greetings {
-            if self.render(&mut state, greeting.message_type, &greeting.bytes).bytes != greeting.bytes {
+            let rendered = self.render(&mut state, greeting.message_type, &greeting.bytes, None);
+            if !self.reproduces(greeting.message_type, &rendered.bytes, &greeting.bytes) {
                 failing.insert(greeting.message_type);
             }
         }
@@ -325,7 +394,7 @@ impl Plan {
             let reply = self.respond(&mut state, &exchange.request);
             if reply
                 .response
-                .is_none_or(|response| response.bytes != exchange.response)
+                .is_none_or(|response| !self.reproduces(exchange.response_type, &response.bytes, &exchange.response))
             {
                 failing.insert(exchange.response_type);
             }
@@ -339,7 +408,7 @@ impl Plan {
 }
 
 fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
-    if let Some(Rule::Size { place, delta }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
+    if let Some(Rule::Size { place, delta, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
         return FrameRule::SizePrefixed {
             place: *place,
             delta: *delta,

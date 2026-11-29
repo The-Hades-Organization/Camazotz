@@ -10,17 +10,22 @@
 
 mod align;
 mod analyze;
+mod ascii_length;
 mod cluster;
 mod content;
 mod delimiter;
 mod detect;
 mod detect_constant;
 mod detect_counter;
+mod detect_echo;
 mod detect_enumeration;
 mod detect_size;
 mod detect_string;
+mod detect_timestamp;
+mod detect_volatile;
 mod entropy;
 mod fields;
+mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
@@ -29,6 +34,7 @@ mod message_types;
 mod opcode;
 mod pairing;
 mod spec_build;
+mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
 pub use content::{Classification, ContentKind, classify};
@@ -40,8 +46,8 @@ pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, 
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
-    Decision, Endianness, Framing, LengthCounts, LengthEncoding, LengthPrefix, MIN_CONFIDENCE, Split,
-    detect_stream_framing, split,
+    AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
+    MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,

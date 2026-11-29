@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction};
-use camazotz_infer::{Framing, LengthCounts, LengthEncoding};
+use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{
-    AcceptanceReport, CapturedMessage, CoverageReport, DiffConfig, DiffReport, Divergence, Expectation, LinkOptions,
-    ResponseFraming, ScriptStep, Target, UnexplainedReason, measure_coverage, run_acceptance, run_diff,
+    AcceptanceReport, AsciiAnchor, CapturedMessage, CoverageReport, DiffConfig, DiffReport, Divergence, Expectation,
+    LinkOptions, ListenConfig, ResponseFraming, ScriptStep, Target, UnexplainedReason, measure_coverage,
+    run_acceptance, run_diff,
 };
 use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::Args;
@@ -24,18 +25,32 @@ use crate::profile::TargetArgs;
 /// Quantos itens de cada lista o texto mostra; o `--json` traz tudo.
 const SHOWN_ITEMS: usize = 10;
 const DEFAULT_RESPONSE_TIMEOUT_MS: u64 = 2000;
+const DEFAULT_ACCEPT_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// Specification (JSON) produced by `infer`.
     #[arg(long, value_name = "FILE")]
     pub spec: PathBuf,
-    /// Reference side (usually the real device).
-    #[arg(long, value_name = "ADDR")]
-    pub a: SocketAddr,
-    /// Candidate side (usually the simulator).
-    #[arg(long, value_name = "ADDR")]
-    pub b: SocketAddr,
+    /// Reference side (usually the real device), reached by dialing it.
+    #[arg(long, value_name = "ADDR", requires = "b", conflicts_with_all = ["listen_a", "listen_b"])]
+    pub a: Option<SocketAddr>,
+    /// Candidate side (usually the simulator), reached by dialing it.
+    #[arg(long, value_name = "ADDR", requires = "a", conflicts_with_all = ["listen_a", "listen_b"])]
+    pub b: Option<SocketAddr>,
+    /// Listen mode, for devices that dial the server: wait on this address for device A (the reference) to connect.
+    /// The same requests are then sent to both devices. Needs --allow-active.
+    #[arg(long, value_name = "ADDR", requires = "listen_b")]
+    pub listen_a: Option<SocketAddr>,
+    /// Listen mode: wait on this address for device B (the candidate) to connect.
+    #[arg(long, value_name = "ADDR", requires = "listen_a")]
+    pub listen_b: Option<SocketAddr>,
+    /// Confirm that listen mode sends requests to the devices that dial in. Without it listen mode refuses to start.
+    #[arg(long)]
+    pub allow_active: bool,
+    /// Listen mode: how long to wait for each device to connect.
+    #[arg(long, value_name = "MS", default_value_t = DEFAULT_ACCEPT_TIMEOUT_MS)]
+    pub accept_timeout_ms: u64,
     /// Capture (or relay recording) whose client requests are sent to both sides, in order. Its responses tell how
     /// responses are framed.
     #[arg(long, value_name = "FILE")]
@@ -139,6 +154,14 @@ fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
                 })
             }
         },
+        Framing::AsciiLength(length) => Ok(ResponseFraming::AsciiLength {
+            anchor: match length.anchor {
+                LengthAnchor::Fixed { offset } => AsciiAnchor::Fixed { offset },
+                LengthAnchor::AfterSeparator { byte, count } => AsciiAnchor::AfterSeparator { byte, count },
+            },
+            digits: usize::from(length.digits),
+            trailer: length.trailer,
+        }),
         Framing::None => Err(CliError::failure(
             "no framing could be detected for the device responses in the capture",
         )),
@@ -168,6 +191,40 @@ fn percent_text(percent: Option<f64>) -> String {
     percent.map_or_else(|| "n/a".to_string(), |value| format!("{value:.1}%"))
 }
 
+/// Modo de escuta: anuncia as portas, espera os dois dispositivos discarem e compara. O consentimento do modo ativo é
+/// conferido antes de qualquer porta abrir.
+async fn listen_diff(
+    spec: &Spec,
+    requests: &[Vec<u8>],
+    args: &DiffArgs,
+    reference: SocketAddr,
+    candidate: SocketAddr,
+    options: LinkOptions,
+) -> Result<DiffReport, CliError> {
+    let config = ListenConfig {
+        reference,
+        candidate,
+        options,
+        accept_timeout: Duration::from_millis(args.accept_timeout_ms),
+        allow_active: args.allow_active,
+    };
+    let pair = config
+        .bind(spec)
+        .await
+        .map_err(|err| CliError::failure(err.to_string()))?;
+    let (listening_a, listening_b) = pair.local_addrs().map_err(|err| CliError::failure(err.to_string()))?;
+    eprintln!("waiting for device A on {listening_a} and device B on {listening_b}");
+    let outcome = pair
+        .run(spec, requests)
+        .await
+        .map_err(|err| CliError::failure(err.to_string()))?;
+    eprintln!(
+        "device A connected from {}, device B from {}",
+        outcome.reference_peer, outcome.candidate_peer
+    );
+    Ok(outcome.report)
+}
+
 pub async fn diff(args: &DiffArgs) -> Result<(), CliError> {
     let spec = load_spec(&args.spec)?;
     let profile = args.target.resolve(capture_role(&spec))?;
@@ -179,21 +236,22 @@ pub async fn diff(args: &DiffArgs) -> Result<(), CliError> {
     if requests.is_empty() {
         return Err(CliError::failure("the capture has no client requests to send"));
     }
-    let transport = spec.protocol.transport;
-    let config = DiffConfig {
-        reference: Target {
-            address: args.a,
-            transport,
-        },
-        candidate: Target {
-            address: args.b,
-            transport,
-        },
-        options: link_options(response_framing(&dataset)?, &args.output),
+    let options = link_options(response_framing(&dataset)?, &args.output);
+    let report = match (args.a, args.b, args.listen_a, args.listen_b) {
+        (Some(a), Some(b), None, None) => {
+            let transport = spec.protocol.transport;
+            let config = DiffConfig {
+                reference: Target { address: a, transport },
+                candidate: Target { address: b, transport },
+                options,
+            };
+            run_diff(&spec, &requests, &config)
+                .await
+                .map_err(|err| CliError::failure(err.to_string()))?
+        }
+        (None, None, Some(a), Some(b)) => listen_diff(&spec, &requests, args, a, b, options).await?,
+        _ => return Err(CliError::usage("pass --a and --b, or --listen-a and --listen-b")),
     };
-    let report = run_diff(&spec, &requests, &config)
-        .await
-        .map_err(|err| CliError::failure(err.to_string()))?;
     if args.output.json {
         println!(
             "{}",

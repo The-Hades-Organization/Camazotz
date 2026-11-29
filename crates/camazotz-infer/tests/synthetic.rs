@@ -182,7 +182,7 @@ fn given_a_capture_cut_inside_the_last_frame_when_detecting_then_the_remainder_i
     cut.truncate(cut.len() - 3);
     let complete = analyze(&[stream_flow(whole)]).remove(0);
     let partial = analyze(&[stream_flow(cut)]).remove(0);
-    assert_eq!(partial.messages.len(), 23);
+    assert_eq!(partial.messages.len(), 23, "{:?}", partial.framing);
     assert!(!partial.remainder.is_empty());
     assert!(partial.framing.confidence < complete.framing.confidence);
 }

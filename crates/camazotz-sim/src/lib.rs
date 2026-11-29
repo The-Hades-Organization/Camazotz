@@ -2,7 +2,8 @@
 //! (`camazotz diff`). Cada resposta do simulador registra o nível de fidelidade que a produziu e, quando cai para
 //! replay, o motivo.
 //!
-//! Validação: [`run_diff`] compara dois alvos campo a campo, [`measure_coverage`] mede quanto da captura a
+//! Validação: [`run_diff`] compara dois alvos campo a campo (e [`ListenConfig`] faz o mesmo com dois dispositivos que
+//! discam para nós), [`measure_coverage`] mede quanto da captura a
 //! especificação explica e [`run_acceptance`] confere se o script de um cliente completa a sessão.
 //!
 //! Esta versão traz o simulador por replay (N0–N1): lê a especificação e a gravação, casa cada mensagem recebida com
@@ -14,6 +15,7 @@ mod coverage;
 mod diff;
 mod diff_compare;
 mod diff_link;
+mod diff_listen;
 mod diff_rules;
 mod dynamic;
 mod error;
@@ -23,6 +25,7 @@ mod matcher;
 mod plan;
 mod recording;
 mod session;
+mod timestamp;
 mod wire;
 
 pub use acceptance::{AcceptanceReport, Expectation, ScriptStep, StepFailure, evaluate_script, run_acceptance};
@@ -30,11 +33,15 @@ pub use coverage::{
     CapturedMessage, CoverageReport, FieldViolation, TypeCoverage, UnexplainedMessage, UnexplainedReason,
     measure_coverage,
 };
-pub use diff::{DiffConfig, DiffError, DiffReport, FieldDivergences, compare_replies, run_diff};
+pub use diff::{
+    DiffConfig, DiffError, DiffReport, FieldDivergences, compare_peer_replies, compare_replies, compare_replies_to,
+    run_diff,
+};
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
-pub use diff_link::{Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
+pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
+pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, Reply as PlanReply, Response, SessionState};
+pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};

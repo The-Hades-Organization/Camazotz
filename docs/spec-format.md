@@ -61,6 +61,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 |---|---|---|
 | `id` | string | Unique in the file |
 | `opcode` | object, optional | `offset`, `width`, `endianness`, optional `mask`, `value` of the field that identifies the type. `mask` selects the bits that carry the type (the rest are flags, for example `240` for the high nibble of a byte) and `value` is stored already masked; when `mask` is absent the whole field is the type. Absent when the protocol has none |
+| `type_key` | object, optional | Textual type key for text/hybrid protocols with no binary opcode: `index` (0-based position of the token), `separator` (byte that splits the header into tokens: `0` NUL, `32` space, `47` `/`) and `value` (the token in this type, for example a resource path). The header is the first 128 bytes. Request and response types of one exchange carry the same key. Absent when the type comes from an opcode or from structure only |
 | `direction` | `client_to_device`, `device_to_client` | |
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
@@ -78,7 +79,8 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
-| `rule` | Optional, only with `size` or `counter`: how to recompute the field, see below |
+| `rule` | Optional, only with `size`, `counter`, `echo` or `timestamp`: how to recompute the field, see below |
+| `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
 
 ### Semantic classes
 
@@ -89,15 +91,24 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `counter` | none | Grows with each message |
 | `enumeration` | `values`: array of integers | Small closed set of observed values |
 | `string` | `encoding`: `ascii` or `utf8` | Text |
+| `echo` | none | Copy of a field of the paired request; the rule names which |
+| `timestamp` | none | Date or time as text; the rule gives the format |
+| `volatile` | none | Text that changes per session and has no rule (for example an ephemeral `address:port` of the client). A simulator ignores it when matching a request |
 | `unknown` | none | No detector explained the field |
+
+### Variable-width fields
+
+Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. The field never has zero width.
 
 ### Field rule
 
-`rule` is an object tagged by `kind`. It is absent for every other class, and a reader that does not know it can ignore it.
+`rule` is an object tagged by `kind`. It is absent for every other class (including `volatile`), and a reader that does not know it can ignore it.
 
 | `kind` | Keys | Meaning |
 |---|---|---|
 | `size` | `span`, `scale`, `delta` | `value * scale + delta` is the length in bytes of `span`. `span` is `whole_message`, `after_field` (from the end of the field to the end of the message) or `next_field` |
+| `echo` | `request_field` | The field repeats field number `request_field` (position in the `fields` list, from 0) of the request type the message `responds_to`. A specification is rejected if the type has no `responds_to` or the position does not exist |
+| `timestamp` | `format` | Text format: `date_dmy` (`dd/mm/yyyy`), `time_hms` (`hh:mm:ss`) or `iso8601` (date and time such as `2025-03-01T12:30:45`, fraction and zone optional) |
 | `counter` | `step`, `wrap`, `shared_across_types` | `step`: usual increment per message, absent when it varies. `wrap`: value at which the counter returns to zero, absent when the capture never showed it. `shared_across_types`: the sequence runs across message types of the same direction |
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.

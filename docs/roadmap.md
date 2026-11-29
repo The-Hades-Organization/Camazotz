@@ -27,6 +27,20 @@ Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, 
 | Validation | **Coverage**: apply a specification to a fresh capture and measure how many messages it explains |
 | Validation | **Target manifest**: one file per test target with role, ports, action script and expected level ([targets.md](targets.md)) |
 
+## v0.1.1: text and hybrid protocols
+
+Brought forward from v0.2.0 so that protocols made of text and a decimal length can be inferred and replayed.
+
+| Area | Feature |
+|---|---|
+| Messages | Framing by start/end delimiter pair and by a fixed-width ASCII decimal length (after a fixed offset or a separator) |
+| Types | Textual type key: a header token (such as a resource path) separates the types when there is no binary opcode |
+| Fields | Detectors for echo (response field copied from the paired request), textual timestamp and volatile fields (session-dependent values) |
+| Simulator | Request matching ignores dynamic fields; echo and timestamp are written into the response |
+| Corpus | Synthetic `textrpc` capture (text/hybrid, the device dials the server) |
+
+Known limits: the field stage splits variable-length text imprecisely, so echo of a whole transaction id and the date/time fields are not always recognised on `textrpc`, and `diff` needs listen mode (`--listen-a`/`--listen-b`, see [architecture.md](architecture.md#diff-listen-mode)) for a device that dials the server.
+
 ## v0.2.0: stateful simulator (N2–N4)
 
 | Area | Feature |

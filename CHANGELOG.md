@@ -4,13 +4,36 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `camazotz-spec`: optional field `delimiter` for variable-width text tokens, and `MessageType::resolved` to recompute field offsets and widths for a given message.
+- `camazotz diff` listen mode for devices that dial the server (`--listen-a`, `--listen-b`, `--allow-active`; library `ListenConfig`): it opens two ports, waits for one device to dial each, sends both the same recorded requests with new transaction ids that keep counting after the recorded ones, and compares the responses by the specification, checking the echo of both devices against the request actually sent. It is an active mode: without `--allow-active` it refuses to start and opens nothing.
+
+### Fixed
+
+- `camazotz-infer` splits text and hybrid messages into variable-width token fields, so the transaction id, endpoint, date, time and decimal length are found as their own fields; decimal ASCII sizes and counters are read as numbers. On the `textrpc` corpus the capture is fully explained by its own specification (was 56.0%).
+- `camazotz-sim` resolves the layout of each recorded message, so a response with variable-width fields echoes the request id and carries the current time; a decimal ASCII counter wraps at a power of ten instead of masking bits.
+- `camazotz diff` (both modes) measures each response, and the request it echoes, in its own resolved layout, so variable-width text fields are compared field by field.
+
+## [0.1.1]
+
+### Fixed
+
+- `camazotz` `diff` and `accept` frame responses that use an ASCII decimal length field (`ResponseFraming::AsciiLength`), so text/hybrid protocols no longer stop at "cannot frame yet".
+- `camazotz-sim` and the coverage/diff matcher recognise a message type by its textual type key (`type_key`); a type with a key no longer depends on where its constant fields were recorded, so requests with longer or shorter variable parts still match. Resources that share a prefix (`/A/1`, `/A/2`) are distinct types.
+
 ### Changed
 
+- `camazotz-infer` framing for text/hybrid protocols: start/end delimiter pairs are scored by the quality of the cut, so an end byte that closes every message beats a frequent internal separator, and a new detector finds a fixed-width ASCII decimal length field (fixed offset or after a separator, optional constant trailer). The chosen framing records the equivalent and discarded alternatives in its evidence; the binary corpus results are unchanged. `Framing` gains an `AsciiLength` variant.
+- `camazotz-sim` matches a request to a recorded one by type and non-dynamic fields only (counter, echo, timestamp, volatile and size fields are ignored, so an ephemeral port or a new transaction id still matches) and builds the response from the rules: echo fields are copied from the request being answered, timestamps are rendered from the current UTC time in the rule's format (injectable clock via `Plan::with_clock`), and size and counter fields written as fixed-width ASCII decimal are recomputed at their width. `diff` and `accept` check an echo against the request (`compare_replies_to`), a timestamp by format and a 5 s tolerance, ignore volatile fields with a warning and read an ASCII decimal size.
 - Roadmap phases renamed to versions: MVP is v0.1.0, v1 is v0.2.0, v2 is v0.3.0.
 - `camazotz-sim` diff: a counter field is equivalent when the candidate follows the reference's rule (same value, or same step from the previous response of that type), instead of requiring an absolute advance. Two simulators of the same recording now diff as 100% equivalent.
 
 ### Added
 
+- Public corpus: synthetic `textrpc` capture (fictitious text/hybrid request-response protocol over TCP, device dials the server) with `0x00`-separated header fields, a per-session ephemeral client port, decimal ASCII transaction id and body length, resource path as type, JSON bodies, text date and time, and a ground truth that also records each field's class.
+- `camazotz-infer` textual type key: when no binary opcode separates the messages, the type stage looks for a header token (split by NUL, space or `/`) with a few recurring values shared by requests and responses, ignores tokens that always change or only identify the session, and groups the messages by it. Pairing matches a request header token echoed in the response (transaction id) and requires the same key. `camazotz-spec` message types gain an optional `type_key` (additive).
+- `camazotz-infer` detectors for echo (a response field equal to a field of the paired request, with the field pair in the rule), textual timestamp (`dd/mm/yyyy`, `hh:mm:ss`, ISO 8601, with the format in the rule) and volatile text (a string that changes per session and repeats within it, with no rule). `camazotz-spec` gains the `echo`, `timestamp` and `volatile` classes and the `echo` and `timestamp` rules, all additive and documented in `docs/spec-format.md`; echo and timestamp rank above counter, size, string and weak constants. Binary epoch timestamps wait for per-message capture time in the flow stage.
 - `camazotz` command line (`camazotz-cli`): `infer`, `relay`, `simulate`, `diff`, `coverage`, `accept` and `emit report` wire the capture, inference, simulation and report stages together, with `--json` output for the validation commands, `--min-percent` thresholds and documented exit codes (0 success, 1 failure, 2 usage, 3 result below the requirement).
 - `camazotz-emit` report (`render_report`): deterministic Markdown from the specification with a protocol overview, one section per message type (opcode, direction, request/response pair, field table with offset, width, endianness, class and confidence, real hex examples taken from the evidence), warnings (high entropy, low-confidence fields, unexplained fields and messages) and the expected fidelity level. Snapshot-tested on synthetic specifications.
 - `camazotz-spec` fields carry an optional `rule` (size span, scale and delta; counter step, wrap and cross-type sequence) so the simulator can recompute `size` and `counter` fields; no existing key or class changes.

@@ -18,7 +18,8 @@ pub enum StringEncoding {
     Utf8,
 }
 
-/// Classe semântica de um campo. O v0.2.0 acrescenta variantes (CRC, timestamp, identificador de sessão, eco).
+/// Classe semântica de um campo. O v0.2.0 acrescenta variantes (CRC, identificador de sessão); eco, timestamp e
+/// volátil já existem.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "class", rename_all = "snake_case")]
 pub enum SemanticClass {
@@ -35,6 +36,12 @@ pub enum SemanticClass {
     Enumeration { values: Vec<u64> },
     /// Texto.
     String { encoding: StringEncoding },
+    /// Valor copiado de um campo do pedido pareado; a regra diz de qual.
+    Echo,
+    /// Data ou hora em texto; a regra diz o formato.
+    Timestamp,
+    /// Texto que muda por sessão e não tem regra: o simulador o ignora no casamento.
+    Volatile,
     /// Nenhum detector explicou o campo.
     Unknown,
 }
@@ -73,12 +80,39 @@ pub struct CounterRule {
     pub shared_across_types: bool,
 }
 
-/// Regra que acompanha a classe `size` ou `counter`, para o simulador recalcular o campo.
+/// Regra de um campo de eco: a resposta repete o campo `request_field` do pedido pareado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EchoRule {
+    /// Posição do campo na lista de campos do tipo de pedido (o `responds_to` do tipo da resposta).
+    pub request_field: usize,
+}
+
+/// Formato de um timestamp em texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimestampFormat {
+    /// `dd/mm/aaaa`.
+    DateDmy,
+    /// `hh:mm:ss`.
+    TimeHms,
+    /// ISO 8601 com data e hora, como `2025-03-01T12:30:45`, com frações e fuso opcionais.
+    Iso8601,
+}
+
+/// Regra de um campo de timestamp: o formato do texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimestampRule {
+    pub format: TimestampFormat,
+}
+
+/// Regra que acompanha a classe `size`, `counter`, `echo` ou `timestamp`, para o simulador recalcular o campo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FieldRule {
     Size(SizeRule),
     Counter(CounterRule),
+    Echo(EchoRule),
+    Timestamp(TimestampRule),
 }
 
 /// Confiança de uma inferência, entre 0 e 1 inclusive.
@@ -129,7 +163,11 @@ pub struct Field {
     pub confidence: Confidence,
     /// Índices das mensagens da captura que sustentam a classificação.
     pub evidence: Vec<usize>,
-    /// Como recalcular o campo; só acompanha as classes `size` e `counter`.
+    /// Como recalcular o campo; só acompanha as classes `size`, `counter`, `echo` e `timestamp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<FieldRule>,
+    /// Largura variável: o campo vai até antes da primeira ocorrência deste byte (que pertence ao campo seguinte).
+    /// `offset` e `width` descrevem então a mensagem de referência; `MessageType::resolved` refaz ambos por mensagem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimiter: Option<u8>,
 }

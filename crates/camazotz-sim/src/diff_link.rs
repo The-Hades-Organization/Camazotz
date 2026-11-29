@@ -12,6 +12,9 @@ use tokio::time::timeout;
 
 use crate::diff_rules::field_value;
 
+/// Janela do cabeçalho em que o separador do campo de tamanho tem de aparecer.
+const MAX_SEPARATOR_SCAN: usize = 64;
+
 /// Como uma resposta termina no fluxo de bytes do alvo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -29,6 +32,74 @@ pub enum ResponseFraming {
     },
     /// A resposta termina no delimitador, que faz parte dela.
     Delimiter { bytes: Vec<u8> },
+    /// O tamanho do corpo está em dígitos ASCII decimais de largura fixa; o total é o fim do campo, mais o valor, mais
+    /// `trailer` bytes constantes depois do corpo.
+    AsciiLength {
+        anchor: AsciiAnchor,
+        digits: usize,
+        trailer: usize,
+    },
+}
+
+/// Onde começa o campo de tamanho em dígitos ASCII, contado desde o início da resposta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AsciiAnchor {
+    /// Posição fixa.
+    Fixed { offset: usize },
+    /// Logo depois da `count`-ésima ocorrência de `byte` (a primeira é `count == 1`).
+    AfterSeparator { byte: u8, count: usize },
+}
+
+/// Início do campo de tamanho; `Ok(None)` enquanto faltam bytes, `Err` quando o separador não aparece onde deveria.
+fn ascii_field_start(buffer: &[u8], anchor: AsciiAnchor, max_scan: usize) -> Result<Option<usize>, ()> {
+    match anchor {
+        AsciiAnchor::Fixed { offset } => Ok(Some(offset)),
+        AsciiAnchor::AfterSeparator { byte, count } => {
+            let mut seen = 0;
+            for (position, value) in buffer.iter().enumerate() {
+                if *value == byte {
+                    seen += 1;
+                    if seen == count {
+                        return Ok(Some(position + 1));
+                    }
+                }
+            }
+            // Sem o separador dentro da janela de busca o cabeçalho não é o esperado; antes disso, falta dado.
+            if buffer.len() >= max_scan { Err(()) } else { Ok(None) }
+        }
+    }
+}
+
+/// Tamanho total pelo campo decimal ASCII.
+fn ascii_total(
+    buffer: &[u8],
+    anchor: AsciiAnchor,
+    digits: usize,
+    trailer: usize,
+    max_scan: usize,
+) -> Result<Option<usize>, ()> {
+    let Some(start) = ascii_field_start(buffer, anchor, max_scan)? else {
+        return Ok(None);
+    };
+    let end = start.checked_add(digits).ok_or(())?;
+    let Some(field) = buffer.get(start..end) else {
+        return Ok(None);
+    };
+    let mut value = 0usize;
+    for byte in field {
+        if !byte.is_ascii_digit() {
+            return Err(());
+        }
+        value = value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(usize::from(byte - b'0')))
+            .ok_or(())?;
+    }
+    end.checked_add(value)
+        .and_then(|v| v.checked_add(trailer))
+        .map(Some)
+        .ok_or(())
 }
 
 /// Alvo de um teste: endereço declarado explicitamente (nada aqui descobre ou varre alvos).
@@ -77,6 +148,10 @@ pub enum LinkError {
     ConnectTimeout,
     /// Enquadramento incompatível com o transporte (por exemplo datagrama em TCP).
     FramingMismatch,
+    /// Falha ao aceitar a conexão do dispositivo que disca para o servidor.
+    Accept(std::io::Error),
+    /// Nenhum dispositivo discou dentro do tempo.
+    AcceptTimeout,
 }
 
 impl std::fmt::Display for LinkError {
@@ -85,6 +160,8 @@ impl std::fmt::Display for LinkError {
             Self::Connect(error) => write!(f, "could not connect to the target: {error}"),
             Self::ConnectTimeout => write!(f, "timed out connecting to the target"),
             Self::FramingMismatch => write!(f, "response framing does not fit the transport"),
+            Self::Accept(error) => write!(f, "could not accept the device connection: {error}"),
+            Self::AcceptTimeout => write!(f, "timed out waiting for the device to dial in"),
         }
     }
 }
@@ -138,6 +215,21 @@ impl Link {
         };
         Ok(Self {
             wire,
+            options,
+            closed: false,
+        })
+    }
+
+    /// Sessão sobre uma conexão que o dispositivo abriu até nós (modo de escuta); só TCP tem conexão para aceitar.
+    pub(crate) fn from_accepted(stream: TcpStream, options: LinkOptions) -> Result<Self, LinkError> {
+        if options.framing == ResponseFraming::Datagram {
+            return Err(LinkError::FramingMismatch);
+        }
+        Ok(Self {
+            wire: Wire::Tcp {
+                stream,
+                pending: Vec::new(),
+            },
             options,
             closed: false,
         })
@@ -200,6 +292,11 @@ fn framed_length(buffer: &[u8], framing: &ResponseFraming) -> Result<Option<usiz
             let total = value.checked_add(*adjust).ok_or(())?;
             usize::try_from(total).map(Some).map_err(|_| ())
         }
+        ResponseFraming::AsciiLength {
+            anchor,
+            digits,
+            trailer,
+        } => ascii_total(buffer, *anchor, *digits, *trailer, MAX_SEPARATOR_SCAN),
         ResponseFraming::Delimiter { bytes } => {
             if bytes.is_empty() {
                 return Err(());
@@ -233,5 +330,52 @@ async fn read_framed(stream: &mut TcpStream, pending: &mut Vec<u8>, options: &Li
             Ok(Err(_)) | Ok(Ok(0)) => return Reply::Closed,
             Ok(Ok(count)) => pending.extend_from_slice(&chunk[..count]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `\x01 id \0 length(3) \0 body \x04`: o campo de tamanho vem depois do 2º NUL e o terminador não é contado.
+    fn framing() -> ResponseFraming {
+        ResponseFraming::AsciiLength {
+            anchor: AsciiAnchor::AfterSeparator { byte: 0, count: 2 },
+            digits: 3,
+            trailer: 2,
+        }
+    }
+
+    #[test]
+    fn ascii_length_gives_the_total_once_the_field_is_complete() {
+        let message = b"\x01ab\x00cd\x00005\x00hello\x04";
+        assert_eq!(framed_length(message, &framing()), Ok(Some(message.len())));
+    }
+
+    #[test]
+    fn ascii_length_waits_for_the_missing_bytes_of_the_header() {
+        assert_eq!(framed_length(b"\x01ab\x00cd\x0000", &framing()), Ok(None));
+        assert_eq!(framed_length(b"\x01ab", &framing()), Ok(None));
+    }
+
+    #[test]
+    fn ascii_length_rejects_a_field_that_is_not_decimal() {
+        assert_eq!(framed_length(b"\x01ab\x00cd\x00x05\x00", &framing()), Err(()));
+    }
+
+    #[test]
+    fn ascii_length_with_a_fixed_anchor_reads_the_digits_at_the_offset() {
+        let framing = ResponseFraming::AsciiLength {
+            anchor: AsciiAnchor::Fixed { offset: 1 },
+            digits: 2,
+            trailer: 0,
+        };
+        assert_eq!(framed_length(b"#03abc", &framing), Ok(Some(6)));
+    }
+
+    #[test]
+    fn ascii_length_gives_up_when_the_separator_never_comes() {
+        let buffer = vec![b'a'; MAX_SEPARATOR_SCAN];
+        assert_eq!(framed_length(&buffer, &framing()), Err(()));
     }
 }

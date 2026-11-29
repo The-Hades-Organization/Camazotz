@@ -16,6 +16,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         confidence: Confidence::new(0.9).unwrap(),
         evidence: vec![0, 3, 7],
         rule: None,
+        delimiter: None,
     }
 }
 
@@ -29,6 +30,7 @@ fn request() -> MessageType {
             mask: None,
             value: 0x10,
         }),
+        type_key: None,
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
@@ -48,6 +50,7 @@ fn request() -> MessageType {
                     wrap: Some(65536),
                     shared_across_types: false,
                 })),
+                delimiter: None,
                 ..field("seq", 2, 2, SemanticClass::Counter)
             },
         ],
@@ -58,6 +61,7 @@ fn response() -> MessageType {
     MessageType {
         id: "read-response".to_owned(),
         opcode: None,
+        type_key: None,
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some("read-request".to_owned()),
@@ -69,6 +73,7 @@ fn response() -> MessageType {
                     scale: 1,
                     delta: 0,
                 })),
+                delimiter: None,
                 ..field("length", 0, 2, SemanticClass::Size)
             },
             field("status", 2, 1, SemanticClass::Enumeration { values: vec![0, 1, 7] }),

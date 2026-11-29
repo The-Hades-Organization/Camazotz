@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera o corpus público: capturas sintéticas de DNS, MQTT e Modbus/TCP com o gabarito de campos.
+"""Gera o corpus público: capturas sintéticas de DNS, MQTT, Modbus/TCP e textrpc com o gabarito de campos.
 
 Não usa rede nem dependências externas: os pacotes são montados byte a byte e o gabarito é gravado
 no mesmo instante em que cada campo é escrito, então a verdade e o fio não divergem.
@@ -10,6 +10,7 @@ Uso:
 """
 
 import argparse
+import datetime
 import json
 import random
 import struct
@@ -40,18 +41,22 @@ class Msg:
         self.data = bytearray()
         self.fields = []
 
-    def _add(self, name, blob, kind, value):
-        self.fields.append({"name": name, "offset": len(self.data), "length": len(blob), "kind": kind, "value": value})
+    def _add(self, name, blob, kind, value, cls=None):
+        field = {"name": name, "offset": len(self.data), "length": len(blob), "kind": kind, "value": value}
+        if cls is not None:
+            # Classe semântica do campo: só os protocolos que a declaram (textrpc) a gravam no gabarito.
+            field["class"] = cls
+        self.fields.append(field)
         self.data += blob
 
     def uint(self, name, value, size):
         self._add(name, value.to_bytes(size, "big"), "uint", value)
 
-    def ascii(self, name, text):
-        self._add(name, text.encode("ascii"), "ascii", text)
+    def ascii(self, name, text, cls=None):
+        self._add(name, text.encode("ascii"), "ascii", text, cls)
 
-    def raw(self, name, blob):
-        self._add(name, bytes(blob), "hex", bytes(blob).hex())
+    def raw(self, name, blob, cls=None):
+        self._add(name, bytes(blob), "hex", bytes(blob).hex(), cls)
 
     def dns_name(self, name, dotted, pointer=None):
         # Com `pointer`, grava só o ponteiro de compressão (RFC 1035, 4.1.4) para um nome já escrito.
@@ -444,6 +449,116 @@ def generate_modbus(rng, pairs=150, streams=3):
     return cap
 
 
+# ---------------------------------------------------------------- textrpc (protocolo sintético texto/híbrido)
+#
+# Formato inventado para o corpus; não reproduz nenhum protocolo real. O dispositivo é o cliente TCP (disca para o
+# servidor) e o servidor faz os pedidos:
+#   0x01 | id (6 dígitos ASCII) | 0x00 | endereço:porta do cliente | 0x00 | REQ/RSP | 0x00 | caminho | 0x00 |
+#   tamanho do corpo (5 dígitos ASCII) | 0x00 | corpo JSON | 0x00 | dd/mm/aaaa | 0x00 | hh:mm:ss | 0x04
+# A resposta repete o id, o endereço do cliente e o caminho do pedido.
+
+TEXTRPC_PORT = 7400
+TEXTRPC_START, TEXTRPC_SEP, TEXTRPC_END = b"\x01", b"\x00", b"\x04"
+TEXTRPC_ID_DIGITS, TEXTRPC_SIZE_DIGITS = 6, 5
+TEXTRPC_PATHS = ["/Device/Info", "/Device/Status", "/Config/Get", "/Config/Set", "/Sensor/Read", "/Sensor/List",
+                 "/Log/Tail", "/Time/Sync", "/Firmware/Version", "/Session/Keepalive", "/Network/Stats", "/Reboot"]
+TEXTRPC_CHANNELS = ["ch0", "ch1", "ch2", "ch3"]
+TEXTRPC_CONFIG_KEYS = ["interval", "unit", "label", "threshold"]
+TEXTRPC_BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
+
+
+def textrpc_json(value):
+    return json.dumps(value, separators=(",", ":"))
+
+
+def textrpc_body_pair(rng, path):
+    """Devolve (corpo do pedido, corpo da resposta) como JSON em texto; pedidos repetidos reaproveitam poucos valores."""
+    channel = rng.choice(TEXTRPC_CHANNELS)
+    key = rng.choice(TEXTRPC_CONFIG_KEYS)
+    if path == "/Device/Info":
+        return "{}", textrpc_json({"model": "sim-device", "serial": "SIM0000000%d" % rng.randrange(1, 4), "hw": "r1"})
+    if path == "/Device/Status":
+        return "{}", textrpc_json({"uptime": rng.randrange(100, 90000), "state": rng.choice(["idle", "busy", "fault"])})
+    if path == "/Config/Get":
+        return textrpc_json({"key": key}), textrpc_json({"key": key, "value": rng.choice([1, 5, 10, "mm", "main"])})
+    if path == "/Config/Set":
+        value = rng.choice([1, 5, 10, "mm", "main"])
+        return textrpc_json({"key": key, "value": value}), textrpc_json({"key": key, "applied": True})
+    if path == "/Sensor/Read":
+        reading = {"channel": channel, "value": round(rng.uniform(0, 100), 2), "ok": rng.random() > 0.1}
+        return textrpc_json({"channel": channel}), textrpc_json(reading)
+    if path == "/Sensor/List":
+        count = rng.randrange(1, len(TEXTRPC_CHANNELS) + 1)
+        return "{}", textrpc_json({"channels": TEXTRPC_CHANNELS[:count], "count": count})
+    if path == "/Log/Tail":
+        lines = rng.randrange(1, 4)
+        entries = [f"event {rng.randrange(1000)}" for _ in range(lines)]
+        return textrpc_json({"lines": lines}), textrpc_json({"entries": entries})
+    if path == "/Time/Sync":
+        return textrpc_json({"epoch": 1_700_000_000 + rng.randrange(100_000)}), textrpc_json({"offset_ms": rng.randrange(-50, 50)})
+    if path == "/Firmware/Version":
+        return "{}", textrpc_json({"version": "1.%d.%d" % (rng.randrange(0, 4), rng.randrange(0, 10)), "build": rng.randrange(100, 999)})
+    if path == "/Session/Keepalive":
+        return "{}", textrpc_json({"alive": True})
+    if path == "/Network/Stats":
+        return "{}", textrpc_json({"rx": rng.randrange(10**6), "tx": rng.randrange(10**6), "errors": rng.randrange(5)})
+    return textrpc_json({"delay": rng.choice([0, 5])}), textrpc_json({"accepted": True})
+
+
+def textrpc_message(role, ident, endpoint, path, body, when):
+    msg = Msg()
+    sep_count = 0
+
+    def sep():
+        nonlocal sep_count
+        sep_count += 1
+        msg.raw(f"sep[{sep_count}]", TEXTRPC_SEP, "constant")
+
+    msg.raw("start", TEXTRPC_START, "constant")
+    msg.ascii("transaction_id", f"{ident:0{TEXTRPC_ID_DIGITS}d}", "counter" if role == "REQ" else "echo")
+    sep()
+    msg.ascii("client_endpoint", endpoint, "string" if role == "REQ" else "echo")
+    sep()
+    msg.ascii("role", role, "constant")
+    sep()
+    msg.ascii("path", path, "constant")
+    sep()
+    msg.ascii("body_length", f"{len(body):0{TEXTRPC_SIZE_DIGITS}d}", "size")
+    sep()
+    msg.ascii("body", body, "string")
+    sep()
+    msg.ascii("date", when.strftime("%d/%m/%Y"), "timestamp")
+    sep()
+    msg.ascii("time", when.strftime("%H:%M:%S"), "timestamp")
+    msg.raw("end", TEXTRPC_END, "constant")
+    return msg
+
+
+def generate_textrpc(rng, sessions=8, pairs_per_session=19):
+    cap = Capture("textrpc", "tcp", TEXTRPC_PORT, rng)
+    ident = 0
+    seconds = 0
+    for stream in range(sessions):
+        # A porta efêmera do cliente muda a cada sessão e aparece no cabeçalho de todas as mensagens dela.
+        client_port = rng.randrange(40000, 60000)
+        flow = TcpFlow(cap, stream, client_port)
+        endpoint = f"{'.'.join(str(b) for b in CLIENT_IP)}:{client_port}"
+        for _ in range(pairs_per_session + rng.randrange(0, 3)):
+            ident += 1
+            seconds += rng.randrange(1, 6)
+            path = rng.choice(TEXTRPC_PATHS)
+            request_body, response_body = textrpc_body_pair(rng, path)
+            when = TEXTRPC_BASE_TIME + datetime.timedelta(seconds=seconds)
+            # O servidor pede (sentido servidor→cliente) e o dispositivo responde.
+            flow.send(False, path, textrpc_message("REQ", ident, endpoint, path, request_body, when))
+            if rng.random() < 0.05:
+                response_body = textrpc_json({"error": rng.choice(["busy", "unsupported", "bad_request"])})
+            when += datetime.timedelta(seconds=rng.randrange(0, 2))
+            flow.send(True, path, textrpc_message("RSP", ident, endpoint, path, response_body, when))
+        flow.close()
+    return cap
+
+
 # ---------------------------------------------------------------- saída
 
 def write_pcap(path, frames):
@@ -463,7 +578,7 @@ def write_truth(path, cap):
     path.write_text(head + ',"messages":[\n' + ",\n".join(lines) + "\n]}\n", encoding="utf-8")
 
 
-GENERATORS = {"dns": generate_dns, "mqtt": generate_mqtt, "modbus": generate_modbus}
+GENERATORS = {"dns": generate_dns, "mqtt": generate_mqtt, "modbus": generate_modbus, "textrpc": generate_textrpc}
 
 
 def generate_all(out_root):
@@ -542,6 +657,21 @@ def field_matches(payload, field):
     raise ValueError(f"unknown field kind {kind}")
 
 
+def check_textrpc_framing(message, payload):
+    """Confere o que o gabarito promete sobre o enquadramento: início, fim, tamanho decimal e campo repetido."""
+    problems = []
+    fields = {field["name"]: field for field in message["fields"]}
+    if payload[:1] != TEXTRPC_START or payload[-1:] != TEXTRPC_END:
+        problems.append("start or end byte")
+    body = fields["body"]
+    declared = int(payload[fields["body_length"]["offset"]:][:TEXTRPC_SIZE_DIGITS])
+    if declared != body["length"]:
+        problems.append("body_length")
+    if TEXTRPC_END in payload[:-1]:
+        problems.append("end byte inside the message")
+    return problems
+
+
 def check_all(root):
     problems = 0
     for protocol in GENERATORS:
@@ -555,6 +685,10 @@ def check_all(root):
             for field in message["fields"]:
                 if not field_matches(payload, field):
                     print(f"{protocol} frame {message['frame']}: field {field['name']} differs")
+                    problems += 1
+            if protocol == "textrpc":
+                for problem in check_textrpc_framing(message, payload):
+                    print(f"{protocol} frame {message['frame']}: {problem} differs")
                     problems += 1
         print(f"{protocol}: {len(truth['messages'])} messages checked")
     return problems
