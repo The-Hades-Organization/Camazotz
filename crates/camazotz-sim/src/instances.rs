@@ -46,6 +46,16 @@ pub struct Fleet {
 }
 
 impl Fleet {
+    /// Liga os mesmos hooks a todas as instâncias.
+    pub fn with_hooks(mut self, hooks: std::sync::Arc<dyn crate::Hooks>) -> Self {
+        self.simulators = self
+            .simulators
+            .into_iter()
+            .map(|simulator| simulator.with_hooks(hooks.clone()))
+            .collect();
+        self
+    }
+
     /// Monta uma instância por identidade: cada uma com a própria cópia do plano.
     pub fn new(plan: &Plan, log: &SessionLog, config: FleetConfig) -> Result<Self, SimError> {
         Self::with_setup(plan, log, config, |_, plan| Ok(plan))

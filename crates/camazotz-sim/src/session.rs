@@ -217,6 +217,22 @@ impl Simulator {
     /// Papel servidor em UDP: cada peer ganha uma sessão. Não há abertura, porque não há peer a quem mandá-la.
     pub async fn serve_udp(&self, socket: UdpSocket, shutdown: impl Future<Output = ()>) -> Result<(), SimError> {
         let mut peers: HashMap<SocketAddr, (u64, SessionState, Runtime)> = HashMap::new();
+        let result = self.udp_server_loop(&socket, &mut peers, shutdown).await;
+        // Fecha as sessões dos peers ao sair, para os hooks verem o fim de cada uma.
+        let mut open: Vec<_> = peers.into_values().collect();
+        open.sort_by_key(|(session, _, _)| *session);
+        for (session, state, _) in &open {
+            self.notify_closed(*session, state);
+        }
+        result
+    }
+
+    async fn udp_server_loop(
+        &self,
+        socket: &UdpSocket,
+        peers: &mut HashMap<SocketAddr, (u64, SessionState, Runtime)>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SimError> {
         let mut buffer = vec![0u8; self.options.max_message_bytes];
         let mut next_session = 0u64;
         tokio::pin!(shutdown);
@@ -241,7 +257,7 @@ impl Simulator {
                 // O servidor UDP atende os peers em série: a espera do tempo de resposta atrasa os demais.
                 sleep(runtime.response_delay(&self.plan, &response)).await;
                 self.log.sent(*session, &response)?;
-                self.send_datagram(&socket, Some(peer), &response).await?;
+                self.send_datagram(socket, Some(peer), &response).await?;
             }
         }
     }
