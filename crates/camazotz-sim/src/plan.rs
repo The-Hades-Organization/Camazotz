@@ -33,7 +33,7 @@ use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assi
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
-use crate::tlv_body::TlvPlan;
+use crate::tlv_body::{RequestKey, TlvPlan};
 use crate::wire::{NumberFormat, Place};
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
@@ -67,6 +67,8 @@ struct TypePlan {
     json: Option<JsonBodyPlan>,
     /// Folhas dinâmicas dentro de uma estrutura TLV, quando o tipo tem uma.
     tlv: Option<TlvPlan>,
+    /// Chave do pedido sem as folhas TLV que as respostas ecoam, quando o tipo tem uma.
+    request_key: Option<RequestKey>,
     frame: FrameRule,
     /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
     frame_fallback: FrameRule,
@@ -339,10 +341,24 @@ impl Plan {
                         });
                         TlvPlan::build(structure, message, samples, parent)
                     });
+                let request_key = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        let answers = spec.structures.iter().filter(|candidate| {
+                            spec.messages
+                                .iter()
+                                .find(|ty| ty.id == candidate.message)
+                                .is_some_and(|ty| ty.request_ids().any(|target| target == message.id))
+                        });
+                        RequestKey::build(structure, message, answers)
+                    });
                 TypePlan {
                     rules,
                     json,
                     tlv,
+                    request_key,
                     frame,
                     frame_fallback,
                     mode,
@@ -820,6 +836,9 @@ impl Plan {
             // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
             // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
             let comparable = |bytes: &[u8]| {
+                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed) {
+                    return content;
+                }
                 let layout = ty.resolved(bytes)?;
                 let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
                 let written = self
@@ -875,6 +894,23 @@ impl Plan {
         }
     }
 
+    /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
+    /// muda sozinho) e a árvore com as folhas ecoadas vazias. `None` quando o tipo não tem essa chave; `Some(None)`
+    /// quando o pedido não fecha como a estrutura.
+    fn tlv_request_content(&self, kind: usize, bytes: &[u8], echoed: &[usize]) -> Option<Option<Vec<u8>>> {
+        let key = self.types[kind].request_key.as_ref()?;
+        let content = || {
+            let prefix = bytes.get(..key.offset())?;
+            let mut head = self.spec.messages[kind].clone();
+            head.fields.retain(|field| field.offset + field.width <= key.offset());
+            let layout = head.resolved(prefix)?;
+            let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
+            out.extend(key.neutral(bytes)?);
+            Some(out)
+        };
+        Some(content())
+    }
+
     /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
     /// sozinhos (nem o eco, nem o que o pedido escreve no estado) iguais.
     fn content_candidates<'a>(
@@ -897,12 +933,24 @@ impl Plan {
                 .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
             without_dynamic_and(layout, bytes, &echoed, &written)
         };
-        let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
+        let tlv = self.types[kind].request_key.is_some();
+        let wanted = if tlv {
+            self.tlv_request_content(kind, request, &echoed).flatten()
+        } else {
+            ty.resolved(request).map(|layout| comparable(&layout, request))
+        };
         pool.filter(|exchange| {
             exchange.request_type == kind
                 && wanted.as_ref().is_some_and(|wanted| {
-                    ty.resolved(&exchange.request)
-                        .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    if tlv {
+                        self.tlv_request_content(kind, &exchange.request, &echoed)
+                            .flatten()
+                            .as_ref()
+                            == Some(wanted)
+                    } else {
+                        ty.resolved(&exchange.request)
+                            .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    }
                 })
         })
         .collect()

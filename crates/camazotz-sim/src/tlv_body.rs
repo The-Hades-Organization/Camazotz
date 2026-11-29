@@ -166,7 +166,7 @@ impl TlvPlan {
         let blocks = parse(region, self.shape, &self.constructed)?;
         let asked = self.request_values(request)?;
         let mut out = recorded[..self.offset].to_vec();
-        self.write(&blocks, "", &asked, emitted, &mut out)?;
+        self.write(&blocks, &asked, emitted, &mut out)?;
         let delta = isize::try_from(out.len()).map_err(|_| RuleError)?
             - isize::try_from(recorded.len()).map_err(|_| RuleError)?;
         Ok(Patched {
@@ -199,49 +199,111 @@ impl TlvPlan {
         Ok(asked)
     }
 
-    fn write(
-        &self,
-        blocks: &[Block],
-        parent: &str,
-        asked: &Requested,
-        emitted: u64,
-        out: &mut Vec<u8>,
-    ) -> Result<(), RuleError> {
-        let mut seen: BTreeMap<&[u8], usize> = BTreeMap::new();
-        for block in blocks {
-            let path = format!("{parent}/{}", hex(&block.tag));
-            let occurrence = seen.entry(block.tag.as_slice()).or_insert(0);
-            let first = *occurrence == 0;
-            *occurrence += 1;
-            match &block.body {
-                Body::Leaf(value) => {
-                    let replaced = match (first, self.leaves.get(&path)) {
-                        (true, Some(dynamic)) => Some(replacement(dynamic, value.len(), asked, emitted)?),
-                        _ => None,
-                    };
-                    let value = replaced.as_deref().unwrap_or(value);
-                    out.extend_from_slice(&block.tag);
-                    out.extend_from_slice(&self.length_of(block, value.len())?);
-                    out.extend_from_slice(value);
-                }
-                Body::Constructed(children) => {
-                    let mut inner = Vec::new();
-                    self.write(children, &path, asked, emitted, &mut inner)?;
-                    out.extend_from_slice(&block.tag);
-                    out.extend_from_slice(&self.length_of(block, inner.len())?);
-                    out.extend_from_slice(&inner);
-                }
-            }
-        }
-        Ok(())
+    fn write(&self, blocks: &[Block], asked: &Requested, emitted: u64, out: &mut Vec<u8>) -> Result<(), RuleError> {
+        encode(self.shape, blocks, "", out, &mut |path, value| {
+            self.leaves
+                .get(path)
+                .map(|dynamic| replacement(dynamic, value.len(), asked, emitted))
+                .transpose()
+        })
     }
+}
 
-    /// Os bytes de comprimento: os da gravação quando o tamanho não mudou, senão a forma mínima.
-    fn length_of(&self, block: &Block, size: usize) -> Result<Vec<u8>, RuleError> {
+/// Recodifica `blocks`; `replace` recebe o caminho e o valor de cada folha na primeira ocorrência entre irmãos de
+/// mesma tag e devolve o valor novo, quando há. O comprimento de bloco que não mudou sai como foi gravado.
+fn encode(
+    shape: Shape,
+    blocks: &[Block],
+    parent: &str,
+    out: &mut Vec<u8>,
+    replace: &mut dyn FnMut(&str, &[u8]) -> Result<Option<Vec<u8>>, RuleError>,
+) -> Result<(), RuleError> {
+    let mut seen: BTreeMap<&[u8], usize> = BTreeMap::new();
+    let length_of = |block: &Block, size: usize| -> Result<Vec<u8>, RuleError> {
         if size == block.recorded_size {
             return Ok(block.length_bytes.clone());
         }
-        encode_length(self.shape.length, size)
+        encode_length(shape.length, size)
+    };
+    for block in blocks {
+        let path = format!("{parent}/{}", hex(&block.tag));
+        let occurrence = seen.entry(block.tag.as_slice()).or_insert(0);
+        let first = *occurrence == 0;
+        *occurrence += 1;
+        match &block.body {
+            Body::Leaf(value) => {
+                let replaced = if first { replace(&path, value)? } else { None };
+                let value = replaced.as_deref().unwrap_or(value);
+                out.extend_from_slice(&block.tag);
+                out.extend_from_slice(&length_of(block, value.len())?);
+                out.extend_from_slice(value);
+            }
+            Body::Constructed(children) => {
+                let mut inner = Vec::new();
+                encode(shape, children, &path, &mut inner, replace)?;
+                out.extend_from_slice(&block.tag);
+                out.extend_from_slice(&length_of(block, inner.len())?);
+                out.extend_from_slice(&inner);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Chave de um pedido que tem eco de folha: o pedido sem o valor dessas folhas, para que pedidos que só diferem no
+/// id (inclusive de outra largura) contem como o mesmo conteúdo.
+#[derive(Debug, Clone)]
+pub(crate) struct RequestKey {
+    offset: usize,
+    shape: Shape,
+    constructed: HashSet<String>,
+    echoed: HashSet<String>,
+}
+
+impl RequestKey {
+    /// `None` quando nenhuma resposta ecoa uma folha deste pedido. `responses` são as estruturas dos tipos de resposta.
+    pub(crate) fn build<'a>(
+        structure: &Structure,
+        message: &MessageType,
+        responses: impl Iterator<Item = &'a Structure>,
+    ) -> Option<Self> {
+        let (shape, nodes) = tlv_of(structure)?;
+        let echoed: HashSet<String> = responses
+            .filter_map(|response| match &response.shape {
+                StructureShape::Tlv { nodes, .. } => Some(nodes),
+                StructureShape::Records { .. } => None,
+            })
+            .flatten()
+            .filter_map(|node| match &node.class {
+                Some(NodeClass::Echo {
+                    request_path: Some(path),
+                    ..
+                }) => Some(normalized_path(path)),
+                _ => None,
+            })
+            .collect();
+        (!echoed.is_empty()).then_some(Self {
+            offset: message.fields.get(structure.field)?.offset,
+            shape,
+            constructed: constructed_paths(nodes),
+            echoed,
+        })
+    }
+
+    /// Onde a estrutura começa na mensagem: o que vem antes tem campos de largura fixa.
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// A estrutura do pedido com as folhas ecoadas vazias; `None` quando ela não fecha.
+    pub(crate) fn neutral(&self, request: &[u8]) -> Option<Vec<u8>> {
+        let blocks = parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?;
+        let mut out = Vec::new();
+        encode(self.shape, &blocks, "", &mut out, &mut |path, _| {
+            Ok(self.echoed.contains(path).then(Vec::new))
+        })
+        .ok()?;
+        Some(out)
     }
 }
 
