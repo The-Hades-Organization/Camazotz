@@ -102,7 +102,7 @@ fn spec_with_answered() -> Spec {
                 .expect("message of the flow")
         })
         .collect();
-        let fields = infer_fields(&flows, &analyses, &types);
+    let fields = infer_fields(&flows, &analyses, &types);
     let detections = detect_fields(&flows, &types, &fields);
     let protocol = Protocol {
         name: "synthetic-answered".to_string(),
@@ -120,8 +120,17 @@ fn given_a_spontaneous_device_message_after_an_unacknowledged_publish_then_only_
     let publish = spec
         .messages
         .iter()
-        .find(|message| message.opcode.is_some_and(|opcode| opcode.mask.is_some() && opcode.value >> 4 == 3))
-        .unwrap_or_else(|| panic!("no masked publish type: {:?}", spec.messages.iter().map(|m| &m.id).collect::<Vec<_>>()));
+        .find(|message| {
+            message
+                .opcode
+                .is_some_and(|opcode| opcode.mask.is_some() && opcode.value >> 4 == 3)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "no masked publish type: {:?}",
+                spec.messages.iter().map(|m| &m.id).collect::<Vec<_>>()
+            )
+        });
     let mut answered = publish.answered_opcodes.clone();
     answered.sort_unstable();
     assert_eq!(answered, vec![0x32, 0x33]);

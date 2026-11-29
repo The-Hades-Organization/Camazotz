@@ -8,8 +8,31 @@ use camazotz_spec::{MessageRole, Spec, SpecError};
 
 use crate::flow::Flow;
 use crate::fsm::alternating_order;
-use crate::message_types::TypeAnalysis;
+use crate::message_types::{InferredType, TypeAnalysis};
 use crate::opcode::OpcodeField;
+
+/// Fração mínima (1/N) das mensagens do tipo de pedido que um tipo de resposta precisa cobrir para valer como resposta:
+/// o aviso espontâneo aparece depois de poucos pedidos, a confirmação depois de uma parte grande deles.
+const MIN_COVERAGE_DIVISOR: usize = 3;
+
+/// O tipo de resposta está ligado a um pedido na especificação (o vínculo de `TypeAnalysis` ainda não tem os de
+/// opcode) e cobre pelo menos 1/3 das mensagens desse tipo de pedido.
+fn answers_often(spec: &Spec, types: &TypeAnalysis, kind: &InferredType) -> bool {
+    let Some(request_id) = spec
+        .messages
+        .iter()
+        .find(|message| message.id == kind.id)
+        .and_then(|message| message.responds_to.as_ref())
+    else {
+        return false;
+    };
+    let requests = types
+        .types
+        .iter()
+        .find(|other| &other.id == request_id)
+        .map_or(0, |other| other.messages.len());
+    kind.messages.len() * MIN_COVERAGE_DIVISOR >= requests
+}
 
 /// Mensagens de pedido que ganham resposta: o dispositivo fala depois do pedido e antes do pedido seguinte da mesma
 /// sessão. O pareamento por id cobre só parte dos casos (o mqtt só tem id no PUBLISH com QoS), então vale a janela
@@ -18,13 +41,15 @@ use crate::opcode::OpcodeField;
 /// Só conta como resposta a mensagem de um tipo de resposta ligado a algum pedido: o aviso espontâneo que o
 /// dispositivo manda depois de uma publicação sem confirmação não a torna respondida. Uma resposta fecha o pedido
 /// pendente, e as mensagens seguintes (de qualquer tipo) já não o atribuem a ninguém.
-fn answered_requests(types: &TypeAnalysis, order: &[usize]) -> BTreeSet<usize> {
+fn answered_requests(spec: &Spec, types: &TypeAnalysis, order: &[usize]) -> BTreeSet<usize> {
     let mut is_request = BTreeSet::new();
     let mut is_response = BTreeSet::new();
     for kind in &types.types {
         match kind.role {
             MessageRole::Request => is_request.extend(kind.messages.iter().copied()),
-            MessageRole::Response if kind.responds_to.is_some() => is_response.extend(kind.messages.iter().copied()),
+            MessageRole::Response if answers_often(spec, types, kind) => {
+                is_response.extend(kind.messages.iter().copied())
+            }
             MessageRole::Response => {}
         }
     }
@@ -52,7 +77,7 @@ pub fn with_answered_opcodes(
     arrival: Option<&[usize]>,
 ) -> Result<Spec, SpecError> {
     let order: Vec<usize> = arrival.map_or_else(|| alternating_order(types), <[usize]>::to_vec);
-    let answered = answered_requests(types, &order);
+    let answered = answered_requests(&spec, types, &order);
     for kind in types.types.iter().filter(|kind| kind.role == MessageRole::Request) {
         let Some(opcode) = kind.opcode.filter(|opcode| opcode.field.mask.is_some()) else {
             continue;

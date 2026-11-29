@@ -77,5 +77,8 @@ fn given_the_bannerbin_corpus_when_measuring_then_request_response_exchanges_are
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
     let exchanges = report["exchanges"].as_u64().expect("exchanges");
     let unpaired = report["unpaired"].as_u64().expect("unpaired");
-    assert!(exchanges > 0 && unpaired * 2 < exchanges, "{exchanges} exchanges, {unpaired} unpaired");
+    assert!(
+        exchanges > 0 && unpaired * 2 < exchanges,
+        "{exchanges} exchanges, {unpaired} unpaired"
+    );
 }

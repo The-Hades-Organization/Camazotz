@@ -14,7 +14,9 @@ fn frame(kind: u8, counter: u8, data: &[u8]) -> Vec<u8> {
 fn short_stream(messages: usize) -> Vec<u8> {
     (0..messages)
         .flat_map(|index| {
-            let data: Vec<u8> = (0..4 + 3 * (index % 4)).map(|i| (index * 37 + i * 11) as u8 % 90 + 7).collect();
+            let data: Vec<u8> = (0..4 + 3 * (index % 4))
+                .map(|i| (index * 37 + i * 11) as u8 % 90 + 7)
+                .collect();
             frame(0xA1 + (index % 2) as u8, 10 + 7 * index as u8, &data)
         })
         .collect()

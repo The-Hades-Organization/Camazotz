@@ -22,7 +22,9 @@ fn base64_text(state: &mut u64, length: usize) -> Vec<u8> {
 }
 
 fn hex_text(state: &mut u64, length: usize) -> Vec<u8> {
-    (0..length).map(|_| b"0123456789abcdef"[(next(state) % 16) as usize]).collect()
+    (0..length)
+        .map(|_| b"0123456789abcdef"[(next(state) % 16) as usize])
+        .collect()
 }
 
 fn stream_of(messages: &[Vec<u8>]) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
