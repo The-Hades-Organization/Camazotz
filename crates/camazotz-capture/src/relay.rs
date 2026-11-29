@@ -201,18 +201,25 @@ impl Relay {
             config,
             clock,
             records,
-            writer,
+            mut writer,
         } = self;
         let slots = Arc::new(Semaphore::new(config.max_sessions));
         let mut sessions: JoinSet<Result<(), SessionError>> = JoinSet::new();
         let mut report = RelayReport::default();
         let mut next_id: u64 = 0;
         let mut fatal: Option<RelayError> = None;
+        // O escritor só termina sozinho se falhar (o canal segue aberto por `records`): vigiá-lo evita depender de
+        // uma próxima sessão tentar enviar para descobrir a falha.
+        let mut writer_outcome = None;
         tokio::pin!(shutdown);
 
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
+                finished = &mut writer => {
+                    writer_outcome = Some(finished);
+                    break;
+                }
                 accepted = listener.accept() => {
                     let stream = match accepted {
                         Ok((stream, _peer)) => stream,
@@ -259,9 +266,11 @@ impl Relay {
         sessions.abort_all();
         while sessions.join_next().await.is_some() {}
         drop(records);
-        let written = writer
-            .await
-            .map_err(|e| RelayError::Recording(RecordingError::Io(io::Error::other(e))))?;
+        let finished = match writer_outcome {
+            Some(finished) => finished,
+            None => writer.await,
+        };
+        let written = finished.map_err(|e| RelayError::Recording(RecordingError::Io(io::Error::other(e))))?;
         written.map_err(RelayError::Recording)?;
         match fatal {
             Some(e) => Err(e),
