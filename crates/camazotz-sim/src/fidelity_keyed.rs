@@ -89,7 +89,150 @@ pub(crate) fn measure_request_keyed(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use camazotz_spec::{
+        Confidence, DeviceRole, Direction, Endianness, Field, MessageRole, MessageType, Opcode, Protocol,
+        SemanticClass, Spec, Transport,
+    };
+
     use super::*;
+    use crate::recording::{RecordedMessage, Recording};
+
+    fn field(name: &str, offset: usize, semantics: SemanticClass) -> Field {
+        Field {
+            name: name.to_string(),
+            offset,
+            width: 1,
+            endianness: Endianness::Big,
+            semantics,
+            confidence: Confidence::new(1.0).expect("valid confidence"),
+            evidence: vec![0],
+            rule: None,
+            delimiter: None,
+        }
+    }
+
+    /// Protocolo mínimo: pedido `[0xAC, 1]`, resposta `[0xCA, 1, corpo]` com o corpo livre.
+    fn spec() -> Spec {
+        let opcode = Opcode {
+            offset: 1,
+            width: 1,
+            endianness: Endianness::Big,
+            mask: None,
+            value: 1,
+        };
+        let message = |id: &str, direction, role, magic: u8, responds_to: Option<&str>, extra: Vec<Field>| {
+            let mut fields = vec![
+                field("magic", 0, SemanticClass::Constant { value: vec![magic] }),
+                field("op", 1, SemanticClass::Enumeration { values: vec![1] }),
+            ];
+            fields.extend(extra);
+            MessageType {
+                id: id.to_string(),
+                opcode: Some(opcode),
+                type_key: None,
+                direction,
+                role,
+                responds_to: responds_to.map(str::to_string),
+                fidelity: None,
+                initiative: None,
+                fields,
+            }
+        };
+        let mut spec = Spec::new(Protocol {
+            name: "target-01".to_string(),
+            transport: Transport::Tcp,
+            device_role: DeviceRole::Server,
+            port: None,
+        });
+        spec.messages = vec![
+            message(
+                "ping",
+                Direction::ClientToDevice,
+                MessageRole::Request,
+                0xAC,
+                None,
+                vec![],
+            ),
+            message(
+                "pong",
+                Direction::DeviceToClient,
+                MessageRole::Response,
+                0xCA,
+                Some("ping"),
+                vec![field("body", 2, SemanticClass::Unknown)],
+            ),
+        ];
+        spec
+    }
+
+    fn exchange(index: u8, body: u8) -> Exchange {
+        Exchange {
+            at: Duration::from_millis(u64::from(index) * 10),
+            request: vec![0xAC, 1],
+            response: Some(vec![0xCA, 1, body]),
+        }
+    }
+
+    /// O plano é montado com respostas de corpo 7; as trocas medidas trazem o corpo dado.
+    fn measure(bodies: &[u8]) -> RequestKeyed {
+        let learned = Recording::new(vec![
+            RecordedMessage {
+                direction: Direction::ClientToDevice,
+                bytes: vec![0xAC, 1],
+            },
+            RecordedMessage {
+                direction: Direction::DeviceToClient,
+                bytes: vec![0xCA, 1, 7],
+            },
+        ])
+        .expect("valid recording");
+        let plan = Plan::build(spec(), &learned).expect("plan");
+        let exchanges: Vec<Exchange> = bodies
+            .iter()
+            .zip(0u8..)
+            .map(|(body, index)| exchange(index, *body))
+            .collect();
+        measure_request_keyed(&plan, &exchanges, MeasureOptions::default()).expect("measured")
+    }
+
+    #[test]
+    fn given_every_recorded_answer_matches_the_simulator_when_measuring_then_all_are_right() {
+        let keyed = measure(&[7, 7, 7, 7]);
+        assert_eq!((keyed.total.applicable, keyed.total.passed), (4, 4));
+        assert_eq!(keyed.total.percent, Some(100.0));
+    }
+
+    #[test]
+    fn given_every_recorded_answer_differs_from_the_simulator_when_measuring_then_none_is_right() {
+        let keyed = measure(&[1, 2, 3, 4]);
+        assert_eq!((keyed.total.applicable, keyed.total.passed), (4, 0));
+        assert_eq!(keyed.total.percent, Some(0.0));
+        assert_eq!(keyed.by_type.len(), 1);
+    }
+
+    #[test]
+    fn given_no_recorded_answers_when_measuring_then_the_metric_is_absent() {
+        let learned = Recording::new(vec![
+            RecordedMessage {
+                direction: Direction::ClientToDevice,
+                bytes: vec![0xAC, 1],
+            },
+            RecordedMessage {
+                direction: Direction::DeviceToClient,
+                bytes: vec![0xCA, 1, 7],
+            },
+        ])
+        .expect("valid recording");
+        let plan = Plan::build(spec(), &learned).expect("plan");
+        let unanswered = [Exchange {
+            at: Duration::ZERO,
+            request: vec![0xAC, 1],
+            response: None,
+        }];
+        assert!(measure_request_keyed(&plan, &unanswered, MeasureOptions::default()).is_none());
+    }
 
     #[test]
     fn given_the_same_seed_when_shuffling_then_the_order_repeats() {

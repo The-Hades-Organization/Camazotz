@@ -60,8 +60,24 @@ conversation state and the level of each response. The network path stays covere
 
 A level that does not apply is reported as not measured, with the reason, instead of counting as 100%.
 
+### Response for the right request (`request_keyed`)
+
+N0 and N1 replay the requests in the recorded order, so a simulator that picks the response body by the order of the
+conversation passes them while it fails as soon as the order changes. `request_keyed` measures that: the recorded
+requests are replayed again in a shuffled order (fixed seed, `--shuffle=SEED` to change it; the bare `--shuffle` keeps
+the default) and each response of the simulator counts when it has the body and shape recorded for **that same
+request**, by the same field-by-field comparison as N1. The result is reported per request type and in total, next
+to the levels, in the Markdown and in the `--json` report (`request_keyed`: `seed`, `total`, `by_type`). It is not a
+level and does not enter `--min-percent`.
+
+When pairing recorded requests with their responses, a response that echoes fields of a request (for example a
+transaction id) is tied to the pending request with the most equal echo fields, so a device that answers a burst out
+of order is paired correctly. A tie, or a response with no echo match, goes to the most recent pending request. Exchanges
+without a recorded response are left out of the metric.
+
 `--min-percent` applies to the lowest of N1 to N4 that were measured. `--baseline previous.json` compares with an
-earlier `--json` report and lists the levels that went up or down; with `--fail-on-regression` a drop exits with code 3.
+earlier `--json` report and lists the levels, and the `request_keyed` total and types, that went up or down (a baseline
+without the metric shows it as `new`, not as a drop); with `--fail-on-regression` a drop exits with code 3.
 
 To measure two real targets against each other, pass `--a`/`--b` (dialing) or `--listen-a`/`--listen-b --allow-active`
 (devices that dial the server) with the capture whose requests are sent. This measures N0 to N2 between the targets;

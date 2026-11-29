@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `request_keyed` in `camazotz fidelity`: replays the recorded requests in a shuffled order (`--shuffle=SEED`) and reports, per type and in total, the share of responses that match the response recorded for the same request, in the Markdown, the `--json` report and the `--baseline` comparison; recorded exchanges are now paired by the echoed transaction id. New corpus protocol `textrpc-keyed` (generator `corpus/scripts/generate_keyed.py`): a burst of requests answered out of order, with a resource path and changing parameter tokens in the header.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
