@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction};
-use camazotz_infer::{Framing, LengthCounts, LengthEncoding};
+use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{
-    AcceptanceReport, CapturedMessage, CoverageReport, DiffConfig, DiffReport, Divergence, Expectation, LinkOptions,
-    ResponseFraming, ScriptStep, Target, UnexplainedReason, measure_coverage, run_acceptance, run_diff,
+    AcceptanceReport, AsciiAnchor, CapturedMessage, CoverageReport, DiffConfig, DiffReport, Divergence, Expectation,
+    LinkOptions, ResponseFraming, ScriptStep, Target, UnexplainedReason, measure_coverage, run_acceptance, run_diff,
 };
 use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::Args;
@@ -139,9 +139,14 @@ fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
                 })
             }
         },
-        Framing::AsciiLength(_) => Err(CliError::failure(
-            "the responses use an ASCII decimal length field, which this command cannot frame yet",
-        )),
+        Framing::AsciiLength(length) => Ok(ResponseFraming::AsciiLength {
+            anchor: match length.anchor {
+                LengthAnchor::Fixed { offset } => AsciiAnchor::Fixed { offset },
+                LengthAnchor::AfterSeparator { byte, count } => AsciiAnchor::AfterSeparator { byte, count },
+            },
+            digits: usize::from(length.digits),
+            trailer: length.trailer,
+        }),
         Framing::None => Err(CliError::failure(
             "no framing could be detected for the device responses in the capture",
         )),

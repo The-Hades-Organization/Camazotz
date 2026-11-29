@@ -29,6 +29,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, fields: Vec<F
         },
         role,
         responds_to: responds_to.map(str::to_owned),
+        type_key: None,
         fidelity: None,
         fields,
     }

@@ -12,6 +12,9 @@ use tokio::time::timeout;
 
 use crate::diff_rules::field_value;
 
+/// Janela do cabeçalho em que o separador do campo de tamanho tem de aparecer.
+const MAX_SEPARATOR_SCAN: usize = 64;
+
 /// Como uma resposta termina no fluxo de bytes do alvo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -29,6 +32,74 @@ pub enum ResponseFraming {
     },
     /// A resposta termina no delimitador, que faz parte dela.
     Delimiter { bytes: Vec<u8> },
+    /// O tamanho do corpo está em dígitos ASCII decimais de largura fixa; o total é o fim do campo, mais o valor, mais
+    /// `trailer` bytes constantes depois do corpo.
+    AsciiLength {
+        anchor: AsciiAnchor,
+        digits: usize,
+        trailer: usize,
+    },
+}
+
+/// Onde começa o campo de tamanho em dígitos ASCII, contado desde o início da resposta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AsciiAnchor {
+    /// Posição fixa.
+    Fixed { offset: usize },
+    /// Logo depois da `count`-ésima ocorrência de `byte` (a primeira é `count == 1`).
+    AfterSeparator { byte: u8, count: usize },
+}
+
+/// Início do campo de tamanho; `Ok(None)` enquanto faltam bytes, `Err` quando o separador não aparece onde deveria.
+fn ascii_field_start(buffer: &[u8], anchor: AsciiAnchor, max_scan: usize) -> Result<Option<usize>, ()> {
+    match anchor {
+        AsciiAnchor::Fixed { offset } => Ok(Some(offset)),
+        AsciiAnchor::AfterSeparator { byte, count } => {
+            let mut seen = 0;
+            for (position, value) in buffer.iter().enumerate() {
+                if *value == byte {
+                    seen += 1;
+                    if seen == count {
+                        return Ok(Some(position + 1));
+                    }
+                }
+            }
+            // Sem o separador dentro da janela de busca o cabeçalho não é o esperado; antes disso, falta dado.
+            if buffer.len() >= max_scan { Err(()) } else { Ok(None) }
+        }
+    }
+}
+
+/// Tamanho total pelo campo decimal ASCII.
+fn ascii_total(
+    buffer: &[u8],
+    anchor: AsciiAnchor,
+    digits: usize,
+    trailer: usize,
+    max_scan: usize,
+) -> Result<Option<usize>, ()> {
+    let Some(start) = ascii_field_start(buffer, anchor, max_scan)? else {
+        return Ok(None);
+    };
+    let end = start.checked_add(digits).ok_or(())?;
+    let Some(field) = buffer.get(start..end) else {
+        return Ok(None);
+    };
+    let mut value = 0usize;
+    for byte in field {
+        if !byte.is_ascii_digit() {
+            return Err(());
+        }
+        value = value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(usize::from(byte - b'0')))
+            .ok_or(())?;
+    }
+    end.checked_add(value)
+        .and_then(|v| v.checked_add(trailer))
+        .map(Some)
+        .ok_or(())
 }
 
 /// Alvo de um teste: endereço declarado explicitamente (nada aqui descobre ou varre alvos).
@@ -200,6 +271,11 @@ fn framed_length(buffer: &[u8], framing: &ResponseFraming) -> Result<Option<usiz
             let total = value.checked_add(*adjust).ok_or(())?;
             usize::try_from(total).map(Some).map_err(|_| ())
         }
+        ResponseFraming::AsciiLength {
+            anchor,
+            digits,
+            trailer,
+        } => ascii_total(buffer, *anchor, *digits, *trailer, MAX_SEPARATOR_SCAN),
         ResponseFraming::Delimiter { bytes } => {
             if bytes.is_empty() {
                 return Err(());

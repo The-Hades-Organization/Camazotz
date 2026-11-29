@@ -85,6 +85,7 @@ fn request_type(id: &str, path: &str) -> MessageType {
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
+        type_key: None,
         fidelity: None,
         fields: vec![
             constant("start", 0, &[0x01]),
@@ -104,6 +105,7 @@ fn response_type(id: &str, answers: &str, body: &[u8]) -> MessageType {
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some(answers.to_owned()),
+        type_key: None,
         fidelity: None,
         fields: vec![
             constant("start", 0, &[0x01]),

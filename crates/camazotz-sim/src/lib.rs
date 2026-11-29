@@ -33,7 +33,7 @@ pub use coverage::{
 };
 pub use diff::{DiffConfig, DiffError, DiffReport, FieldDivergences, compare_replies, compare_replies_to, run_diff};
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
-pub use diff_link::{Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
+pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
 pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState};
