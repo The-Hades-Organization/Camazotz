@@ -5,6 +5,7 @@
 //! o que o v0.1.0 precisa: protocolo, tipos de mensagem, campos com as seis classes semânticas e o registro de
 //! fidelidade por resposta. CRC, timestamp e estado entram no v0.2.0, como valores novos das enumerações.
 
+mod checksum;
 mod error;
 mod fidelity;
 mod field;
@@ -13,11 +14,13 @@ mod message;
 mod protocol;
 mod spec;
 
+pub use checksum::encode_value;
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{
-    Confidence, CounterRule, EchoRule, Endianness, Field, FieldRule, SemanticClass, SizeRule, SizeSpan, StringEncoding,
-    TimestampFormat, TimestampRule,
+    ChecksumAlgorithm, ChecksumPosition, ChecksumRule, Confidence, CounterRule, CrcParams, EchoRule, Endianness, Field,
+    FieldRule, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding, TimestampFormat,
+    TimestampRule,
 };
 pub use message::{
     Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,
