@@ -105,8 +105,18 @@ fn tokenize_with(messages: &[&[u8]], separator: u8) -> Option<TextLayout> {
     // Largura variável de um token: a largura difere entre as mensagens. O token é fechado pelo separador seguinte ou,
     // o último, pelo byte de fim; sem nenhum dos dois o campo não teria onde terminar.
     let widths = |index: usize| rows.iter().map(move |row| row[index].len());
+    // Um endereço:porta é de largura variável por natureza (o cliente de outra sessão tem outra forma e outro tamanho),
+    // mesmo que a gravação só mostre um.
+    let is_endpoint_column = |index: usize| {
+        rows.iter()
+            .all(|row| std::str::from_utf8(row[index]).is_ok_and(crate::detect_volatile::is_endpoint))
+    };
     let variable: Vec<bool> = (0..token_count)
-        .map(|index| widths(index).any(|width| width != widths(index).next().unwrap_or(0)))
+        .map(|index| {
+            let differs = widths(index).any(|width| width != widths(index).next().unwrap_or(0));
+            let closable = index + 1 < token_count || trail.is_some();
+            differs || (closable && is_endpoint_column(index))
+        })
         .collect();
     if variable[token_count - 1] && trail.is_none() {
         return None;
@@ -227,6 +237,23 @@ mod tests {
         assert_eq!(found.pieces[1].shortest, 2);
         assert_eq!(found.starts[0], vec![0, 1, 3, 4, 7]);
         assert_eq!(found.starts[1], vec![0, 1, 8, 9, 12]);
+    }
+
+    #[test]
+    fn given_an_endpoint_token_of_a_single_width_then_it_still_gets_the_separator_as_delimiter() {
+        let found = layout(&[
+            b"\x01id1\x0010.0.0.7:5000\x00/a\x04",
+            b"\x01id2\x0010.0.0.7:5000\x00/a\x04",
+        ])
+        .expect("text");
+        assert_eq!(found.pieces[3].delimiter, Some(0));
+        assert_eq!(found.pieces[1].delimiter, None);
+    }
+
+    #[test]
+    fn given_a_token_that_is_not_an_endpoint_and_has_a_single_width_then_it_stays_fixed() {
+        let found = layout(&[b"\x01id1\x0012:30\x00/a\x04", b"\x01id2\x0012:30\x00/a\x04"]).expect("text");
+        assert_eq!(found.pieces[3].delimiter, None);
     }
 
     #[test]

@@ -264,6 +264,84 @@ async fn a_request_with_another_ephemeral_port_and_a_new_id_gets_the_new_id_echo
 }
 
 #[tokio::test]
+async fn a_request_field_that_the_response_echoes_does_not_take_part_in_the_match() {
+    // O id de transação do pedido não tem classe própria: só o eco da resposta o mostra variável.
+    let mut spec = spec();
+    for message in spec
+        .messages
+        .iter_mut()
+        .filter(|message| message.role == MessageRole::Request)
+    {
+        message.fields[1].semantics = SemanticClass::Unknown;
+    }
+    let plan = Plan::build(spec, &recording()).unwrap().with_clock(fixed_clock());
+    with_client(plan, |mut client| async move {
+        let asked = request("000999", "127.0.0.1:61234", "/Dev/Status");
+        let answered = ask(&mut client, &asked, 45).await;
+        assert_eq!(answered, response("000999", "29/02/2024", "13:05:09", STATUS_BODY));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_request_field_that_no_response_echoes_still_takes_part_in_the_match() {
+    let mut spec = spec();
+    for message in spec
+        .messages
+        .iter_mut()
+        .filter(|message| message.role == MessageRole::Request)
+    {
+        // O endereço deixa de ser volátil e nenhuma resposta o ecoa: o pedido com outro endereço não casa.
+        message.fields[2].semantics = SemanticClass::Unknown;
+    }
+    let plan = Plan::build(spec, &recording()).unwrap().with_clock(fixed_clock());
+    let log = with_client(plan, |mut client| async move {
+        let asked = request("000999", "127.0.0.1:61234", "/Dev/Status");
+        client.write_all(&asked).await.unwrap();
+        let mut sink = [0u8; 1];
+        assert!(
+            timeout(Duration::from_millis(200), client.read(&mut sink))
+                .await
+                .is_err()
+        );
+    })
+    .await;
+    assert!(log.entries().iter().all(|entry| entry["event"] != "sent"));
+}
+
+#[tokio::test]
+async fn requests_sent_in_a_burst_before_the_first_response_are_paired_with_their_own_responses() {
+    let message = |direction, bytes| RecordedMessage { direction, bytes };
+    let burst = Recording::new(vec![
+        message(
+            Direction::ClientToDevice,
+            request("000001", "127.0.0.1:50001", "/Dev/Status"),
+        ),
+        message(
+            Direction::ClientToDevice,
+            request("000002", "127.0.0.1:50001", "/Dev/Reboot"),
+        ),
+        message(
+            Direction::DeviceToClient,
+            response("000001", "01/03/2025", "12:30:45", STATUS_BODY),
+        ),
+        message(
+            Direction::DeviceToClient,
+            response("000002", "01/03/2025", "12:30:46", REBOOT_BODY),
+        ),
+    ])
+    .unwrap();
+    let plan = Plan::build(spec(), &burst).unwrap().with_clock(fixed_clock());
+    with_client(plan, |mut client| async move {
+        let status = ask(&mut client, &request("000010", "127.0.0.1:50001", "/Dev/Status"), 45).await;
+        assert_eq!(status, response("000010", "29/02/2024", "13:05:09", STATUS_BODY));
+        let reboot = ask(&mut client, &request("000011", "127.0.0.1:50001", "/Dev/Reboot"), 46).await;
+        assert_eq!(reboot, response("000011", "29/02/2024", "13:05:09", REBOOT_BODY));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_type_comes_from_the_resource_path_and_the_size_follows_the_body_of_that_type() {
     with_client(plan(), |mut client| async move {
         let asked = request("004242", "127.0.0.1:40000", "/Dev/Reboot");

@@ -9,7 +9,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use camazotz_spec::{Direction, FallbackReason, FidelityLevel, InitiativeBasis, MessageRole, ResponseFidelity, Spec};
+use camazotz_spec::{
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, Spec,
+};
 
 use crate::dynamic::{
     Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
@@ -309,14 +311,29 @@ impl Plan {
             .find(|exchange| exchange.request == request)
             .or_else(|| {
                 let ty = &self.spec.messages[kind];
-                let wanted = without_dynamic(&ty.resolved(request)?, request);
+                let echoed = self.echoed_request_fields(&ty.id);
+                let wanted = without_dynamic(&ty.resolved(request)?, request, &echoed);
                 self.exchanges.iter().find(|exchange| {
                     exchange.request_type == kind
                         && ty
                             .resolved(&exchange.request)
-                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request) == wanted)
+                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request, &echoed) == wanted)
                 })
             })
+    }
+
+    /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
+    fn echoed_request_fields(&self, request_id: &str) -> Vec<usize> {
+        self.spec
+            .messages
+            .iter()
+            .filter(|message| message.responds_to.as_deref() == Some(request_id))
+            .flat_map(|message| &message.fields)
+            .filter_map(|field| match field.rule {
+                Some(FieldRule::Echo(echo)) => Some(echo.request_field),
+                _ => None,
+            })
+            .collect()
     }
 
     /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois

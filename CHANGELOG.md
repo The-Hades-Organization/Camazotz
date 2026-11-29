@@ -4,9 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.2]
+
 ### Added
 
-- `corpus/textrpc-real`: a realistic variant of the `textrpc` corpus in two relay recordings (one session of 90 requests, and six sessions) with an extra token in the device response, variable-width header fields, bodies from 47 bytes to about 10 KB split across read blocks, and a per-session handshake; `corpus/scripts/generate.py` writes and checks it, and `crates/camazotz-cli/tests/textrpc_real.rs` records the v0.1.2 baseline (target assertions are ignored until the consolidation).
+- `corpus/textrpc-real`: a realistic variant of the `textrpc` corpus in two relay recordings (one session of 90 requests, and six sessions) with an extra token in the device response, variable-width header fields, bodies from 47 bytes to about 10 KB split across read blocks, and a per-session handshake; `corpus/scripts/generate.py` writes and checks it, and `crates/camazotz-cli/tests/textrpc_real.rs` holds the v0.1.2 end-to-end targets: framing, types, coverage, the simulator dialing out and answering every resource to a new client endpoint, and `diff` in listen mode between two simulators.
 - `camazotz-spec`: optional field `delimiter` for variable-width text tokens, and `MessageType::resolved` to recompute field offsets and widths for a given message.
 - `camazotz diff` listen mode for devices that dial the server (`--listen-a`, `--listen-b`, `--allow-active`; library `ListenConfig`): it opens two ports, waits for one device to dial each, sends both the same recorded requests with new transaction ids that keep counting after the recorded ones, and compares the responses by the specification, checking the echo of both devices against the request actually sent. It is an active mode: without `--allow-active` it refuses to start and opens nothing.
 
@@ -15,6 +17,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `camazotz-infer` picks the type key at the position whose token separates the messages best, instead of the first position, so a client endpoint that has two spellings no longer wins over the resource path; empty text tokens are optional fields (an empty token in every message is not a field) and the field width is the widest among the messages.
+- `camazotz-infer` treats a text token shaped like an endpoint (IPv4, IPv6, IPv4-mapped IPv6 or hostname, followed by `:port`) as a volatile field even when the recording has a single session, as a variable-width field, and as an echo of the request when the response repeats it (one pair is enough). A token such as `12:30` or `1.2` is not an endpoint.
+- `camazotz-infer` accepts a response field as an echo after two pairs when it is at least four bytes wide (types seen twice, such as an alarm acknowledgement), instead of three.
+- `camazotz-sim` pairs a response with the oldest pending request of the type it answers, so a server that sends two or three requests before the first response no longer breaks the pairing; and a request field that a response echoes is ignored when matching the request, like the other dynamic fields.
 - `camazotz-infer` framing: a start/end byte pair that cuts every frame now beats a coincident length prefix or digit field whose frames share no markers (the discarded readings stay in the evidence); a header position only counts as stable with at most 16 distinct values, so a wrong cut into thousands of pieces no longer passes as a 1-byte length prefix; the ASCII decimal length can be anchored on the first digit token after a separator (`LengthAnchor::DigitToken`, also in `ResponseFraming` for `diff`), so header fields of variable width no longer hide it.
 - `camazotz-infer` turns a text key value seen only once (the handshake, a resource read once) into its own type, in both directions, once the key position is settled by the other messages: lower confidence, the count in the evidence, still paired by the echoed transaction id. Its dynamic fields inherit the class of the same position in sibling types with the same key; the rest stay low-confidence constants. Without a stable key, rare messages still do not become types.
 - `camazotz-sim` no longer sends device messages the specification does not mark as device-initiated: a device that dials out waits for the first request instead of replaying recorded responses unasked.

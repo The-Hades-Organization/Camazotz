@@ -221,11 +221,30 @@ fn path_of(message: &[u8]) -> String {
     token(message, 3)
 }
 
-/// O pedido gravado com um id de transação novo, na mesma largura. O endereço do cliente fica o gravado: com uma sessão
-/// só, a gravação não mostra que ele muda por sessão, e o casamento o trata como constante.
+/// Endereço:porta de cliente novo, na forma e na largura do gravado: o último dígito do host e os dígitos da porta,
+/// menos o primeiro, giram três casas. Continua um endpoint válido (o último octeto de 0 a 9 vira 3 a 2, a porta
+/// fica abaixo de 65535) e nunca é igual ao gravado. A largura fica porque a resposta ecoa o campo no mesmo tamanho.
+fn other_endpoint(recorded: &[u8]) -> Vec<u8> {
+    let colon = recorded
+        .iter()
+        .rposition(|byte| *byte == b':')
+        .expect("an endpoint has a port");
+    let rotate = |byte: u8| b'0' + (byte - b'0' + 3) % 10;
+    let mut endpoint = recorded.to_vec();
+    endpoint[colon - 1] = rotate(endpoint[colon - 1]);
+    for byte in &mut endpoint[colon + 2..] {
+        *byte = rotate(*byte);
+    }
+    assert_ne!(endpoint, recorded, "the new endpoint differs from the recorded one");
+    endpoint
+}
+
+/// O pedido gravado com um id de transação novo, na mesma largura, e com um endereço:porta de cliente novo: a
+/// gravação tem uma sessão só, e mesmo assim o endereço do cliente não pode entrar no casamento.
 fn renewed(request: &[u8], serial: usize) -> Vec<u8> {
     let mut parts: Vec<Vec<u8>> = request.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect();
     parts[0] = [&[0x01][..], format!("{:06}", 500 + serial).as_bytes()].concat();
+    parts[1] = other_endpoint(&parts[1]);
     parts.join(&0)
 }
 

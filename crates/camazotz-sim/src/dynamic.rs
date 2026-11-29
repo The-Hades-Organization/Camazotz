@@ -92,22 +92,25 @@ pub(crate) fn place_of(field: &camazotz_spec::Field, sample: Option<&[u8]>) -> P
 }
 
 /// Posições dos campos que variam de um pedido para outro e não contam ao casar com o pedido gravado: tamanho,
-/// contador, eco, timestamp e texto volátil.
-pub fn dynamic_places(message: &MessageType) -> Vec<Place> {
+/// contador, eco, timestamp e texto volátil. `echoed` são os campos deste tipo (pedido) que alguma resposta ecoa: o
+/// valor volta na resposta, então não distingue um pedido gravado de outro.
+pub fn dynamic_places(message: &MessageType, echoed: &[usize]) -> Vec<Place> {
     message
         .fields
         .iter()
-        .filter(|field| {
-            matches!(
-                field.semantics,
-                SemanticClass::Size
-                    | SemanticClass::Counter
-                    | SemanticClass::Echo
-                    | SemanticClass::Timestamp
-                    | SemanticClass::Volatile
-            )
+        .enumerate()
+        .filter(|(index, field)| {
+            echoed.contains(index)
+                || matches!(
+                    field.semantics,
+                    SemanticClass::Size
+                        | SemanticClass::Counter
+                        | SemanticClass::Echo
+                        | SemanticClass::Timestamp
+                        | SemanticClass::Volatile
+                )
         })
-        .map(|field| place_of(field, None))
+        .map(|(_, field)| place_of(field, None))
         .collect()
 }
 
@@ -255,8 +258,8 @@ pub fn relocate(
 
 /// `bytes` sem os trechos dos campos dinâmicos de `layout`, para comparar mensagens que só diferem neles (mesmo quando
 /// a largura do campo muda).
-pub fn without_dynamic(layout: &MessageType, bytes: &[u8]) -> Vec<u8> {
-    let places = dynamic_places(layout);
+pub fn without_dynamic(layout: &MessageType, bytes: &[u8], echoed: &[usize]) -> Vec<u8> {
+    let places = dynamic_places(layout, echoed);
     bytes
         .iter()
         .enumerate()
@@ -428,9 +431,29 @@ mod tests {
     #[test]
     fn without_dynamic_drops_only_the_dynamic_fields() {
         let ty = message(vec![field("seq", 1, 1, SemanticClass::Counter)]);
-        assert_eq!(without_dynamic(&ty, &[1, 2, 3]), without_dynamic(&ty, &[1, 9, 3]));
-        assert_ne!(without_dynamic(&ty, &[1, 2, 3]), without_dynamic(&ty, &[1, 2, 4]));
-        assert_ne!(without_dynamic(&ty, &[1, 2]), without_dynamic(&ty, &[1, 2, 3]));
+        assert_eq!(
+            without_dynamic(&ty, &[1, 2, 3], &[]),
+            without_dynamic(&ty, &[1, 9, 3], &[])
+        );
+        assert_ne!(
+            without_dynamic(&ty, &[1, 2, 3], &[]),
+            without_dynamic(&ty, &[1, 2, 4], &[])
+        );
+        assert_ne!(
+            without_dynamic(&ty, &[1, 2], &[]),
+            without_dynamic(&ty, &[1, 2, 3], &[])
+        );
+    }
+
+    #[test]
+    fn without_dynamic_also_drops_the_fields_a_response_echoes() {
+        let ty = message(vec![
+            field("kind", 0, 1, SemanticClass::Unknown),
+            field("tag", 1, 1, SemanticClass::Unknown),
+        ]);
+        assert_ne!(without_dynamic(&ty, &[1, 2], &[]), without_dynamic(&ty, &[1, 9], &[]));
+        assert_eq!(without_dynamic(&ty, &[1, 2], &[1]), without_dynamic(&ty, &[1, 9], &[1]));
+        assert_ne!(without_dynamic(&ty, &[1, 2], &[1]), without_dynamic(&ty, &[3, 2], &[1]));
     }
 
     fn ruled(mut field: Field, rule: FieldRule) -> Field {

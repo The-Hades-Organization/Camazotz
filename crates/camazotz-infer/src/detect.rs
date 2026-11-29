@@ -255,8 +255,9 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
 pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
     let candidates = [
         detect_timestamp::detect(samples),
-        detect_constant::detect(samples),
         detect_echo::detect(samples),
+        detect_volatile::detect_endpoint(samples),
+        detect_constant::detect(samples),
         detect_size::detect(samples),
         detect_counter::detect(samples),
         detect_volatile::detect(samples),
