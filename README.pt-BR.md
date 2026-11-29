@@ -45,6 +45,12 @@ camazotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifes
 
 # Grava a conversa entre um cliente legítimo e o dispositivo; depois infere a partir da gravação
 camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
+# Em outro terminal, marque as ações enquanto o cliente as executa; o infer pode usar só uma delas
+camazotz mark "login" -o session.rec
+camazotz infer session.rec --label login -o login.json
+
+# Captura de uma interface de rede sem eBPF (exige build com `--features live` e libpcap)
+camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
 
 # Serve a especificação como o dispositivo, respondendo por replay (log da sessão em JSON lines)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl

@@ -14,11 +14,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use camazotz_capture::{
-    Capture, Content, DeviceRole, Direction, Options, RecordingReader, SessionId, Stats, Transport,
+    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, SessionId, Stats, Transport,
 };
-use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, analyze};
+use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
 use camazotz_sim::{RecordedMessage, Recording};
-use camazotz_spec::Direction as SpecDirection;
+use camazotz_spec::{Direction as SpecDirection, MessageActions};
 
 use crate::error::CliError;
 use crate::profile::Profile;
@@ -31,6 +31,46 @@ const RELAY_MAGIC: &[u8; 8] = b"CMZRELAY";
 pub struct Observed {
     pub direction: SpecDirection,
     pub bytes: Vec<u8>,
+}
+
+/// Ações marcadas numa gravação do `relay`, e a ação de cada bloco de bytes dos fluxos.
+#[derive(Debug, Default, Clone)]
+pub struct Labels {
+    /// Nomes das ações vistas na gravação (inclusive as filtradas fora), sem repetir, na ordem da primeira marca.
+    pub actions: Vec<String>,
+    /// Por fluxo: início (em `Flow::data`) a partir do qual vale a ação, ou nenhuma. Só guarda as trocas.
+    per_flow: Vec<Vec<(usize, Option<usize>)>>,
+}
+
+impl Labels {
+    fn action_index(&mut self, name: &str) -> usize {
+        match self.actions.iter().position(|known| known == name) {
+            Some(index) => index,
+            None => {
+                self.actions.push(name.to_string());
+                self.actions.len() - 1
+            }
+        }
+    }
+
+    fn record(&mut self, flow: usize, offset: usize, action: Option<usize>) {
+        if self.per_flow.len() <= flow {
+            self.per_flow.resize_with(flow + 1, Vec::new);
+        }
+        let changes = &mut self.per_flow[flow];
+        let last = changes.last().and_then(|(_, previous)| *previous);
+        if last != action {
+            changes.push((offset, action));
+        }
+    }
+
+    /// Ação do byte `offset` do fluxo `flow`.
+    pub fn action_at(&self, flow: usize, offset: usize) -> Option<&str> {
+        let changes = self.per_flow.get(flow)?;
+        let position = changes.partition_point(|(start, _)| *start <= offset);
+        let (_, action) = changes.get(position.checked_sub(1)?)?;
+        action.map(|index| self.actions[index].as_str())
+    }
 }
 
 /// O que se leu do arquivo e a análise de enquadramento sobre ele.
@@ -53,6 +93,8 @@ pub struct Dataset {
     /// Instante e sessão de cada mensagem de `timeline`, na mesma ordem dela; vazio quando a fonte não tem horários.
     pub timeline_times_ns: Vec<Option<u64>>,
     pub timeline_sessions: Vec<u64>,
+    /// Ações marcadas com `camazotz mark`; vazio fora de gravações do `relay`.
+    pub labels: Labels,
 }
 
 pub fn spec_direction(direction: Direction) -> SpecDirection {
@@ -65,9 +107,20 @@ pub fn spec_direction(direction: Direction) -> SpecDirection {
 impl Dataset {
     /// Lê o arquivo, descobrindo o formato pelo começo dele.
     pub fn load(path: &Path, profile: &Profile) -> Result<Self, CliError> {
+        Self::load_labelled(path, profile, None)
+    }
+
+    /// Como [`load`](Self::load); com `label`, de uma gravação do `relay` só entra o tráfego da ação com esse nome.
+    pub fn load_labelled(path: &Path, profile: &Profile, label: Option<&str>) -> Result<Self, CliError> {
         let head = read_head(path)?;
         if head.starts_with(RELAY_MAGIC) {
-            return Self::from_relay_recording(path);
+            return Self::from_relay_recording(path, label);
+        }
+        if label.is_some() {
+            return Err(CliError::usage(format!(
+                "{}: --label needs a relay recording; only `camazotz relay` recordings carry action marks",
+                path.display()
+            )));
         }
         if head.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{') {
             return Self::from_json_lines(path, profile.role);
@@ -104,27 +157,62 @@ impl Dataset {
         Self::assemble(path, flows, &arrivals, profile.role, Some(stats), service_port)
     }
 
-    fn from_relay_recording(path: &Path) -> Result<Self, CliError> {
+    fn from_relay_recording(path: &Path, label: Option<&str>) -> Result<Self, CliError> {
         let file = File::open(path).map_err(|err| CliError::context(path.display(), err))?;
-        let reader =
+        let mut reader =
             RecordingReader::new(BufReader::new(file)).map_err(|err| CliError::context(path.display(), err))?;
         let role = reader.role();
         let mut arrivals = Arrivals::default();
+        let mut labels = Labels::default();
+        let mut tracker = LabelTracker::new();
         let mut flows: Vec<Flow> = Vec::new();
-        for record in reader {
-            let record = record.map_err(|err| CliError::context(path.display(), err))?;
+        while let Some(entry) = reader
+            .next_entry()
+            .map_err(|err| CliError::context(path.display(), err))?
+        {
+            let record = match entry {
+                Entry::Mark(mark) => {
+                    if let Some(action) = &mark.action {
+                        labels.action_index(action);
+                    }
+                    tracker.apply(&mark);
+                    continue;
+                }
+                Entry::Data(record) => record,
+            };
+            // Com --label o tráfego de fora da ação não entra: nem fluxo nem sequência de chegada.
+            if label.is_some_and(|wanted| tracker.current() != Some(wanted)) {
+                continue;
+            }
             let flow = arrivals.flow_for(SessionId(record.session), record.direction);
             if flow == flows.len() {
                 flows.push(Flow::stream(SessionId(record.session), record.direction, Vec::new()));
             }
-            arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
+            let action = tracker.current().map(|name| labels.action_index(name));
+            labels.record(flow, arrivals.offsets[flow], action);
+                        arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
             let target = &mut flows[flow];
             let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
             let take = record.payload.len().min(room);
             target.data.extend_from_slice(&record.payload[..take]);
             target.truncated |= take < record.payload.len();
         }
-        Self::assemble(path, flows, &arrivals, role, None, None)
+        if let Some(wanted) = label
+            && flows.is_empty()
+        {
+            let known = if labels.actions.is_empty() {
+                "the recording has no action marks (use `camazotz mark` while `camazotz relay` records)".to_string()
+            } else {
+                format!("actions in this recording: {}", labels.actions.join(", "))
+            };
+            return Err(CliError::failure(format!(
+                "{}: no traffic recorded under the action `{wanted}`; {known}",
+                path.display()
+            )));
+        }
+        let mut dataset = Self::assemble(path, flows, &arrivals, role, None, None)?;
+        dataset.labels = labels;
+        Ok(dataset)
     }
 
     /// Gravação já separada em mensagens (uma linha JSON por mensagem): não há fluxo a analisar.
@@ -150,6 +238,7 @@ impl Dataset {
             flow_times_ns: Vec::new(),
             timeline_times_ns: Vec::new(),
             timeline_sessions: Vec::new(),
+            labels: Labels::default(),
         })
     }
 
@@ -186,6 +275,7 @@ impl Dataset {
             flow_times_ns,
             timeline_times_ns,
             timeline_sessions,
+            labels: Labels::default(),
         })
     }
 
@@ -215,6 +305,33 @@ impl Dataset {
                 .find(|analysis| analysis.framing.framing != Framing::None)
                 .map_or(&first.framing, |analysis| &analysis.framing),
         )
+    }
+
+    /// Por tipo de mensagem, as ações em que ele apareceu, na ordem em que apareceram na gravação. Tipos vistos só
+    /// fora de qualquer ação, e todos os tipos de uma gravação sem marcas, não geram entrada.
+    pub fn actions_by_type(&self, types: &TypeAnalysis) -> Vec<MessageActions> {
+        if self.labels.actions.is_empty() {
+            return Vec::new();
+        }
+        types
+            .types
+            .iter()
+            .filter_map(|kind| {
+                let mut actions: Vec<String> = Vec::new();
+                for index in &kind.messages {
+                    let message = types.messages.get(*index)?;
+                    if let Some(action) = self.labels.action_at(message.flow, message.range.start)
+                        && !actions.iter().any(|known| known == action)
+                    {
+                        actions.push(action.to_string());
+                    }
+                }
+                (!actions.is_empty()).then(|| MessageActions {
+                    message: kind.id.clone(),
+                    actions,
+                })
+            })
+            .collect()
     }
 
     /// Mensagens de um sentido, na ordem de chegada.

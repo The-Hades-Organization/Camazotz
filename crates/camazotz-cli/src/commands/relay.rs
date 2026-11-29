@@ -24,11 +24,25 @@ pub struct RelayArgs {
     /// Where to write the recording. An existing file is replaced.
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
+    /// Unix socket on which `camazotz mark` reaches this relay (default: the recording path plus `.sock`; mode 0600,
+    /// removed on exit).
+    #[arg(long, value_name = "PATH")]
+    pub control: Option<PathBuf>,
 }
 
 pub async fn run(args: &RelayArgs) -> Result<(), CliError> {
     let file = File::create(&args.output).map_err(|err| CliError::context(args.output.display(), err))?;
     let config = RelayConfig::new(DeviceRole::from(args.role), args.listen, args.upstream);
+    #[cfg(unix)]
+    let control = args
+        .control
+        .clone()
+        .unwrap_or_else(|| super::mark::default_control_path(&args.output));
+    #[cfg(unix)]
+    let config = RelayConfig {
+        control: Some(control.clone()),
+        ..config
+    };
     let relay = Relay::bind(config, file)
         .await
         .map_err(|err| CliError::failure(err.to_string()))?;
@@ -37,6 +51,11 @@ pub async fn run(args: &RelayArgs) -> Result<(), CliError> {
         "relay listening on {local}, forwarding to {}, recording to {} (Ctrl-C to stop)",
         args.upstream,
         args.output.display()
+    );
+    #[cfg(unix)]
+    eprintln!(
+        "mark actions with: camazotz mark --control {} \"<action>\"",
+        control.display()
     );
     let report = relay
         .run(async {

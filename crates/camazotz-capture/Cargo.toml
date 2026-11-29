@@ -13,6 +13,12 @@ camazotz-spec.workspace = true
 regex.workspace = true
 tokio.workspace = true
 memmap2.workspace = true
+# Só com a feature `live`: libpcap é exigida no build apenas quando ela está ligada.
+pcap = { workspace = true, optional = true }
+
+[features]
+default = []
+live = ["dep:pcap"]
 
 [lints]
 workspace = true
