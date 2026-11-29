@@ -166,7 +166,7 @@ pub async fn run(args: &FidelityArgs) -> Result<(), CliError> {
         eprintln!("warning: no request/response exchange was measured; N0 and N1 say nothing about this capture");
     }
     if report.nothing_measured() {
-        return Err(CliError::nothing_measured(
+        return Err(CliError::nothing_to_do(
             "nothing was measured: no level applied to this capture (does it hold client requests with recorded \
              responses, and does the specification describe them?)",
         ));

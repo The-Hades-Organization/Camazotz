@@ -69,6 +69,14 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
 
+### Initiative inference
+
+`infer` marks a device type with `initiative` only on evidence that the device speaks without being asked:
+
+- a device message that arrives right after a client message, in most of the occurrences of its type, is a response, even when no request type pairs with it (this needs the arrival order of the capture; without it only the pairing counts);
+- `unsolicited_repeated` also needs a rhythm that does not come from the client: the intervals between the type's messages in a session, with no client message in between, must be regular when there are enough of them to tell;
+- a specification with no request type carries no initiative inferred from responses. `infer` then warns on stderr and, when the capture has messages on both sides, exits with code `4` (the specification is still written); `simulate` refuses a specification with no request type and no initiative.
+
 ## Field
 
 | Key | Meaning |
