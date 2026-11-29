@@ -62,7 +62,15 @@ conversation state and the level of each response. The network path stays covere
 | N3 | A read after a write shows the same values as the recorded read. Applies only when the specification links writes to reads. |
 | N4 | The unprompted messages of each type keep the recorded count and average interval within the tolerance (`--timing-tolerance`, default 25%), in virtual time seeded by `--seed`. Applies only when the recording has timestamps. |
 
-A level that does not apply is reported as not measured, with the reason, instead of counting as 100%.
+A level that does not apply is reported as `not measured (<reason>)` in the table, instead of counting as 100%.
+
+What the N0 and N1 denominators contain:
+
+- An exchange whose request no message type explains counts as **failed** in N0 and N1, even when replay returns the recorded bytes: without a type there is no field-by-field comparison, and a byte match does not show the simulator understood the request. The report carries `unclassified` (the count) and lists them under `<unmatched>`.
+- An exchange with no recorded response, to which the simulator also did not answer, has nothing to compare. It is **left out** of the N0 and N1 denominators and counted in `unpaired`, instead of passing as "equal silence". If the simulator answers where the device did not, it fails as before.
+- The Markdown states both counts under the title, so a high share over few exchanges cannot hide how many were left aside.
+
+A run in which no request/response exchange was measured prints `warning: no request/response exchange was measured` on stderr and in the report. If no level applied at all, `fidelity` exits with code `4` (nothing measured); the report is still printed. The code `4` is stable and only ever means that. With `--min-percent`, a level that could not be measured still exits `3`.
 
 ### Response for the right request (`request_keyed`)
 
@@ -72,7 +80,8 @@ requests are replayed again in a shuffled order (fixed seed, `--shuffle=SEED` to
 the default) and each response of the simulator counts when it has the body and shape recorded for **that same
 request**, by the same field-by-field comparison as N1. The result is reported per request type and in total, next
 to the levels, in the Markdown and in the `--json` report (`request_keyed`: `seed`, `total`, `by_type`). It is not a
-level and does not enter `--min-percent`.
+level and does not enter `--min-percent`. When no exchange has a recorded response, or when measuring two targets,
+the report says `request_keyed` was not measured and why, instead of omitting the section.
 
 When pairing recorded requests with their responses, a response that echoes fields of a request (for example a
 transaction id) is tied to the pending request with the most equal echo fields, so a device that answers a burst out
