@@ -58,6 +58,10 @@ camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --
 
 # Relatório em Markdown
 camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+
+# Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
+camazotz export --sanitize -o shareable.pcap capture.pcap
+camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
 ```
 
 `--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
@@ -76,4 +80,4 @@ Capture só o tráfego que você tem autorização para capturar. Em dispositivo
 
 ## Desenvolvimento
 
-Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). A documentação detalhada, em inglês, está em [`docs/`](docs).
+Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). A documentação detalhada, em inglês, está em [`docs/`](docs).

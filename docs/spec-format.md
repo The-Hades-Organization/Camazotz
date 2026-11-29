@@ -115,6 +115,18 @@ Text and hybrid protocols carry tokens whose width changes from message to messa
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
 
+## Sensitive fields
+
+Optional top-level array `sensitive`, absent when empty. Each entry marks a field whose values must not leave the machine:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `field` | string | `name` of a field of that type |
+| `kind` | `credential`, `serial`, `mac`, `ip`, `custom` | Class of the value; decides the shape of its pseudonym and the label in reports |
+
+`infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
+
 ## Fidelity record
 
 | Key | Values |

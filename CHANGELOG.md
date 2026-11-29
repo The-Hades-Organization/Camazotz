@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `camazotz mask` and `camazotz export --sanitize`: replace credentials, serials, MACs and IP addresses (found by rule or named in a mask file) with consistent fictitious values of the same shape and width, recomputing lengths and checksums, in captures (`pcap`/`pcapng`), relay recordings and specifications; the report lists classes and counts, never values. `infer` marks such fields in the new optional `sensitive` array of the specification, and `emit report` withholds their examples (see `docs/sanitizing.md`).
+
 ### Fixed
 
 - `camazotz-infer` cuts a text token that glues a transaction id to the next token with no separator (an id followed by an endpoint in the request, by a serial in the response): when the digit run has the same width in every message of the direction, the id becomes its own field (counter in the request, echo in the response) and the rest keeps its shape (an endpoint stays volatile and echoed). A digit run of varying width, with nothing after it, shorter than three digits or in a token that never changes is left alone; the cut is decided over the whole direction, so a type seen once is cut like its siblings. The cut also covers an alphanumeric id: when the values of a token share a constant suffix of four bytes or more and differ only in a fixed-width alphanumeric head of five or more characters (or the mirror, a constant prefix and a fixed-width alphanumeric tail of four or more), the token is split there; a token of equal width with a date or time shape is not. A fixed-width alphanumeric field that grows in base-62 order (0-9, a-z, A-Z) within each session is volatile, so a type seen once inherits it.
