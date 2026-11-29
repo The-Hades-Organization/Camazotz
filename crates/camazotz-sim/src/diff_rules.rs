@@ -79,7 +79,11 @@ pub fn match_type<'a>(
     candidates
         .iter()
         .copied()
-        .find(|message_type| rule_violations(message_type, bytes, &mut CounterTracker::default()).is_empty())
+        .find(|message_type| {
+            message_type
+                .resolved(bytes)
+                .is_some_and(|layout| rule_violations(&layout, bytes, &mut CounterTracker::default()).is_empty())
+        })
         .or_else(|| candidates.first().copied())
 }
 

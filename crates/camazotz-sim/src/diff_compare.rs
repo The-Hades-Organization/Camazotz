@@ -68,6 +68,8 @@ pub struct Comparer<'a> {
     candidate_counters: CounterTracker,
     warnings: Vec<Warning>,
     warned: HashSet<Warning>,
+    /// Os dois lados são dispositivos sob teste: o eco da referência também tem de repetir o pedido.
+    check_reference_echo: bool,
 }
 
 impl<'a> Comparer<'a> {
@@ -78,7 +80,13 @@ impl<'a> Comparer<'a> {
             candidate_counters: CounterTracker::default(),
             warnings: Vec::new(),
             warned: HashSet::new(),
+            check_reference_echo: false,
         }
+    }
+
+    pub fn checking_reference_echo(mut self) -> Self {
+        self.check_reference_echo = true;
+        self
     }
 
     pub fn into_warnings(self) -> Vec<Warning> {
@@ -188,6 +196,22 @@ impl<'a> Comparer<'a> {
     ) -> Comparison {
         let spec = self.spec;
         let id = message_type.id.as_str();
+        // Campos de largura variável mudam de lugar de uma mensagem para outra: cada lado é medido no próprio layout.
+        let (Some(reference_layout), Some(candidate_layout)) =
+            (message_type.resolved(reference), message_type.resolved(candidate))
+        else {
+            return Comparison {
+                divergences: vec![Divergence {
+                    exchange,
+                    message_type: Some(id.to_string()),
+                    field: MESSAGE_FIELD.to_string(),
+                    kind: DivergenceKind::Value,
+                    reference: Some(to_hex(reference)),
+                    candidate: Some(to_hex(candidate)),
+                    detail: Some("message does not fit the field layout of the type".to_string()),
+                }],
+            };
+        };
         let mut divergences = Vec::new();
         let mut divergence =
             |field: &str, kind, left: Option<String>, right: Option<String>, detail: Option<String>| {
@@ -202,7 +226,7 @@ impl<'a> Comparer<'a> {
                 });
             };
 
-        let has_size = message_type
+        let has_size = reference_layout
             .fields
             .iter()
             .any(|field| matches!(field.semantics, SemanticClass::Size));
@@ -217,15 +241,17 @@ impl<'a> Comparer<'a> {
         }
 
         let mut pending_warnings: Vec<(String, &'static str)> = Vec::new();
-        for field in &message_type.fields {
+        for (field, candidate_field) in reference_layout.fields.iter().zip(&candidate_layout.fields) {
             match &field.semantics {
                 SemanticClass::Counter => {
                     // Contador é equivalente quando o candidato segue a mesma regra da referência: o mesmo valor ou
                     // o mesmo passo em relação à resposta anterior, não um avanço absoluto.
                     let left = field_bytes(reference, field);
-                    let right = field_bytes(candidate, field);
-                    let value = |bytes: &[u8]| field_value(bytes, field.offset, field.width, field.endianness);
-                    let (Some(left_value), Some(right_value)) = (value(reference), value(candidate)) else {
+                    let right = field_bytes(candidate, candidate_field);
+                    let value = |bytes: &[u8], at: &Field| field_value(bytes, at.offset, at.width, at.endianness);
+                    let (Some(left_value), Some(right_value)) =
+                        (value(reference, field), value(candidate, candidate_field))
+                    else {
                         divergence(
                             &field.name,
                             DivergenceKind::Rule,
@@ -250,7 +276,7 @@ impl<'a> Comparer<'a> {
                 }
                 SemanticClass::Size => {
                     let on_reference = check_field(id, field, reference, &mut self.reference_counters);
-                    let on_candidate = check_field(id, field, candidate, &mut self.candidate_counters);
+                    let on_candidate = check_field(id, candidate_field, candidate, &mut self.candidate_counters);
                     if on_reference.is_some() {
                         pending_warnings.push((field.name.clone(), "rule does not hold on the reference"));
                     }
@@ -259,20 +285,29 @@ impl<'a> Comparer<'a> {
                             &field.name,
                             DivergenceKind::Rule,
                             field_bytes(reference, field).map(to_hex),
-                            field_bytes(candidate, field).map(to_hex),
+                            field_bytes(candidate, candidate_field).map(to_hex),
                             Some(reason),
                         );
                     }
                 }
                 SemanticClass::Echo => {
                     let left = field_bytes(reference, field);
-                    let right = field_bytes(candidate, field);
+                    let right = field_bytes(candidate, candidate_field);
                     let expected = request.and_then(|request| echo_source(spec, message_type, field, request));
                     if request.is_none() || expected.is_none() {
                         pending_warnings.push((
                             field.name.clone(),
                             "echo compared with the reference: no request to check it against",
                         ));
+                    }
+                    if self.check_reference_echo && expected.is_some() && left != expected {
+                        divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some("reference does not repeat the request field".to_string()),
+                        );
                     }
                     // O candidato tem que repetir o campo do pedido; sem pedido, o que a referência repetiu.
                     let wanted = expected.or(left);
@@ -288,7 +323,7 @@ impl<'a> Comparer<'a> {
                 }
                 SemanticClass::Timestamp => {
                     let left = field_bytes(reference, field);
-                    let right = field_bytes(candidate, field);
+                    let right = field_bytes(candidate, candidate_field);
                     match timestamp_verdict(field, left, right) {
                         TimestampVerdict::Holds => {}
                         TimestampVerdict::ReferenceUnreadable => {
@@ -314,7 +349,7 @@ impl<'a> Comparer<'a> {
                         pending_warnings.push((field.name.clone(), "unknown field compared by equality"));
                     }
                     let left = field_bytes(reference, field);
-                    let right = field_bytes(candidate, field);
+                    let right = field_bytes(candidate, candidate_field);
                     if left != right {
                         divergence(
                             &field.name,
@@ -328,7 +363,7 @@ impl<'a> Comparer<'a> {
             }
         }
 
-        for (start, end) in uncovered_ranges(message_type, reference.len()) {
+        for (start, end) in uncovered_ranges(&reference_layout, reference.len()) {
             let (Some(left), Some(right)) = (reference.get(start..end), candidate.get(start..end)) else {
                 continue;
             };
@@ -361,7 +396,8 @@ fn echo_source<'a>(spec: &Spec, message_type: &MessageType, field: &Field, reque
         .messages
         .iter()
         .find(|candidate| Some(candidate.id.as_str()) == message_type.responds_to.as_deref())?;
-    field_bytes(request, request_type.fields.get(echo.request_field)?)
+    let request_layout = request_type.resolved(request)?;
+    field_bytes(request, request_layout.fields.get(echo.request_field)?)
 }
 
 enum TimestampVerdict {

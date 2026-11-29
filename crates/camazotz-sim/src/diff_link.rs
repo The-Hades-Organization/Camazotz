@@ -148,6 +148,10 @@ pub enum LinkError {
     ConnectTimeout,
     /// Enquadramento incompatível com o transporte (por exemplo datagrama em TCP).
     FramingMismatch,
+    /// Falha ao aceitar a conexão do dispositivo que disca para o servidor.
+    Accept(std::io::Error),
+    /// Nenhum dispositivo discou dentro do tempo.
+    AcceptTimeout,
 }
 
 impl std::fmt::Display for LinkError {
@@ -156,6 +160,8 @@ impl std::fmt::Display for LinkError {
             Self::Connect(error) => write!(f, "could not connect to the target: {error}"),
             Self::ConnectTimeout => write!(f, "timed out connecting to the target"),
             Self::FramingMismatch => write!(f, "response framing does not fit the transport"),
+            Self::Accept(error) => write!(f, "could not accept the device connection: {error}"),
+            Self::AcceptTimeout => write!(f, "timed out waiting for the device to dial in"),
         }
     }
 }
@@ -209,6 +215,21 @@ impl Link {
         };
         Ok(Self {
             wire,
+            options,
+            closed: false,
+        })
+    }
+
+    /// Sessão sobre uma conexão que o dispositivo abriu até nós (modo de escuta); só TCP tem conexão para aceitar.
+    pub(crate) fn from_accepted(stream: TcpStream, options: LinkOptions) -> Result<Self, LinkError> {
+        if options.framing == ResponseFraming::Datagram {
+            return Err(LinkError::FramingMismatch);
+        }
+        Ok(Self {
+            wire: Wire::Tcp {
+                stream,
+                pending: Vec::new(),
+            },
             options,
             closed: false,
         })
