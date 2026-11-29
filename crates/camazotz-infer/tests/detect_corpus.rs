@@ -277,25 +277,11 @@ fn given_the_modbus_header_when_detecting_then_the_protocol_id_is_constant_and_t
 }
 
 #[test]
-fn given_the_modbus_responses_with_varying_data_when_detecting_then_the_length_and_byte_count_are_sizes() {
+fn given_the_modbus_responses_with_varying_data_when_detecting_then_the_mbap_length_is_a_size() {
     let corpus = Corpus::load("modbus");
-    let kind = corpus
-        .fields
-        .types
-        .iter()
-        .find(|kind| {
-            kind.type_id.contains("t0")
-                && kind.members.len() >= 8
-                && kind.fields.len() >= 7
-                && kind.fields[5].width == 1
-        })
-        .expect("uma resposta com byte_count");
-    assert_eq!(
-        field_class(&corpus, &kind.type_id, 2),
-        &SemanticClass::Size,
-        "{}",
-        kind.type_id
-    );
+    // Resposta de leitura de registradores: o length do cabeçalho MBAP é o campo 2. O byte_count (campo 5) não entra:
+    // neste tipo o corpus só tem um comprimento, então ele não se distingue de uma constante.
+    assert_eq!(field_class(&corpus, "from_device.op_0x03", 2), &SemanticClass::Size);
 }
 
 #[test]
