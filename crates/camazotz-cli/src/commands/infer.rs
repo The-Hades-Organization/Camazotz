@@ -105,6 +105,12 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     check_pairs(&spec, &types)
 }
 
+/// Há par pedido/resposta quando alguma resposta da especificação montada cita o seu tipo de pedido, venha o vínculo
+/// do pareamento por tipos ou do pareamento por vizinhança da montagem.
+fn has_paired_response(spec: &Spec) -> bool {
+    spec.messages.iter().any(|message| message.responds_to.is_some())
+}
+
 /// Avisa em stderr quando nenhum par pedido/resposta foi achado; sem nenhum tipo de pedido num alvo com mensagens dos
 /// dois lados, falha com o código `EXIT_NOTHING_TO_DO`.
 fn check_pairs(spec: &Spec, types: &TypeAnalysis) -> Result<(), CliError> {
@@ -118,8 +124,7 @@ fn check_pairs(spec: &Spec, types: &TypeAnalysis) -> Result<(), CliError> {
              cannot answer anything (it was still written); check the framing and the type key of the capture",
         ));
     }
-    let paired = types.types.iter().any(|kind| kind.responds_to.is_some());
-    if !paired {
+    if !has_paired_response(spec) {
         eprintln!("warning: no request/response pair was found; the simulator would have nothing to answer");
     }
     Ok(())
@@ -351,6 +356,23 @@ mod tests {
         let spec = spec_with(vec![message_type("from_device.t01", MessageRole::Response)]);
         let types = analysis(&[Direction::FromDevice, Direction::FromDevice]);
         assert!(check_pairs(&spec, &types).is_ok());
+    }
+
+    #[test]
+    fn given_a_response_linked_in_the_built_spec_then_a_pair_exists() {
+        let mut response = message_type("from_device.t01", MessageRole::Response);
+        response.responds_to = Some("to_device.t01".to_string());
+        let spec = spec_with(vec![message_type("to_device.t01", MessageRole::Request), response]);
+        assert!(has_paired_response(&spec));
+    }
+
+    #[test]
+    fn given_no_response_linked_in_the_built_spec_then_no_pair_exists() {
+        let spec = spec_with(vec![
+            message_type("to_device.t01", MessageRole::Request),
+            message_type("from_device.t01", MessageRole::Response),
+        ]);
+        assert!(!has_paired_response(&spec));
     }
 
     #[test]

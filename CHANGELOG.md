@@ -25,13 +25,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - Fidelity on the corpus: N1 for `dns` 79.3% to 100%, `mqtt` 50.0% to 76.0%, `xorlen` 0% to 100%; the floors are back in the end-to-end tests. Limit: `bannerbin` still has no request/response pair (its replies are tagged as device initiative).
 - In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
 - A request type with no recorded sample is no longer framed as a header block because the stream declares that framing.
-- `camazotz --help` lists `fidelity` among the commands that can exit `4`.
+- `camazotz --help` and `docs/fidelity.md` say that `fidelity` exits `4` when no level was measured, also with `--min-percent` or `--fail-on-regression` (the docs said `3`).
+- `infer` on JSON per line: when the echoed id does not confirm every method, the response is linked to its most common request type like any other and a warning says so, instead of being left unlinked in silence. The "no request/response pair" warning reads the links of the written specification.
 
 ### Known limits
 
 - `mqtt` N1 stays at 76%: the echo of an identifier at a variable position of the request and the choice of a response by content are left for the next version.
 - `bannerbin` has no request/response pair: its responses are tagged as device initiative.
 - RTP over UDP is not covered.
+- The window that decides which opcode values get an answer (`answered_opcodes`) counts any later message of the other direction as the answer, so an unsolicited device message can mark an unanswered request as answered. Planned for 0.3.0.
+- The entropy ratio for short samples can flag base64 text as encrypted or compressed. Planned for 0.3.0.
+- A length prefix over a short capture with a rolling header byte loses confidence and can lose to a delimiter reading. Planned for 0.3.0.
 
 ## [0.2.1] - 2026-11-29
 

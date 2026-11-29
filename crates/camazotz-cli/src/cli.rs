@@ -10,7 +10,7 @@ use crate::error::CliError;
 /// Exit codes: 0 success; 1 failure (unreadable or invalid input, network, output); 2 invalid usage; 3 the command ran
 /// but the result did not pass (`accept` session incomplete, or a result below `--min-percent`); 4 `infer` found no
 /// request type in a capture with messages in both directions (the specification is still written), or `fidelity`
-/// measured no level.
+/// measured no level (also with `--min-percent`, which is then not checked).
 #[derive(Debug, Parser)]
 #[command(name = "camazotz", version, about, verbatim_doc_comment)]
 pub struct Cli {

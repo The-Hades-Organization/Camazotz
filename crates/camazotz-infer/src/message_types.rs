@@ -513,6 +513,7 @@ fn link_requests(
             let all_by_method = by_request
                 .keys()
                 .all(|request| best_pairs_are_by_method(&result.types[*request]));
+            let mut linked_to_all = false;
             let echo_pairs = if matches!(method, PairingMethod::Order) {
                 // A ordem da fila não prova a que método a resposta responde (notificações do dispositivo a
                 // deslocam): refaz os pares pelo id que o pedido manda e a resposta devolve.
@@ -547,9 +548,17 @@ fn link_requests(
                 ) {
                     result.types[response_type].responds_to =
                         Some(link_all_methods(&result.types, &by_echo, best, echo_total, confidence));
+                    linked_to_all = true;
                 }
             }
-            continue;
+            if linked_to_all {
+                continue;
+            }
+            // O id ecoado não confirmou todos os pares: segue para o vínculo simples abaixo, avisando.
+            result.warnings.push(format!(
+                "responses of type {} could not be tied to every method by an echoed id: linking the most common request type only",
+                result.types[response_type].id
+            ));
         }
         if share < MIN_LINK_SHARE {
             result.warnings.push(format!(

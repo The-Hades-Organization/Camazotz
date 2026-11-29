@@ -101,3 +101,58 @@ fn given_json_lines_when_inferring_then_responses_keep_their_own_shape_and_are_n
     assert!(methods > 1);
     assert_eq!(responses, vec![("error", 8, methods), ("result", 28, methods)]);
 }
+
+/// Respostas sem id: nada confirma a que método cada uma responde, então o vínculo múltiplo não sai.
+fn flows_without_echoed_id(sessions: usize, per_session: usize) -> Vec<Flow> {
+    (0..sessions)
+        .flat_map(|session| {
+            let requests: Vec<Vec<u8>> = (0..per_session)
+                .map(|n| {
+                    let method = METHODS[(n + session) % METHODS.len()];
+                    format!(
+                        "{{\"id\":{},\"method\":\"{method}\",\"params\":[{}]}}\n",
+                        n + 1,
+                        n * 11 % 7
+                    )
+                    .into_bytes()
+                })
+                .collect();
+            let responses: Vec<Vec<u8>> = (0..per_session)
+                .map(|n| format!("{{\"result\":[{{\"value\":{}}}]}}\n", n * 5 % 9).into_bytes())
+                .collect();
+            let request_refs: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+            let response_refs: Vec<&[u8]> = responses.iter().map(Vec::as_slice).collect();
+            let id = SessionId(session as u64);
+            [
+                Flow::datagrams(id, Direction::ToDevice, &request_refs),
+                Flow::datagrams(id, Direction::FromDevice, &response_refs),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn given_json_lines_with_no_echoed_id_when_the_multiple_link_fails_then_it_warns_and_tries_the_single_link() {
+    let analysis = analyse(&flows_without_echoed_id(2, 18));
+
+    let warning = analysis
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("echoed id"))
+        .unwrap_or_else(|| panic!("no warning about the echoed id: {:?}", analysis.warnings));
+    assert!(
+        warning.contains("single") || warning.contains("most common"),
+        "{warning}"
+    );
+    // Segue para o vínculo simples: ou liga a um só tipo de pedido, ou avisa que a divisão impede o vínculo.
+    let linked = analysis
+        .types
+        .iter()
+        .filter(|kind| kind.role == MessageRole::Response)
+        .any(|kind| kind.responds_to.is_some());
+    let split_warning = analysis
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("split among several"));
+    assert!(linked || split_warning, "{:?}", analysis.warnings);
+}

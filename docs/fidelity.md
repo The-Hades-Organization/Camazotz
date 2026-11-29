@@ -70,7 +70,7 @@ What the N0 and N1 denominators contain:
 - An exchange with no recorded response, to which the simulator also did not answer, has nothing to compare. It is **left out** of the N0 and N1 denominators and counted in `unpaired`, instead of passing as "equal silence". If the simulator answers where the device did not, it fails as before.
 - The Markdown states both counts under the title, so a high share over few exchanges cannot hide how many were left aside.
 
-A run in which no request/response exchange was measured prints `warning: no request/response exchange was measured` on stderr and in the report. If no level applied at all, `fidelity` exits with code `4` (nothing measured); the report is still printed. The code `4` is shared with `infer` (no request type found) and means "nothing to do" in both commands. With `--min-percent`, a level that could not be measured still exits `3`.
+A run in which no request/response exchange was measured prints `warning: no request/response exchange was measured` on stderr and in the report. If no level applied at all, `fidelity` exits with code `4` (nothing measured); the report is still printed. The code `4` is shared with `infer` (no request type found) and means "nothing to do" in both commands. The check comes before `--fail-on-regression` and `--min-percent`: a run where nothing was measured exits `4` even when those flags are given, never `3`.
 
 ### Response for the right request (`request_keyed`)
 
