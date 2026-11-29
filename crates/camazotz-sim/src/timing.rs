@@ -150,6 +150,14 @@ impl TimingPlan {
         plan
     }
 
+    /// Sem nenhuma medida: o sorteio de tempo não influi na sessão.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.periodic.is_empty()
+            && self.response.is_empty()
+            && self.idle_timeout.is_none()
+            && self.reconnect_delay.is_none()
+    }
+
     pub(crate) fn is_periodic(&self, kind: usize) -> bool {
         self.periodic.iter().any(|item| item.kind == kind)
     }

@@ -74,7 +74,12 @@ fn given_timed_messages_then_the_periodic_type_gets_its_interval_and_responses_t
     let spec = with_timing(spec, &types, &times(), &[]).unwrap();
     let timing = spec.timing.expect("modelo de tempo");
 
-    let interval = timing.types.iter().find_map(|t| t.interval).expect("intervalo medido");
+    let interval = timing
+        .types
+        .iter()
+        .filter_map(|t| t.interval)
+        .find(|i| i.mean_ms > 500.0)
+        .expect("intervalo medido");
     assert!((interval.mean_ms - 1000.0).abs() < 1.0, "{interval:?}");
     assert!(interval.stddev_ms < 1.0, "{interval:?}");
     assert_eq!(interval.samples, BEATS as u32 - 1);

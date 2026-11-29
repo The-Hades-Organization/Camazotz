@@ -105,7 +105,10 @@ impl Simulator {
             self.plan.new_session()
         };
         self.plan.begin(&mut state, begin.into_std());
-        self.log.seed(session, self.seed, seed)?;
+        // A semente só importa (e só entra no log) quando há tempo medido ou eventos para sortear.
+        if !self.plan.timing().is_empty() || !self.events.is_empty() {
+            self.log.seed(session, self.seed, seed)?;
+        }
         Ok((state, runtime))
     }
 
