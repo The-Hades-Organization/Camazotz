@@ -5,7 +5,6 @@
 //! O mascarador nunca devolve nem registra o valor original: o relatório traz só classe e contagem.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
 pub use camazotz_spec::SensitiveKind;
@@ -52,13 +51,12 @@ impl MaskReport {
         }
         let mut out = String::from("Masked values by class:\n");
         for (kind, count) in &self.by_kind {
-            let _ = writeln!(
-                out,
-                "  {}: {} occurrence(s), {} distinct value(s)",
+            out.push_str(&format!(
+                "  {}: {} occurrence(s), {} distinct value(s)\n",
                 kind.as_str(),
                 count.occurrences,
                 count.distinct
-            );
+            ));
         }
         out
     }
