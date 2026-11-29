@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use camazotz_spec::{
     Direction, Endianness, FallbackReason, FidelityLevel, Field, JsonClass, JsonField, MessageRole, MessageType,
-    Opcode, SemanticClass, SensitiveKind, Spec, StringEncoding, Transport,
+    Opcode, SelectorSource, SemanticClass, SensitiveKind, Spec, StringEncoding, Transport,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
@@ -155,6 +155,7 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
     out.push('\n');
     write_field_table(out, message, spec);
     write_json_body(out, spec, message);
+    write_selectors(out, spec, message);
     if has_sensitive_field(spec, message) {
         out.push_str("Examples are withheld: this type has fields marked sensitive.\n\n");
     } else {
@@ -245,6 +246,36 @@ fn write_json_body(out: &mut String, spec: &Spec, message: &MessageType) {
             cell(&json_range_text(field)),
             cell(&json_class_text(&field.semantics)),
             field.confidence.get()
+        );
+    }
+    out.push('\n');
+}
+
+/// Os campos cujo valor decide a resposta do tipo; some quando a spec não tem seletores para ele.
+fn write_selectors(out: &mut String, spec: &Spec, message: &MessageType) {
+    let Some(entry) = spec.selectors.iter().find(|entry| entry.message == message.id) else {
+        return;
+    };
+    out.push_str("### Selectors\n\n");
+    out.push_str("| Source | Echoed | Distinct values | Coverage | Confidence |\n|---|---|---|---|---|\n");
+    for selector in &entry.selectors {
+        let source = match &selector.source {
+            SelectorSource::Field { field } => {
+                format!(
+                    "field {}",
+                    message.fields.get(*field).map_or("?", |field| field.name.as_str())
+                )
+            }
+            SelectorSource::JsonPath { path } => format!("JSON path {path}"),
+        };
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {:.2} | {:.2} |",
+            cell(&source),
+            if selector.echoed { "yes" } else { "no" },
+            selector.distinct_values,
+            selector.coverage,
+            selector.confidence.get()
         );
     }
     out.push('\n');

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- The simulator answers with the body of the resource requested. `camazotz-infer` detects the selector fields of a request type (a header token, a binary field or a JSON path whose value decides the response) into the new optional `selectors` section of the specification, pairs requests and responses by a unique echoed field (transaction id) when there is one, and `emit report` lists them. The simulator restricts the candidates to the exchanges with the same selector values, answers a request with unseen parameters by the nearest exchange of the same selector (logged `selector` and `selector_nearest`) and rotates among exchanges recorded with the same selector. Specifications without `selectors` behave as before. See `docs/spec-format.md`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

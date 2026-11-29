@@ -263,6 +263,32 @@ Optional `data` section: which message types read or write the device's data, an
 
 **Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `camazotz state show|reset --state-dir DIR` prints or clears the files.
 
+## Selectors
+
+Optional top-level array `selectors`: for a request type, the fields whose value decides the response (the resource path of a text request, the code of a reading, a JSON path of the request body). Two requests of the type with the same selector values get the same response shape. Omitted when `infer` finds none; a specification without `selectors` loads and behaves as before.
+
+```json
+"selectors": [{
+  "message": "item-request",
+  "selectors": [
+    { "kind": "field", "field": 2, "echoed": true, "distinct_values": 12,
+      "coverage": 0.9, "confidence": 0.95, "evidence": [0, 2, 4] }
+  ]
+}]
+```
+
+| Key | Meaning |
+|---|---|
+| `message` | `id` of a request type. |
+| `selectors[].kind` | `field` (`field`: index in the type's `fields`) or `json_path` (`path`: a path in the request body, see [JSON bodies](#json-bodies)). |
+| `selectors[].echoed` | Present when the response also copies the value; a field can echo and select at once. |
+| `selectors[].distinct_values`, `coverage` | Distinct values among the paired requests, and the share of paired requests whose value appears in more than one request (the only ones that prove the dependency). |
+| `selectors[].confidence`, `evidence` | As in a message field. |
+
+**Inference.** A field is a selector when the response body (or response type) is a function of its value in the paired exchanges, with enough repeated values and a purity above chance. Pairing uses a request field that the response echoes and that is unique per exchange (a transaction id) when there is one, and the order otherwise.
+
+**Simulator.** Among the recorded exchanges of the request type, the simulator keeps those with the same selector values as the request, then applies the usual criteria (non-dynamic fields, then state). A request with a known selector value but tokens or parameters never recorded is answered by the exchange with the same selector that shares the most tokens (logged `selector_nearest`; an exact match is logged `selector`); echo and width rules build the response as usual. When several exchanges share the selector values, each session takes them in turn, starting from the first (or from a position drawn by `--seed`).
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
