@@ -12,9 +12,7 @@ use camazotz_spec::{Direction, FallbackReason, MessageRole, Spec};
 use crate::data_plan::DataPlan;
 use crate::diff_compare::{Comparer, Divergence};
 use crate::error::SimError;
-use crate::fidelity::{
-    FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE,
-};
+use crate::fidelity::{FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
 use crate::fidelity_rhythm::{Unprompted, measure_rhythm};
 use crate::matcher::classify;
 use crate::plan::Plan;
@@ -107,12 +105,7 @@ pub fn measure_simulator(
         let reply = plan.respond(&mut state, &exchange.request);
         let name = reply.request_type.clone().unwrap_or_else(|| UNMATCHED_TYPE.to_string());
         let simulated = reply.response.as_ref().map(|response| response.bytes.as_slice());
-        let comparison = comparer.compare(
-            index,
-            Some(&exchange.request),
-            exchange.response.as_deref(),
-            simulated,
-        );
+        let comparison = comparer.compare(index, Some(&exchange.request), exchange.response.as_deref(), simulated);
         let identical = simulated == exchange.response.as_deref();
         tally.record(&name, Level::N0, identical);
         tally.record(&name, Level::N1, identical || comparison.divergences.is_empty());
@@ -129,7 +122,11 @@ pub fn measure_simulator(
                 });
             }
         }
-        if let Some(reason) = reply.response.as_ref().and_then(|response| response.fidelity.fallback_reason) {
+        if let Some(reason) = reply
+            .response
+            .as_ref()
+            .and_then(|response| response.fidelity.fallback_reason)
+        {
             *fallbacks.entry((name.clone(), reason_text(reason))).or_default() += 1;
         }
         if let Some(data) = &data {

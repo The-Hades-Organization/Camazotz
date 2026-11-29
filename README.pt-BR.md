@@ -70,6 +70,8 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Igual, para dispositivos que discam para o servidor: escuta em duas portas e um dispositivo disca em cada uma (modo ativo, exige --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# Fidelidade por nível (N0 a N4) do simulador contra uma gravação; compara com uma execução anterior
+camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline anterior.json --fail-on-regression] [--min-percent 90]
 
 # Dados com estado: guarda o que o cliente escreve em arquivos editáveis, e inspeciona ou zera
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state

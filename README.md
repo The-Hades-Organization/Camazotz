@@ -91,6 +91,8 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Same, for devices that dial the server: listen on two ports, one device dials each (active mode, needs --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# Fidelity per level (N0 to N4) of the simulator against a recording; compare with an earlier run
+camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline previous.json --fail-on-regression] [--min-percent 90]
 
 # Stateful data: keep what the client writes in editable files, and inspect or clear them
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state

@@ -59,9 +59,7 @@ pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair, ListenedReplies
 pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use events::EventScript;
-pub use fidelity::{
-    Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity,
-};
+pub use fidelity::{Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity};
 pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
 pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
 pub use identity::{Identity, IdentityError};

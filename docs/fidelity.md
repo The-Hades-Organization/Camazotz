@@ -42,3 +42,28 @@ A response plan (for example, "this read returns the stored value of that field"
 | **Coverage** | Share of the messages in a fresh capture that the specification explains. |
 
 Responses are compared field by field: a dynamic field is checked by its rule (a counter grows, a CRC matches) instead of being ignored. See [decisions.md](decisions.md).
+
+## Measuring fidelity
+
+`camazotz fidelity --spec spec.json capture.pcap` scores the simulator against the recorded conversation and prints a
+Markdown table per level and per message type (`--json` for the machine-readable report). It runs in process: it
+drives the same plan the simulator serves, with no socket, because only the plan knows the matched type, the
+conversation state and the level of each response. The network path stays covered by `diff` and `accept`.
+
+| Level | What counts as a pass |
+|---|---|
+| N0 | The response has the same bytes as the recorded one. A recalculated dynamic field changes bytes without breaking the response, so N0 is not part of `--min-percent`. |
+| N1 | Identical, or equivalent by the field-by-field comparison. |
+| N2 | The request raised no state deviation. Applies only when the specification has a state machine. |
+| N3 | A read after a write shows the same values as the recorded read. Applies only when the specification links writes to reads. |
+| N4 | The unprompted messages of each type keep the recorded count and average interval within the tolerance (`--timing-tolerance`, default 25%), in virtual time seeded by `--seed`. Applies only when the recording has timestamps. |
+
+A level that does not apply is reported as not measured, with the reason, instead of counting as 100%.
+
+`--min-percent` applies to the lowest of N1 to N4 that were measured. `--baseline previous.json` compares with an
+earlier `--json` report and lists the levels that went up or down; with `--fail-on-regression` a drop exits with code 3.
+
+To measure two real targets against each other, pass `--a`/`--b` (dialing) or `--listen-a`/`--listen-b --allow-active`
+(devices that dial the server) with the capture whose requests are sent. This measures N0 to N2 between the targets;
+N3 and N4 need the plan and are reported as not measured. Use it to measure the reference simulator itself against the
+physical device.

@@ -110,12 +110,18 @@ pub(crate) fn measure_rhythm(
         notes.push("N4 not measured: the recording has no unprompted device messages".to_string());
         return Vec::new();
     }
-    let total: Duration = (0..recording.messages().len()).map(|index| recording.delay_before(index)).sum();
+    let total: Duration = (0..recording.messages().len())
+        .map(|index| recording.delay_before(index))
+        .sum();
     if total.is_zero() {
         notes.push("N4 not measured: the recording has no timestamps".to_string());
         return Vec::new();
     }
-    let simulated = by_type(simulate(plan, recording, options).into_iter().map(|item| (item.type_id, item.at)));
+    let simulated = by_type(
+        simulate(plan, recording, options)
+            .into_iter()
+            .map(|item| (item.type_id, item.at)),
+    );
     let recorded = by_type(recorded.iter().map(|item| (item.type_id.clone(), item.at)));
     let tolerance = options.tolerance;
     let mut types: Vec<&String> = recorded.keys().chain(simulated.keys()).collect();

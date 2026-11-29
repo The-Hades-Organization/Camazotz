@@ -198,7 +198,9 @@ impl FidelityReport {
 
     /// Algum nível do total caiu em relação à execução anterior.
     pub fn regressed(&self) -> bool {
-        self.comparison.as_ref().is_some_and(|comparison| comparison.regressions > 0)
+        self.comparison
+            .as_ref()
+            .is_some_and(|comparison| comparison.regressions > 0)
     }
 
     /// O relatório em Markdown, com a comparação quando há.
@@ -209,7 +211,10 @@ impl FidelityReport {
             Mode::Targets => "reference against candidate target",
         };
         let _ = writeln!(out, "# Fidelity report\n\n{} exchange(s), {source}.\n", self.exchanges);
-        let _ = writeln!(out, "## By level\n\n| Level | Check | Passed | Share |\n|---|---|---|---|");
+        let _ = writeln!(
+            out,
+            "## By level\n\n| Level | Check | Passed | Share |\n|---|---|---|---|"
+        );
         for level in Level::ALL {
             let _ = writeln!(
                 out,
@@ -221,7 +226,10 @@ impl FidelityReport {
             );
         }
         if !self.by_type.is_empty() {
-            let _ = writeln!(out, "\n## By message type\n\n| Type | N0 | N1 | N2 | N3 | N4 |\n|---|---|---|---|---|---|");
+            let _ = writeln!(
+                out,
+                "\n## By message type\n\n| Type | N0 | N1 | N2 | N3 | N4 |\n|---|---|---|---|---|---|"
+            );
             for entry in &self.by_type {
                 let cells: Vec<String> = Level::ALL.iter().map(|level| cell(entry.levels.get(*level))).collect();
                 let _ = writeln!(out, "| {} | {} |", entry.message_type, cells.join(" | "));
@@ -260,7 +268,11 @@ impl FidelityReport {
                     divergence.message_type.as_deref().unwrap_or("?"),
                     divergence.field,
                     divergence.kind,
-                    divergence.detail.as_deref().map(|detail| format!(": {detail}")).unwrap_or_default()
+                    divergence
+                        .detail
+                        .as_deref()
+                        .map(|detail| format!(": {detail}"))
+                        .unwrap_or_default()
                 );
             }
         }
@@ -484,11 +496,12 @@ fn compare(report: &FidelityReport, baseline: &Baseline) -> Comparison {
     for entry in &report.by_type {
         push(Some(&entry.message_type), before_of(&entry.message_type), &entry.levels);
     }
-    for gone in baseline
-        .by_type
-        .iter()
-        .filter(|old| report.by_type.iter().all(|entry| entry.message_type != old.message_type))
-    {
+    for gone in baseline.by_type.iter().filter(|old| {
+        report
+            .by_type
+            .iter()
+            .all(|entry| entry.message_type != old.message_type)
+    }) {
         push(Some(&gone.message_type), &gone.levels, &empty);
     }
     let improvements = changes.iter().filter(|change| change.kind == ChangeKind::Up).count();
@@ -558,7 +571,12 @@ mod tests {
     fn a_type_missing_from_the_baseline_appears_as_new() {
         let baseline = Baseline::from_json(&report(Tally::default()).to_json().unwrap()).unwrap();
         let comparison = report(tally(1, 1)).compared_to(&baseline).comparison.unwrap();
-        assert!(comparison.changes.iter().any(|change| change.kind == ChangeKind::Appeared));
+        assert!(
+            comparison
+                .changes
+                .iter()
+                .any(|change| change.kind == ChangeKind::Appeared)
+        );
         assert_eq!(comparison.regressions, 0);
     }
 

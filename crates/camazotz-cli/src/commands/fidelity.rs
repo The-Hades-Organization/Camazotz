@@ -101,7 +101,9 @@ async fn listen_fidelity(
 
 pub async fn run(args: &FidelityArgs) -> Result<(), CliError> {
     if !(args.timing_tolerance.is_finite() && args.timing_tolerance >= 0.0) {
-        return Err(CliError::usage("--timing-tolerance expects a percentage of zero or more"));
+        return Err(CliError::usage(
+            "--timing-tolerance expects a percentage of zero or more",
+        ));
     }
     let spec = load_spec(&args.spec)?;
     let profile = args.target.resolve(capture_role(&spec))?;
@@ -156,5 +158,9 @@ pub async fn run(args: &FidelityArgs) -> Result<(), CliError> {
     if args.fail_on_regression && report.regressed() {
         return Err(CliError::check_failed("a fidelity level fell against the baseline"));
     }
-    check_percent("lowest fidelity level", report.lowest_percent(), args.output.min_percent)
+    check_percent(
+        "lowest fidelity level",
+        report.lowest_percent(),
+        args.output.min_percent,
+    )
 }
