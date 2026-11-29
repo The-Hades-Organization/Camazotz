@@ -328,6 +328,36 @@ fn length_like_positions(messages: &[&[u8]]) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// Maior quantidade de bytes de comprimento na forma longa (`0x80 + n`, n de 1 a 4) que o detector reconhece.
+const MAX_LONG_LENGTH_BYTES: usize = 4;
+
+/// Faixa dos bytes de comprimento quando as mensagens são um bloco único `tag, comprimento, valor` cujo comprimento
+/// (curto ou longo, como em BER) fecha a mensagem exatamente. A forma do comprimento muda com o tamanho da mensagem e
+/// explica esse tamanho por construção: não é tipo. Cobre do primeiro byte de comprimento ao último da forma mais longa
+/// vista. `None` quando menos de `LENGTH_LIKE_SHARE` das mensagens têm essa forma.
+fn single_block_length_span(messages: &[&[u8]]) -> Option<Range<usize>> {
+    let mut longest = 1usize;
+    let mut fitting = 0usize;
+    for message in messages {
+        let Some(&first) = message.get(1) else { continue };
+        let (header, size) = if first < 0x80 {
+            (1, usize::from(first))
+        } else {
+            let count = usize::from(first - 0x80);
+            if count == 0 || count > MAX_LONG_LENGTH_BYTES {
+                continue;
+            }
+            let Some(bytes) = message.get(2..2 + count) else { continue };
+            (1 + count, bytes.iter().fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte)))
+        };
+        if 1 + header + size == message.len() {
+            fitting += 1;
+            longest = longest.max(header);
+        }
+    }
+    (fitting as f32 >= LENGTH_LIKE_SHARE * messages.len() as f32).then(|| 1..1 + longest)
+}
+
 /// Procura o opcode de um conjunto de mensagens do mesmo sentido. `excluded` é a faixa do campo de tamanho do
 /// enquadramento, que explica o tamanho por construção e não é um tipo.
 pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Proposal> {
@@ -335,7 +365,8 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
         return None;
     }
     let targets = build_targets(messages);
-    let counters = length_like_positions(messages);
+    let mut counters = length_like_positions(messages);
+    counters.extend(single_block_length_span(messages));
     let proposals: Vec<Proposal> = candidate_fields()
         .filter(|field| !field.overlaps(excluded) && !counters.iter().any(|counter| field.overlaps(counter)))
         .filter_map(|field| evaluate(field, messages, &targets))
@@ -404,6 +435,45 @@ mod tests {
         let proposal = detect(&refs(&typed), &(0..0)).expect("an opcode");
 
         assert_eq!(proposal.groups.len(), 3);
+    }
+
+    /// Datagramas `30 <comprimento> 02 01 01 ...` de dois tipos (`0x21` e `0x30` no primeiro byte), com corpos que
+    /// cruzam 127 e 255 bytes: o comprimento muda de forma, e o primeiro byte é o único tipo.
+    fn single_block_messages() -> Vec<Vec<u8>> {
+        (0..60usize)
+            .map(|n| {
+                let body = vec![0x41; [10, 60, 140, 300][n % 4]];
+                let mut message = vec![0x30];
+                match body.len() {
+                    size if size < 0x80 => message.push(size as u8),
+                    size if size < 0x100 => message.extend([0x81, size as u8]),
+                    size => message.extend([0x82, (size >> 8) as u8, size as u8]),
+                }
+                message.extend(body);
+                // O tipo 0x21 tem corpos curtos e médios; o 0x30, corpos pequenos e grandes: o tipo explica o tamanho.
+                if n % 2 == 0 {
+                    message[0] = 0x21;
+                }
+                message
+            })
+            .collect()
+    }
+
+    #[test]
+    fn given_a_block_whose_length_changes_form_when_detecting_then_the_type_is_not_the_length_byte() {
+        let blocks = single_block_messages();
+
+        let proposal = detect(&refs(&blocks), &(0..0)).expect("an opcode");
+
+        assert_eq!(proposal.field.offset, 0);
+        assert_eq!(proposal.groups.len(), 2);
+    }
+
+    #[test]
+    fn given_messages_that_are_not_one_block_when_measuring_the_length_span_then_there_is_none() {
+        let flat: Vec<Vec<u8>> = (0..10).map(|n| vec![0x10, n, 0x05, 0x01]).collect();
+
+        assert!(single_block_length_span(&refs(&flat)).is_none());
     }
 
     #[test]
