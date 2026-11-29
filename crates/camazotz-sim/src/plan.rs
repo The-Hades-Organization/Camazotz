@@ -591,6 +591,12 @@ impl Plan {
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        // Sessão que terminou e pedido que abre outra: o cursor recomeça antes de o estado ser lido.
+        if let (Some(index), Some(machine), Some(cursor)) =
+            (kind, self.spec.states.as_ref(), state.cursor.as_mut())
+        {
+            cursor.restart_if_ended(machine, &self.spec.messages[index].id);
+        }
         let before = state.conversation_state().map(str::to_owned);
         let mut trace = kind
             .filter(|_| enforce)

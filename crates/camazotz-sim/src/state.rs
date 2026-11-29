@@ -105,6 +105,18 @@ impl Cursor {
         self.deviations
     }
 
+    /// Pedido que o estado corrente não aceita, mas que abre a conversa, depois de uma sessão que terminou: é uma nova
+    /// sessão na mesma conexão (UDP sem conexão, gravação que junta várias sessões), e o cursor volta ao início.
+    pub fn restart_if_ended(&mut self, machine: &StateMachine, message_type: &str) {
+        let ended = machine
+            .states
+            .iter()
+            .any(|state| state.id == self.current && state.tags.contains(&StateTag::End));
+        if ended && !machine.accepts(&self.current, message_type) && machine.accepts(&machine.initial, message_type) {
+            self.current.clone_from(&machine.initial);
+        }
+    }
+
     /// Confere se o tipo `message_type` é aceito agora, sem andar.
     pub fn check(&self, machine: &StateMachine, message_type: &str) -> Step {
         let Some(transition) = machine
@@ -159,6 +171,34 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn machine(json: &str) -> StateMachine {
+        serde_json::from_str(json).expect("state machine fixture")
+    }
+
+    const ONE_SHOT: &str = r#"{"initial":"s0","k":2,"sessions":2,"confidence":1.0,
+        "states":[{"id":"s0"},{"id":"s1"},{"id":"s2","tags":["end"]}],
+        "transitions":[
+          {"from":"s0","to":"s1","message_type":"req","direction":"client_to_device","count":2,"evidence":[]},
+          {"from":"s1","to":"s2","message_type":"resp","direction":"device_to_client","count":2,"evidence":[]}]}"#;
+
+    #[test]
+    fn given_an_ended_session_when_the_opening_request_arrives_then_the_cursor_restarts() {
+        let machine = machine(ONE_SHOT);
+        let mut cursor = Cursor::at(&machine, "s2");
+        cursor.restart_if_ended(&machine, "req");
+        assert_eq!(cursor.current(), "s0");
+        assert!(matches!(cursor.check(&machine, "req"), Step::Valid { .. }));
+    }
+
+    #[test]
+    fn given_a_session_still_open_when_an_opening_request_arrives_then_it_stays_a_deviation() {
+        let machine = machine(ONE_SHOT);
+        let mut cursor = Cursor::at(&machine, "s1");
+        cursor.restart_if_ended(&machine, "req");
+        assert_eq!(cursor.current(), "s1");
+        assert_eq!(cursor.check(&machine, "req"), Step::Deviation(DeviationKind::UnexpectedType));
+    }
 
     #[test]
     fn parses_the_two_policies_and_rejects_others() {

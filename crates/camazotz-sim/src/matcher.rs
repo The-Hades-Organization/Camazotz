@@ -19,14 +19,34 @@ pub fn signature_len(message: &MessageType) -> usize {
         .unwrap_or(0)
 }
 
+/// Fim da faixa de bytes do tipo que as posições gravadas descrevem para toda mensagem: a primeira lacuna entre campos
+/// marca uma região de tamanho variável que a especificação não cobre (nome de domínio, texto livre), e dali em diante
+/// os offsets são os da mensagem mais longa do alinhamento, não os da mensagem que chega.
+fn stable_end(message: &MessageType) -> usize {
+    let mut fields: Vec<&Field> = message.fields.iter().collect();
+    fields.sort_by_key(|field| field.offset);
+    let Some(first) = fields.first() else { return 0 };
+    let mut end = first.offset;
+    for field in fields {
+        if field.offset > end {
+            break;
+        }
+        end = end.max(field.offset.saturating_add(field.width));
+    }
+    end
+}
+
 /// Campos constantes com o fim do intervalo e o valor esperado. O campo só responde pela própria largura: um valor
 /// gravado mais longo (campo de largura aberta cujas amostras tinham todas os mesmos bytes) é comparado só no trecho
-/// que o campo ocupa, senão o pedido legítimo nunca casaria.
+/// que o campo ocupa, senão o pedido legítimo nunca casaria. Constante depois de uma lacuna não entra: a posição dela
+/// só vale para a mensagem que a originou (ver `stable_end`).
 fn constants(message: &MessageType) -> impl Iterator<Item = (&Field, usize, &[u8])> {
-    message.fields.iter().filter_map(|field| match &field.semantics {
+    let stable = stable_end(message);
+    message.fields.iter().filter_map(move |field| match &field.semantics {
         SemanticClass::Constant { value } => {
             let compared = &value[..value.len().min(field.width)];
-            Some((field, field.offset.checked_add(compared.len())?, compared))
+            let end = field.offset.checked_add(compared.len())?;
+            (end <= stable).then_some((field, end, compared))
         }
         _ => None,
     })
