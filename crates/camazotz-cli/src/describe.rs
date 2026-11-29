@@ -14,6 +14,7 @@ pub fn framing(framing: &Framing) -> String {
                 LengthAnchor::AfterSeparator { byte, count } => {
                     format!("after separator 0x{byte:02x} number {count}")
                 }
+                LengthAnchor::DigitToken { byte } => format!("as the first digit token after separator 0x{byte:02x}"),
             };
             format!(
                 "{}-digit ASCII decimal length {anchor}, {} trailing byte(s) not counted",

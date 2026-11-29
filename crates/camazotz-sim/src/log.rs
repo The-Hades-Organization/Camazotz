@@ -8,7 +8,7 @@ use camazotz_spec::{FallbackReason, FidelityLevel, ResponseFidelity};
 use serde::Serialize;
 
 use crate::hex;
-use crate::plan::Response;
+use crate::plan::{Response, Unprompted};
 
 /// Fonte de horário injetada, para o teste não depender do relógio.
 pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
@@ -19,6 +19,7 @@ enum Event {
     Received,
     Sent,
     Error,
+    Summary,
 }
 
 #[derive(Serialize)]
@@ -73,7 +74,38 @@ impl SessionLog {
             hex: Some(hex::encode(bytes)),
             level: fidelity.map(|f| f.level),
             fallback_reason: fidelity.and_then(|f| f.fallback_reason),
-            detail: None,
+            detail: fidelity.map(|_| "no recorded response for this request"),
+        })
+    }
+
+    /// Mensagem que o simulador mandou sem pedido, com a base da iniciativa registrada na spec.
+    pub fn sent_unprompted(&self, session: u64, unprompted: &Unprompted) -> io::Result<()> {
+        let response = &unprompted.response;
+        let detail = format!("device-initiated: {}", unprompted.basis.as_str());
+        self.write(Entry {
+            timestamp: String::new(),
+            session,
+            event: Event::Sent,
+            message_type: Some(&response.type_id),
+            hex: Some(hex::encode(&response.bytes)),
+            level: Some(response.fidelity.level),
+            fallback_reason: response.fidelity.fallback_reason,
+            detail: Some(&detail),
+        })
+    }
+
+    /// Resumo do fim da sessão: pedidos sem gravação e mensagens espontâneas.
+    pub fn summary(&self, session: u64, unknown_requests: u64, sent_unprompted: u64) -> io::Result<()> {
+        let detail = format!("unknown_requests={unknown_requests} sent_unprompted={sent_unprompted}");
+        self.write(Entry {
+            timestamp: String::new(),
+            session,
+            event: Event::Summary,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
+            detail: Some(&detail),
         })
     }
 

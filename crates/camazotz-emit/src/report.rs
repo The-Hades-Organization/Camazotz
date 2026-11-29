@@ -296,6 +296,13 @@ fn class_text(class: &SemanticClass) -> String {
             let hex: String = value.iter().map(|b| format!("{b:02x}")).collect();
             format!("constant `{hex}`")
         }
+        SemanticClass::Variants { values } => {
+            let list: Vec<String> = values
+                .iter()
+                .map(|value| format!("`{}`", value.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+                .collect();
+            format!("variants {{{}}}", list.join(", "))
+        }
         SemanticClass::Size => "size".to_string(),
         SemanticClass::Counter => "counter".to_string(),
         SemanticClass::Enumeration { values } => {

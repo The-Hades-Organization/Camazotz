@@ -45,9 +45,11 @@ pub(crate) struct Proposal {
     pub field: KeyField,
     pub coverage: f32,
     pub groups: BTreeMap<String, Vec<usize>>,
-    /// Mensagens sem o token ou com valor que não recorre.
+    /// Mensagens sem o token legível.
     pub noise: Vec<usize>,
     pub confidence: f32,
+    /// Quantos valores de ocorrência única viraram grupo (já contados em `groups`).
+    pub single_count: usize,
 }
 
 fn max_distinct(messages: usize) -> usize {
@@ -78,12 +80,6 @@ pub(crate) fn key_value(message: &[u8], field: KeyField) -> Option<&str> {
     }
 }
 
-fn candidate_fields() -> impl Iterator<Item = KeyField> {
-    SEPARATORS
-        .into_iter()
-        .flat_map(|separator| (0..MAX_TOKENS).map(move |index| KeyField { separator, index }))
-}
-
 fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Option<Proposal> {
     let mut by_value: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut missing = Vec::new();
@@ -97,16 +93,17 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
     if (seen as f32) < MIN_COVERAGE * messages.len() as f32 {
         return None;
     }
+    // A chave é escolhida só pelos valores recorrentes; os de ocorrência única entram depois, quando ela já está firme.
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut noise = missing;
+    let mut singles: Vec<(&str, usize)> = Vec::new();
     for (value, members) in by_value {
         if members.len() >= 2 {
             groups.insert(value.to_owned(), members);
         } else {
-            noise.extend(members);
+            singles.extend(members.into_iter().map(|member| (value, member)));
         }
     }
-    let recurring = messages.len() - noise.len();
+    let recurring = messages.len() - missing.len() - singles.len();
     if groups.len() < 2
         || groups.len() > max_distinct(messages.len())
         || (recurring as f32) < MIN_RECURRING * messages.len() as f32
@@ -116,6 +113,11 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
     if tracks_session(&groups, sessions) {
         return None;
     }
+    let single_count = singles.len();
+    for (value, member) in singles {
+        groups.insert(value.to_owned(), vec![member]);
+    }
+    let mut noise = missing;
     noise.sort_unstable();
     Some(Proposal {
         field,
@@ -123,6 +125,7 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
         confidence: (recurring as f32 / messages.len() as f32) * (seen as f32 / messages.len() as f32),
         groups,
         noise,
+        single_count,
     })
 }
 
@@ -146,14 +149,48 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
     if let Some(proposal) = preferred.and_then(|field| evaluate(field, messages, sessions)) {
         return Some(proposal);
     }
-    // O primeiro token válido do cabeçalho, na ordem dos separadores: o tipo vem antes do corpo, e um token do corpo
-    // com poucos valores (um enum dentro do JSON) não pode desbancar o caminho do recurso.
-    candidate_fields().find_map(|field| evaluate(field, messages, sessions))
+    // Vale o primeiro separador que tem algum token válido (o tipo vem antes do corpo, e um token do corpo com poucos
+    // valores não desbanca o caminho do recurso). Dentro dele, o token que mais separa as mensagens: um endereço do
+    // cliente com duas formas (`a.b.c.d:porta` e `::ffff:a.b.c.d:porta`) também tem poucos valores recorrentes, mas
+    // separa menos que o caminho do recurso. Token só de dígitos (tamanho, contador) só vale se não houver outro: ele
+    // tem muitos valores sem nomear nada. Empate fica com o token mais cedo.
+    SEPARATORS.into_iter().find_map(|separator| {
+        let found: Vec<Proposal> = (0..MAX_TOKENS)
+            .filter_map(|index| evaluate(KeyField { separator, index }, messages, sessions))
+            .collect();
+        let named = found.iter().any(|proposal| !is_numeric(proposal));
+        found
+            .into_iter()
+            .filter(|proposal| !named || !is_numeric(proposal))
+            .reduce(|best, other| {
+                if named && other.groups.len() > best.groups.len() {
+                    other
+                } else {
+                    best
+                }
+            })
+    })
 }
 
-/// Confiança de um tipo da chave: a da chave, escalada pelo tamanho do grupo.
+/// Todos os valores do grupo são só dígitos.
+fn is_numeric(proposal: &Proposal) -> bool {
+    proposal
+        .groups
+        .keys()
+        .all(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Fator da confiança de um tipo visto uma vez só: a posição da chave está firme, mas o valor não recorre.
+const SINGLE_OCCURRENCE_FACTOR: f32 = 0.5;
+
+/// Confiança de um tipo da chave: a da chave, escalada pelo tamanho do grupo. Ocorrência única vale menos.
 pub(crate) fn group_confidence(proposal: &Proposal, members: usize) -> f32 {
-    proposal.confidence * confidence_from_count(members)
+    let base = proposal.confidence * confidence_from_count(members);
+    if members == 1 {
+        base * SINGLE_OCCURRENCE_FACTOR
+    } else {
+        base
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +219,32 @@ mod tests {
     }
 
     #[test]
+    fn given_an_address_with_two_forms_when_detecting_then_the_path_with_more_values_is_the_key() {
+        // Um único endereço de sessão com duas formas também recorre, mas o caminho separa mais.
+        let paths = ["/A/1", "/A/2", "/B/1", "/B/2", "/C/1"];
+        let messages: Vec<Vec<u8>> = (0..40)
+            .map(|i| {
+                let endpoint = if i % 2 == 0 {
+                    "::ffff:127.0.0.1:4000"
+                } else {
+                    "127.0.0.1:4000"
+                };
+                format!(
+                    "\x01{i:06}\x00{endpoint}\x00REQ\x00{}\x0000012\x00{{}}\x04",
+                    paths[i % 5]
+                )
+                .into_bytes()
+            })
+            .collect();
+        let sessions = vec![SessionId(0); 40];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.field, KeyField { separator: 0, index: 3 });
+        assert_eq!(proposal.groups.len(), 5);
+    }
+
+    #[test]
     fn given_a_token_that_always_changes_when_detecting_then_no_key_is_found() {
         // Só o identificador de transação varia: nenhum token tem valores recorrentes e em poucos grupos.
         let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, "/Status/Read", 4000)).collect();
@@ -197,6 +260,29 @@ mod tests {
         let sessions: Vec<SessionId> = (0..30).map(|i| SessionId(i / 10)).collect();
 
         assert_eq!(detect(&refs(&messages), &sessions, None), None);
+    }
+
+    #[test]
+    fn given_a_stable_key_when_a_value_occurs_once_then_it_becomes_a_group() {
+        let paths = ["/Status/Read", "/Config/Write", "/Status/Read"];
+        let mut messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, paths[i % 3], 4000)).collect();
+        messages.push(message(30, "/Session/Hello", 4000));
+        let sessions = vec![SessionId(0); 31];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.groups.len(), 3);
+        assert_eq!(proposal.groups["/Session/Hello"], vec![30]);
+        assert_eq!(proposal.single_count, 1);
+        assert!(proposal.noise.is_empty());
+    }
+
+    #[test]
+    fn given_no_stable_key_when_values_occur_once_then_they_do_not_become_groups() {
+        // Só valores únicos: nenhum token recorre, então não há chave e nada vira tipo.
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, &format!("/R/{i}"), 4000)).collect();
+
+        assert_eq!(detect(&refs(&messages), &[SessionId(0); 30], None), None);
     }
 
     #[test]

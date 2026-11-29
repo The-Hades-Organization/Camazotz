@@ -4,12 +4,14 @@
 //! gravada contra si mesmo; o tipo de resposta que não sai idêntico perde os campos dinâmicos e passa a ser repetido
 //! como gravado, com o motivo `plan_did_not_reproduce`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
-use camazotz_spec::{Direction, FallbackReason, FidelityLevel, MessageRole, ResponseFidelity, Spec};
+use camazotz_spec::{
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, Spec,
+};
 
 use crate::dynamic::{
     Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
@@ -67,11 +69,23 @@ struct Exchange {
     response: Vec<u8>,
 }
 
-/// Mensagem que o dispositivo manda sozinho ao abrir a sessão, antes de qualquer pedido.
+/// Mensagem que o dispositivo manda por iniciativa própria, no ponto da conversa em que a gravação a mostra.
 #[derive(Debug, Clone)]
-struct Greeting {
+struct Initiated {
     message_type: usize,
     bytes: Vec<u8>,
+    /// Quantos pedidos a gravação tinha recebido quando a mensagem saiu; ela só sai depois do mesmo número de pedidos.
+    after_requests: usize,
+    /// Tempo gravado entre a mensagem anterior da conversa e esta.
+    delay: Duration,
+    basis: InitiativeBasis,
+}
+
+/// Mensagem enviada sem pedido, com o motivo que o log registra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unprompted {
+    pub response: Response,
+    pub basis: InitiativeBasis,
 }
 
 /// Resultado de procurar o fim de uma mensagem no início de um buffer.
@@ -107,6 +121,25 @@ pub struct Reply {
 #[derive(Debug, Clone)]
 pub struct SessionState {
     emitted: Vec<u64>,
+    /// Índices de `Plan::initiated` que ainda não saíram, na ordem gravada.
+    pending: VecDeque<usize>,
+    requests_received: usize,
+    /// Instante a partir do qual o atraso gravado da próxima mensagem espontânea conta.
+    armed_at: Option<Instant>,
+    unknown_requests: u64,
+    sent_unprompted: u64,
+}
+
+impl SessionState {
+    /// Pedidos que o simulador não soube responder nesta sessão (sem gravação correspondente).
+    pub fn unknown_requests(&self) -> u64 {
+        self.unknown_requests
+    }
+
+    /// Mensagens enviadas por iniciativa própria nesta sessão.
+    pub fn sent_unprompted(&self) -> u64 {
+        self.sent_unprompted
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -114,7 +147,7 @@ pub struct Plan {
     spec: Spec,
     types: Vec<TypePlan>,
     exchanges: Vec<Exchange>,
-    greetings: Vec<Greeting>,
+    initiated: Vec<Initiated>,
     now: Now,
 }
 
@@ -156,15 +189,15 @@ impl Plan {
             })
             .collect();
 
-        let (exchanges, greetings) = pair_up(&spec, recording, &classified);
-        if exchanges.is_empty() && greetings.is_empty() {
+        let (exchanges, initiated) = pair_up(&spec, recording, &classified);
+        if exchanges.is_empty() && initiated.is_empty() {
             return Err(SimError::NothingToReplay);
         }
         let mut plan = Self {
             spec,
             types,
             exchanges,
-            greetings,
+            initiated,
             now: Now(Arc::new(SystemTime::now)),
         };
         plan.check_framing();
@@ -195,15 +228,60 @@ impl Plan {
     pub fn new_session(&self) -> SessionState {
         SessionState {
             emitted: vec![0; self.types.len()],
+            pending: (0..self.initiated.len()).collect(),
+            requests_received: 0,
+            armed_at: None,
+            unknown_requests: 0,
+            sent_unprompted: 0,
         }
     }
 
-    /// Mensagens que o dispositivo manda ao abrir a sessão, na ordem gravada.
-    pub fn opening(&self, state: &mut SessionState) -> Vec<Response> {
-        self.greetings
-            .iter()
-            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes, None))
-            .collect()
+    /// Começa a contar o ritmo gravado: chamar quando a conexão está de pé (disca ou aceita).
+    pub fn begin(&self, state: &mut SessionState, now: Instant) {
+        state.armed_at = Some(now);
+    }
+
+    /// Registra que um pedido chegou: libera as mensagens espontâneas gravadas depois dele.
+    pub fn note_request(&self, state: &mut SessionState, now: Instant) {
+        state.requests_received += 1;
+        if self
+            .head(state)
+            .is_some_and(|head| head.after_requests == state.requests_received)
+        {
+            state.armed_at = Some(now);
+        }
+    }
+
+    fn head(&self, state: &SessionState) -> Option<&Initiated> {
+        state.pending.front().map(|index| &self.initiated[*index])
+    }
+
+    /// Quando a próxima mensagem espontânea fica devida; `None` se não há mais nenhuma ou ela espera um pedido.
+    pub fn next_initiative_at(&self, state: &SessionState) -> Option<Instant> {
+        let head = self.head(state)?;
+        if head.after_requests > state.requests_received {
+            return None;
+        }
+        state.armed_at.map(|armed| armed + head.delay)
+    }
+
+    /// As mensagens espontâneas já devidas em `now`, na ordem gravada. O ritmo seguinte conta a partir do instante
+    /// em que cada uma estava devida, para uma mensagem periódica não derivar com o tempo de envio.
+    pub fn due_initiatives(&self, state: &mut SessionState, now: Instant) -> Vec<Unprompted> {
+        let mut due = Vec::new();
+        while let Some(at) = self.next_initiative_at(state)
+            && at <= now
+            && let Some(index) = state.pending.pop_front()
+        {
+            let item = &self.initiated[index];
+            state.armed_at = Some(at);
+            state.sent_unprompted += 1;
+            due.push(Unprompted {
+                response: self.render(state, item.message_type, &item.bytes, None),
+                basis: item.basis,
+            });
+        }
+        due
     }
 
     /// Casa a mensagem recebida com um tipo e um pedido gravado e produz a resposta gravada correspondente.
@@ -212,6 +290,9 @@ impl Plan {
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
         let exchange = kind.and_then(|index| self.find_exchange(index, request));
+        if exchange.is_none() {
+            state.unknown_requests += 1;
+        }
         Reply {
             request_type,
             response: exchange
@@ -230,14 +311,29 @@ impl Plan {
             .find(|exchange| exchange.request == request)
             .or_else(|| {
                 let ty = &self.spec.messages[kind];
-                let wanted = without_dynamic(&ty.resolved(request)?, request);
+                let echoed = self.echoed_request_fields(&ty.id);
+                let wanted = without_dynamic(&ty.resolved(request)?, request, &echoed);
                 self.exchanges.iter().find(|exchange| {
                     exchange.request_type == kind
                         && ty
                             .resolved(&exchange.request)
-                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request) == wanted)
+                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request, &echoed) == wanted)
                 })
             })
+    }
+
+    /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
+    fn echoed_request_fields(&self, request_id: &str) -> Vec<usize> {
+        self.spec
+            .messages
+            .iter()
+            .filter(|message| message.responds_to.as_deref() == Some(request_id))
+            .flat_map(|message| &message.fields)
+            .filter_map(|field| match field.rule {
+                Some(FieldRule::Echo(echo)) => Some(echo.request_field),
+                _ => None,
+            })
+            .collect()
     }
 
     /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois
@@ -384,10 +480,10 @@ impl Plan {
     fn check_reproduction(&mut self) {
         let mut state = self.new_session();
         let mut failing = BTreeSet::new();
-        for greeting in &self.greetings {
-            let rendered = self.render(&mut state, greeting.message_type, &greeting.bytes, None);
-            if !self.reproduces(greeting.message_type, &rendered.bytes, &greeting.bytes) {
-                failing.insert(greeting.message_type);
+        for item in &self.initiated {
+            let rendered = self.render(&mut state, item.message_type, &item.bytes, None);
+            if !self.reproduces(item.message_type, &rendered.bytes, &item.bytes) {
+                failing.insert(item.message_type);
             }
         }
         for exchange in &self.exchanges {
@@ -420,45 +516,80 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
     }
 }
 
-/// Separa a gravação em pares pedido/resposta e na abertura (mensagens do dispositivo antes do primeiro pedido).
-/// Só a primeira mensagem do dispositivo depois de um pedido conta como resposta; mensagens espontâneas no meio da
-/// sessão são do N4 e ficam de fora.
-fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> (Vec<Exchange>, Vec<Greeting>) {
+/// Separa a gravação em pares pedido/resposta e nas mensagens que o dispositivo manda por iniciativa. Só os tipos
+/// marcados com `initiative` na especificação saem sozinhos; qualquer outra mensagem do dispositivo só existe como
+/// resposta. Só a primeira mensagem do dispositivo depois de um pedido conta como resposta, e um tipo de iniciativa
+/// nunca é tomado como resposta.
+fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> (Vec<Exchange>, Vec<Initiated>) {
     let messages = recording.messages();
     let mut exchanges = Vec::new();
-    let mut greetings = Vec::new();
-    let mut seen_request = false;
+    let mut initiated = Vec::new();
+    let mut requests = 0;
+    // Pedidos ainda sem resposta, na ordem em que chegaram: o servidor pode mandar vários em rajada antes da primeira
+    // resposta, e cada resposta fecha o pedido mais antigo do tipo a que ela responde.
+    let mut pending: Vec<(usize, usize)> = Vec::new();
+    // Só há rajada comprovada quando duas respostas seguem coladas, sem pedido no meio; sem isso a resposta é a
+    // mensagem logo após o pedido, e um pedido sem resposta não pode roubar a resposta de outro.
+    let burst = messages.windows(2).zip(classified.windows(2)).any(|(pair, kinds)| {
+        pair.iter().zip(kinds).all(|(m, k)| {
+            m.direction == Direction::DeviceToClient
+                && k.is_some_and(|k| {
+                    spec.messages[k].role == MessageRole::Response && spec.messages[k].initiative.is_none()
+                })
+        })
+    });
     for (index, (message, kind)) in messages.iter().zip(classified).enumerate() {
         let Some(kind) = *kind else { continue };
         let ty = &spec.messages[kind];
         match (message.direction, ty.role) {
-            (Direction::DeviceToClient, _) if !seen_request => greetings.push(Greeting {
-                message_type: kind,
-                bytes: message.bytes.clone(),
-            }),
-            (Direction::ClientToDevice, MessageRole::Request) => {
-                seen_request = true;
-                let answer = messages
-                    .get(index + 1)
-                    .zip(classified.get(index + 1).copied().flatten());
-                if let Some((reply, reply_kind)) = answer
-                    && reply.direction == Direction::DeviceToClient
-                    && spec.messages[reply_kind].role == MessageRole::Response
-                    && spec.messages[reply_kind]
-                        .responds_to
+            (Direction::DeviceToClient, MessageRole::Response) if ty.initiative.is_none() => {
+                let matches = |&(_, request_kind): &(usize, usize)| {
+                    ty.responds_to
                         .as_ref()
-                        .is_none_or(|target| *target == ty.id)
-                {
+                        .is_none_or(|target| *target == spec.messages[request_kind].id)
+                };
+                let position = if burst {
+                    pending.iter().position(matches)
+                } else {
+                    // Sem rajada: só vale o pedido imediatamente anterior; os demais pendentes são descartados.
+                    let last = pending
+                        .len()
+                        .checked_sub(1)
+                        .filter(|&i| pending[i].0 + 1 == index && matches(&pending[i]));
+                    let keep = last.map(|i| pending[i]);
+                    pending.clear();
+                    keep.map(|entry| {
+                        pending.push(entry);
+                        0
+                    })
+                };
+                if let Some(position) = position {
+                    let (request_index, request_kind) = pending.remove(position);
                     exchanges.push(Exchange {
-                        request_type: kind,
-                        request: message.bytes.clone(),
-                        response_type: reply_kind,
-                        response: reply.bytes.clone(),
+                        request_type: request_kind,
+                        request: messages[request_index].bytes.clone(),
+                        response_type: kind,
+                        response: message.bytes.clone(),
                     });
                 }
+            }
+            (Direction::DeviceToClient, _) => {
+                if let Some(initiative) = &ty.initiative {
+                    initiated.push(Initiated {
+                        message_type: kind,
+                        bytes: message.bytes.clone(),
+                        after_requests: requests,
+                        delay: recording.delay_before(index),
+                        basis: initiative.basis,
+                    });
+                }
+            }
+            (Direction::ClientToDevice, MessageRole::Request) => {
+                requests += 1;
+                pending.push((index, kind));
             }
             _ => {}
         }
     }
-    (exchanges, greetings)
+    (exchanges, initiated)
 }

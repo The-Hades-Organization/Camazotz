@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::FieldRule;
-use crate::message::{MessageRole, MessageType};
+use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
@@ -101,6 +101,11 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
                 "`{id}` has a fallback reason at a level other than replay"
             )));
         }
+    }
+    if message.initiative.is_some() && message.direction != Direction::DeviceToClient {
+        return Err(invalid(format!(
+            "`{id}` has an initiative but is not sent by the device"
+        )));
     }
     for field in &message.fields {
         let name = &field.name;

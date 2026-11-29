@@ -12,8 +12,9 @@ use camazotz_spec::{SemanticClass, TimestampFormat, TimestampRule};
 use crate::detect::{Candidate, DetectedRule, FieldSamples};
 use crate::framing::confidence_from_count;
 
-/// Mínimo de amostras: um texto com cara de data numa mensagem só pode ser acaso.
-const MIN_SAMPLES: usize = 2;
+/// Mínimo de amostras: a forma (data `dd/mm/aaaa`, hora `hh:mm:ss`, ISO 8601, com números em faixa) já basta; um tipo
+/// visto uma vez não traz variação, e o simulador precisa do relógio atual, não do gravado.
+const MIN_SAMPLES: usize = 1;
 
 fn digits(bytes: &[u8]) -> Option<u32> {
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
@@ -198,8 +199,20 @@ mod tests {
     }
 
     #[test]
-    fn given_a_single_message_when_detecting_then_the_field_is_not_a_timestamp() {
-        assert!(detect_texts(&["01/03/2025"]).is_none());
+    fn given_a_single_message_with_an_unambiguous_format_when_detecting_then_the_field_is_a_timestamp() {
+        assert_eq!(format(detect_texts(&["01/03/2025"])), TimestampFormat::DateDmy);
+        assert_eq!(format(detect_texts(&["08:15:00"])), TimestampFormat::TimeHms);
+        assert_eq!(
+            format(detect_texts(&["2025-03-01T12:30:45Z"])),
+            TimestampFormat::Iso8601
+        );
+    }
+
+    #[test]
+    fn given_a_single_message_with_text_that_only_resembles_a_time_when_detecting_then_it_is_not_a_timestamp() {
+        for value in ["12:30", "08:61:00", "1/3/25", "0001020304"] {
+            assert!(detect_texts(&[value]).is_none(), "{value}");
+        }
     }
 
     #[test]

@@ -8,8 +8,9 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | MQTT | Binary, variable-length length field, session state | 262 | [`mqtt/`](mqtt/NOTES.md) |
 | Modbus/TCP | Binary, fixed header, function codes (opcodes), echoed transaction id | 300 | [`modbus/`](modbus/NOTES.md) |
 | textrpc (synthetic) | Text/hybrid, `0x00`-separated header, decimal ASCII length, path as type, ephemeral client port, device dials the server | 316 | [`textrpc/`](textrpc/NOTES.md) |
+| textrpc-real (synthetic) | `textrpc` with real-traffic irregularities: extra response token, variable-width header fields, bodies up to ~10 KB split across relay read blocks, a handshake with a layout of its own, a transaction id glued to the next token, a single-session file | 360 | [`textrpc-real/`](textrpc-real/NOTES.md) |
 
-Each folder holds `capture.pcap`, `truth.json` (the true fields of each message, with byte offsets; `textrpc` also records the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
+Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead), `truth.json` (the true fields of each message, with byte offsets; `textrpc` and `textrpc-real` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
 Regenerate everything, or check the files on disk against the truth:
 
@@ -20,7 +21,7 @@ python3 corpus/scripts/generate.py --check
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc` is a fictitious format invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc` and `textrpc-real` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.

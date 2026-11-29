@@ -66,6 +66,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
 | `fidelity` | object, optional | Level and fallback reason of the simulator's answer to this type. Only on responses |
+| `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
 
 ## Field
@@ -87,6 +88,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Extra keys | Meaning |
 |---|---|---|
 | `constant` | `value`: hex string | Same bytes in every message of the type |
+| `variants` | `values`: array of hex strings | Delimited token seen in a few forms in the type, the empty one among them (an optional parameter present in most messages and empty in others). Each value is a hex string, `""` for the empty token. Additive: a reader that does not know it can treat the field as `unknown` |
 | `size` | none | Length of the message or of a part of it |
 | `counter` | none | Grows with each message |
 | `enumeration` | `values`: array of integers | Small closed set of observed values |
@@ -98,7 +100,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 
 ### Variable-width fields
 
-Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. The field never has zero width.
+Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. In the file the field always has `width` of at least 1; in a message where the token is empty (two delimiters in a row) the walk gives it width 0, and the simulator accepts that.
 
 ### Field rule
 
@@ -126,6 +128,7 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 
 - two message types share an `id`;
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
+- `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a field has width 0 or an `offset + width` that overflows;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

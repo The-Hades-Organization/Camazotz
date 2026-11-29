@@ -1,12 +1,79 @@
 //! Montagem da especificação a partir do encadeamento enquadramento, tipos, campos e detectores.
 
-use camazotz_spec::{Confidence, Protocol, SemanticClass, Spec, SpecError};
+use std::collections::{BTreeMap, BTreeSet};
+
+use camazotz_capture::Direction;
+use camazotz_spec::{Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError};
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
-use crate::message_types::{TypeAnalysis, infer_types};
+use crate::message_types::{InferredType, TypeAnalysis, infer_types};
+
+/// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
+const MIN_UNSOLICITED_OCCURRENCES: usize = 2;
+
+/// O tipo só é iniciativa se ao menos 1 em cada `MIN_UNSOLICITED_RATIO` mensagens dele está sem pedido pendente
+/// (metade); abaixo disso ele é resposta, e as sobras são ruído.
+const MIN_UNSOLICITED_RATIO: usize = 2;
+
+/// Iniciativa de cada tipo de resposta do dispositivo, quando a captura mostra evidência: o tipo aparece sem pedido
+/// pendente (nenhum pareamento o liga a um pedido) em mais de uma ocasião, ou é a primeira mensagem do dispositivo
+/// na sessão e nenhum pedido a precede. A evidência são os índices das mensagens sem pedido.
+fn initiatives(types: &TypeAnalysis) -> BTreeMap<&str, Initiative> {
+    let answered: BTreeSet<usize> = types
+        .types
+        .iter()
+        .filter_map(|kind| kind.responds_to.as_ref())
+        .flat_map(|pairing| pairing.pairs.iter().map(|(_, response)| *response))
+        .collect();
+    let mut first_of_session: BTreeMap<_, usize> = BTreeMap::new();
+    for (index, message) in types.messages.iter().enumerate() {
+        if message.direction == Direction::FromDevice {
+            first_of_session.entry(message.session).or_insert(index);
+        }
+    }
+    let first_messages: BTreeSet<usize> = first_of_session.into_values().collect();
+
+    let mut found = BTreeMap::new();
+    for kind in &types.types {
+        if kind.role != MessageRole::Response || kind.direction != Direction::FromDevice {
+            continue;
+        }
+        if let Some(initiative) = initiative_of(kind, &answered, &first_messages) {
+            found.insert(kind.id.as_str(), initiative);
+        }
+    }
+    found
+}
+
+fn initiative_of(
+    kind: &InferredType,
+    answered: &BTreeSet<usize>,
+    first_messages: &BTreeSet<usize>,
+) -> Option<Initiative> {
+    let unsolicited: Vec<usize> = kind
+        .messages
+        .iter()
+        .copied()
+        .filter(|message| !answered.contains(message))
+        .collect();
+    if unsolicited.len() * MIN_UNSOLICITED_RATIO < kind.messages.len() {
+        return None;
+    }
+    let basis = if unsolicited.len() >= MIN_UNSOLICITED_OCCURRENCES {
+        InitiativeBasis::UnsolicitedRepeated
+    } else if unsolicited.iter().any(|message| first_messages.contains(message)) {
+        InitiativeBasis::FirstOfSession
+    } else {
+        return None;
+    };
+    Some(Initiative {
+        basis,
+        evidence: unsolicited,
+    })
+}
 
 /// Monta a especificação: tipos de mensagem com opcode, sentido e pareamento, e os campos de cada um com a classe
 /// semântica, a confiança e as mensagens de evidência. Campo que nenhum detector explicou fica `unknown`, com a
@@ -21,8 +88,10 @@ pub fn build_spec(
     detections: &DetectionAnalysis,
 ) -> Result<Spec, SpecError> {
     let mut spec = Spec::new(protocol);
+    let initiatives = initiatives(types);
     for kind in &types.types {
         let mut message = kind.to_message_type();
+        message.initiative = initiatives.get(kind.id.as_str()).cloned();
         let analysed = fields.types.iter().find(|candidate| candidate.type_id == kind.id);
         let detected = detections.types.iter().find(|candidate| candidate.type_id == kind.id);
         if let Some(analysed) = analysed {
@@ -43,8 +112,110 @@ pub fn build_spec(
         }
         spec.messages.push(message);
     }
+    inherit_single_occurrence_classes(&mut spec, types, fields)?;
     spec.validate()?;
     Ok(spec)
+}
+
+/// Fator da confiança de um campo herdado ou constante de um tipo com uma mensagem só.
+const SINGLE_SAMPLE_FACTOR: f32 = 0.5;
+
+/// Classes que mudam de mensagem para mensagem: uma amostra não as explica, mas o cabeçalho comum sim.
+fn is_dynamic(class: &SemanticClass) -> bool {
+    matches!(
+        class,
+        SemanticClass::Echo
+            | SemanticClass::Timestamp
+            | SemanticClass::Volatile
+            | SemanticClass::Size
+            | SemanticClass::Counter
+    )
+}
+
+/// Tipo irmão que empresta as classes: mesmo sentido e mesma chave, com mais de uma mensagem. Entre os de texto vence o
+/// de mesmo número de tokens (mesmo layout), depois o que tem mais mensagens; os de fora de texto precisam do mesmo
+/// número de campos (cabeçalho comum).
+fn donor_of(spec: &Spec, types: &TypeAnalysis, fields: &FieldAnalysis, index: usize) -> Option<usize> {
+    let own = &types.types[index];
+    let key = own.type_key.as_ref()?;
+    let own_fields = &fields.types[index];
+    types
+        .types
+        .iter()
+        .enumerate()
+        .filter(|(other, kind)| {
+            *other != index
+                && kind.direction == own.direction
+                && kind.messages.len() >= 2
+                && kind
+                    .type_key
+                    .as_ref()
+                    .is_some_and(|other_key| (other_key.index, other_key.separator) == (key.index, key.separator))
+                && ((own_fields.is_text() && fields.types[*other].is_text())
+                    || spec.messages[*other].fields.len() == spec.messages[index].fields.len())
+        })
+        .max_by_key(|(other, kind)| {
+            (
+                fields.types[*other].raw_tokens() == own_fields.raw_tokens(),
+                kind.messages.len(),
+            )
+        })
+        .map(|(other, _)| other)
+}
+
+/// O campo do doador que está na mesma posição que o campo `position` do tipo: pelo token (do começo até a chave, do
+/// fim depois dela) nos tipos de texto, e pela posição nos demais.
+fn donor_field_of(
+    fields: &FieldAnalysis,
+    index: usize,
+    donor: usize,
+    key_token: usize,
+    position: usize,
+) -> Option<usize> {
+    let (own, other) = (&fields.types[index], &fields.types[donor]);
+    if !own.is_text() || !other.is_text() {
+        return Some(position);
+    }
+    let anchor = own.token_anchor(position, key_token)?;
+    (0..other.fields.len()).find(|candidate| other.token_anchor(*candidate, key_token) == Some(anchor))
+}
+
+/// Tipo visto uma vez não dá amostra para inferir regra: os campos dinâmicos herdam a classe da mesma posição nos
+/// tipos com a mesma chave, e o resto fica constante, com confiança baixa. Em texto a posição é a do token em relação
+/// à chave, e não o número de campos: o tipo visto uma vez pode ter outro layout que os irmãos (um token opcional a
+/// menos).
+fn inherit_single_occurrence_classes(
+    spec: &mut Spec,
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+) -> Result<(), SpecError> {
+    for (index, kind) in types.types.iter().enumerate() {
+        let Some(key) = kind.type_key.as_ref().filter(|_| kind.messages.len() == 1) else {
+            continue;
+        };
+        let donor = donor_of(spec, types, fields, index);
+        let donor_message = donor.map(|donor| spec.messages[donor].clone());
+        for position in 0..spec.messages[index].fields.len() {
+            let inherited = donor.zip(donor_message.as_ref()).and_then(|(donor, message)| {
+                let matched = donor_field_of(fields, index, donor, key.index, position)?;
+                message.fields.get(matched).filter(|field| is_dynamic(&field.semantics))
+            });
+            let field = &mut spec.messages[index].fields[position];
+            // Um campo já classificado por forma (timestamp, endpoint) com uma amostra só não troca de classe.
+            let by_shape = matches!(field.semantics, SemanticClass::Timestamp | SemanticClass::Volatile);
+            let confidence = match inherited.filter(|_| !by_shape) {
+                Some(donor_field) => {
+                    field.semantics = donor_field.semantics.clone();
+                    field.rule = donor_field.rule;
+                    field.evidence = kind.messages.clone();
+                    donor_field.confidence.get() * f64::from(SINGLE_SAMPLE_FACTOR)
+                }
+                None => field.confidence.get().min(f64::from(SINGLE_SAMPLE_FACTOR)),
+            };
+            field.confidence = Confidence::new(confidence.clamp(0.0, 1.0)).map_err(SpecError::Invalid)?;
+        }
+    }
+    Ok(())
 }
 
 /// O encadeamento inteiro sobre os fluxos de uma captura: enquadramento, tipos, campos, detectores e montagem.

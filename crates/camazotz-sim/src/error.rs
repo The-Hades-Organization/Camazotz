@@ -25,7 +25,7 @@ impl fmt::Display for SimError {
             Self::InvalidRecording(reason) => write!(f, "invalid recording: {reason}"),
             Self::NothingToReplay => write!(
                 f,
-                "the recording has no request/response pair or opening message to replay"
+                "the recording has no request/response pair or device-initiated message to replay"
             ),
             Self::MessageTooLarge { limit } => {
                 write!(f, "peer sent more than {limit} bytes without completing a message")

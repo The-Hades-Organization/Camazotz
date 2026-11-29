@@ -55,6 +55,7 @@ fn response_type(id: &str, kind: u8, tail: [Field; 2]) -> MessageType {
         role: MessageRole::Response,
         responds_to: Some(format!("{id}-request")),
         fidelity: None,
+        initiative: None,
         fields: vec![
             field("magic", 0, constant(0xCA)),
             field(
@@ -81,6 +82,7 @@ fn request_type(id: &str, op: u8) -> MessageType {
         role: MessageRole::Request,
         responds_to: None,
         fidelity: None,
+        initiative: None,
         fields: vec![
             field("magic", 0, constant(0xAC)),
             field(
