@@ -129,10 +129,14 @@ impl LiveConfig {
             return Err(LiveError::Invalid("the interface name is empty".into()));
         }
         if !(1..=MAX_SNAPLEN).contains(&self.snaplen) {
-            return Err(LiveError::Invalid(format!("snaplen must be between 1 and {MAX_SNAPLEN}")));
+            return Err(LiveError::Invalid(format!(
+                "snaplen must be between 1 and {MAX_SNAPLEN}"
+            )));
         }
         if self.filter.as_deref().is_some_and(|f| f.len() > MAX_FILTER_LEN) {
-            return Err(LiveError::Invalid(format!("the filter is longer than {MAX_FILTER_LEN} bytes")));
+            return Err(LiveError::Invalid(format!(
+                "the filter is longer than {MAX_FILTER_LEN} bytes"
+            )));
         }
         Ok(())
     }
@@ -223,7 +227,9 @@ pub fn capture_live<W: Write>(config: &LiveConfig, out: W, stop: &AtomicBool) ->
         .open()
         .map_err(|e| LiveError::Open(e.to_string()))?;
     if let Some(filter) = &config.filter {
-        capture.filter(filter, true).map_err(|e| LiveError::Filter(e.to_string()))?;
+        capture
+            .filter(filter, true)
+            .map_err(|e| LiveError::Filter(e.to_string()))?;
     }
     let link_type = LinkType::from_code(u32::try_from(capture.get_datalink().0).unwrap_or(0));
     let mut writer = PcapngWriter::new(out, link_type, config.snaplen)?;

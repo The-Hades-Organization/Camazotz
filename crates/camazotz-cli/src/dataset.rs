@@ -13,8 +13,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use camazotz_capture::{
-    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, SessionId, Stats,
-    Transport,
+    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, SessionId, Stats, Transport,
 };
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
 use camazotz_sim::{RecordedMessage, Recording};

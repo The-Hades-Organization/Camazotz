@@ -21,8 +21,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
-use super::recording::{Entry, Mark, check_action, MAX_ACTION};
 use super::Clock;
+use super::recording::{Entry, MAX_ACTION, Mark, check_action};
 
 /// Prazo para o cliente do canal mandar a linha e receber a resposta.
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);

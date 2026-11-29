@@ -129,7 +129,10 @@ fn validate_actions(actions: &[MessageActions], ids: &HashSet<&str>) -> Result<(
             return Err(invalid(format!("actions repeat the message type `{}`", entry.message)));
         }
         if entry.actions.is_empty() || entry.actions.iter().any(String::is_empty) {
-            return Err(invalid(format!("actions of `{}` must be non-empty names", entry.message)));
+            return Err(invalid(format!(
+                "actions of `{}` must be non-empty names",
+                entry.message
+            )));
         }
     }
     Ok(())

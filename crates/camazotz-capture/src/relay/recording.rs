@@ -185,7 +185,13 @@ impl<W: Write> RecordingWriter<W> {
         }
     }
 
-    fn write_raw(&mut self, session: u64, timestamp_ns: u64, direction: u8, payload: &[u8]) -> Result<(), RecordingError> {
+    fn write_raw(
+        &mut self,
+        session: u64,
+        timestamp_ns: u64,
+        direction: u8,
+        payload: &[u8],
+    ) -> Result<(), RecordingError> {
         let len = payload.len();
         if len > MAX_PAYLOAD {
             return Err(RecordingError::PayloadTooLarge(len));
