@@ -11,7 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
-use crate::hexview::{class_color, class_letter, field_views, legend};
+use crate::hexview::{class_color, class_letter, field_views, legend, node_classes};
 use crate::state::{Key, Mode, Outcome, ReviewState};
 
 const ROW: usize = 16;
@@ -54,6 +54,9 @@ pub fn draw(frame: &mut Frame, state: &ReviewState) {
 
     let bytes = message.map_or(&[][..], |m| m.bytes.as_slice());
     let views = ty.map(|ty| field_views(ty, bytes)).unwrap_or_default();
+    let overlay = ty
+        .map(|ty| node_classes(&state.spec.structures, ty, bytes))
+        .unwrap_or_default();
     let mut owner = vec![None; bytes.len()];
     for view in &views {
         for slot in owner.iter_mut().take(view.end).skip(view.start) {
@@ -65,9 +68,12 @@ pub fn draw(frame: &mut Frame, state: &ReviewState) {
         let mut spans = vec![Span::raw(format!("{:04x}  ", row * ROW))];
         for (column, byte) in chunk.iter().enumerate() {
             let field = owner[row * ROW + column];
-            let mut style = field
-                .map(|index| Style::new().fg(color_of(views[index].class)))
-                .unwrap_or_default();
+            let class = overlay
+                .get(row * ROW + column)
+                .copied()
+                .flatten()
+                .or(field.map(|index| views[index].class));
+            let mut style = class.map(|class| Style::new().fg(color_of(class))).unwrap_or_default();
             if field.is_some() && field == Some(state.field) {
                 style = style.add_modifier(Modifier::REVERSED);
             }

@@ -211,6 +211,67 @@ pub fn read_leaf(tag: TagForm, length: LengthForm, region: &[u8], path: &str) ->
     None
 }
 
+/// Um bloco lido de uma região: o caminho (sem `[]`), os bytes de tag e comprimento e os bytes do valor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockSpan {
+    pub path: String,
+    pub header: std::ops::Range<usize>,
+    pub value: std::ops::Range<usize>,
+}
+
+/// Percorre todos os blocos de uma região, descendo só nos que `descend` aceita (pelo caminho sem `[]`). Para ao
+/// primeiro bloco que não fecha; devolve o que leu até ali, com deslocamentos contados do início da região.
+pub fn walk_blocks(tag: TagForm, length: LengthForm, region: &[u8], descend: &dyn Fn(&str) -> bool) -> Vec<BlockSpan> {
+    let mut out = Vec::new();
+    walk_level(tag, length, region, 0..region.len(), "", descend, 0, &mut out);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_level(
+    tag: TagForm,
+    length: LengthForm,
+    region: &[u8],
+    span: std::ops::Range<usize>,
+    prefix: &str,
+    descend: &dyn Fn(&str) -> bool,
+    depth: usize,
+    out: &mut Vec<BlockSpan>,
+) {
+    let mut at = span.start;
+    while at < span.end && depth < MAX_STRUCTURE_DEPTH {
+        let level = &region[..span.end];
+        let tag_width = match tag {
+            TagForm::Fixed { width, .. } => width,
+            TagForm::Base128 => match level[at..].iter().position(|byte| *byte < 0x80) {
+                Some(position) => position + 1,
+                None => return,
+            },
+        };
+        let Some(tag_bytes) = level.get(at..at + tag_width) else {
+            return;
+        };
+        let Some((length_width, size)) = read_length_form(length, level, at + tag_width) else {
+            return;
+        };
+        let start = at + tag_width + length_width;
+        let Some(end) = start.checked_add(size).filter(|end| *end <= span.end) else {
+            return;
+        };
+        let hex: String = tag_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let path = format!("{prefix}/{hex}");
+        out.push(BlockSpan {
+            path: path.clone(),
+            header: at..start,
+            value: start..end,
+        });
+        if descend(&path) {
+            walk_level(tag, length, region, start..end, &path, descend, depth + 1, out);
+        }
+        at = end;
+    }
+}
+
 fn read_length_form(form: LengthForm, bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     let big = |field: &[u8], little: bool| {
         let mut ordered = field.to_vec();
@@ -406,6 +467,17 @@ mod tests {
             Some(b"abc".to_vec())
         );
         assert_eq!(read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/05"), None);
+    }
+
+    #[test]
+    fn given_nested_blocks_when_walking_then_each_block_has_header_and_value_spans() {
+        let region = [0x30, 0x07, 0x02, 0x01, 0x07, 0x04, 0x00, 0x04, 0x00];
+        let spans = walk_blocks(SHORT_LONG.0, SHORT_LONG.1, &region, &|path| path == "/30");
+        let paths: Vec<&str> = spans.iter().map(|span| span.path.as_str()).collect();
+        assert_eq!(paths, ["/30", "/30/02", "/30/04", "/30/04"]);
+        assert_eq!(spans[0].header, 0..2);
+        assert_eq!(spans[1].value, 4..5);
+        assert_eq!(walk_blocks(SHORT_LONG.0, SHORT_LONG.1, &region, &|_| false).len(), 1);
     }
 
     #[test]
