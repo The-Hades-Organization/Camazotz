@@ -103,6 +103,7 @@ dependencies = [
  "camazotz-capture",
  "camazotz-emit",
  "camazotz-infer",
+ "camazotz-review",
  "camazotz-sim",
  "camazotz-spec",
  "clap",
