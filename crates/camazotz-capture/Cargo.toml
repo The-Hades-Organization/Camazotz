@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+tokio.workspace = true
 memmap2.workspace = true
 
 [lints]
