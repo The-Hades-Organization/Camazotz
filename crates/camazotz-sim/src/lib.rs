@@ -35,6 +35,6 @@ pub use diff_compare::{Divergence, DivergenceKind, Warning};
 pub use diff_link::{Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, Reply, Response, SessionState};
+pub use plan::{Frame, Plan, Reply as PlanReply, Response, SessionState};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};

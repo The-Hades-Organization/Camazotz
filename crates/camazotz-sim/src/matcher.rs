@@ -98,6 +98,7 @@ mod tests {
             semantics: SemanticClass::Constant { value: value.to_vec() },
             confidence: Confidence::new(1.0).unwrap(),
             evidence: Vec::new(),
+            rule: None,
         }
     }
 

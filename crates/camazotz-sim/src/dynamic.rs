@@ -122,6 +122,7 @@ mod tests {
             semantics,
             confidence: Confidence::new(0.9).unwrap(),
             evidence: Vec::new(),
+            rule: None,
         }
     }
 
