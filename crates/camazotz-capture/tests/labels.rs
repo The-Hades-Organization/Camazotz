@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -65,7 +65,7 @@ async fn echo_server() -> SocketAddr {
     addr
 }
 
-async fn wait_for_socket(path: &PathBuf) {
+async fn wait_for_socket(path: &Path) {
     for _ in 0..200 {
         if path.exists() {
             return;

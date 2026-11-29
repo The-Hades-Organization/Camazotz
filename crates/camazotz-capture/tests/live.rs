@@ -2,7 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use camazotz_capture::{Capture, LIVE_ENABLED, LinkType, LiveConfig, LiveError, PcapngWriter, capture_live};
+use camazotz_capture::{Capture, LinkType, LiveConfig, LiveError, PcapngWriter, capture_live};
 
 /// Quadro mínimo sem significado de protocolo: o escritor não o interpreta.
 const FRAME: [u8; 6] = [1, 2, 3, 4, 5, 6];
@@ -56,7 +56,6 @@ fn given_a_zero_snaplen_when_validated_then_it_is_invalid() {
 #[cfg(not(feature = "live"))]
 #[test]
 fn given_the_feature_is_off_when_capturing_then_the_error_says_it_is_disabled() {
-    assert!(!LIVE_ENABLED);
     let stop = AtomicBool::new(true);
     let result = capture_live(&LiveConfig::new("lo"), Vec::new(), &stop);
     assert!(matches!(result, Err(LiveError::FeatureDisabled)));
@@ -66,7 +65,6 @@ fn given_the_feature_is_off_when_capturing_then_the_error_says_it_is_disabled() 
 #[test]
 #[ignore = "needs libpcap and the privilege to open a network interface"]
 fn given_the_loopback_interface_when_capturing_for_a_moment_then_a_valid_pcapng_comes_back() {
-    assert!(LIVE_ENABLED);
     let mut config = LiveConfig::new("lo");
     config.max_duration = Some(std::time::Duration::from_millis(300));
     let stop = AtomicBool::new(false);
