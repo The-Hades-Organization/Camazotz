@@ -593,10 +593,54 @@ impl Plan {
     /// atribui o seu); como o checksum cobre esses bytes, ele é conferido pela regra em vez de comparado.
     fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
         match &self.types[kind].json {
-            // Os caminhos dinâmicos do corpo JSON mudam de valor e de largura: compara sem eles.
-            Some(json) => self.reproduces_flat(kind, &json.neutralize(generated), &json.neutralize(recorded)),
+            // Os caminhos dinâmicos do corpo JSON mudam de valor e de largura: compara sem eles. O checksum, porém,
+            // cobre os bytes de verdade, então é conferido sobre a mensagem gerada inteira, não sobre a neutralizada.
+            Some(json) => {
+                // Os trechos que variam de propósito (timestamp, id de sessão, checksum) saem da comparação antes de
+                // neutralizar o corpo: depois dela o layout fixo da gravada já não aponta para os mesmos bytes.
+                let blank = |bytes: &[u8]| self.blanked(kind, recorded, bytes);
+                json.neutralize(&blank(generated)) == json.neutralize(&blank(recorded))
+                    && self.checksums_hold(kind, generated, recorded)
+            }
             None => self.reproduces_flat(kind, generated, recorded),
         }
+    }
+
+    /// `bytes` com zero nos trechos que o simulador reescreve a cada resposta, achados no layout da gravada.
+    fn blanked(&self, kind: usize, recorded: &[u8], bytes: &[u8]) -> Vec<u8> {
+        let mut blanked = bytes.to_vec();
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return blanked;
+        };
+        let mut places = timestamp_places(&layout);
+        for field in &layout.fields {
+            if matches!(field.semantics, SemanticClass::SessionId | SemanticClass::Checksum) {
+                places.push(crate::dynamic::place_of(field, None));
+            }
+        }
+        for place in places {
+            if let Some(span) = place.end().and_then(|end| blanked.get_mut(place.offset..end)) {
+                span.fill(0);
+            }
+        }
+        blanked
+    }
+
+    /// Todo checksum da mensagem gerada confere com a regra dele, nos trechos que a gravada resolve.
+    fn checksums_hold(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return true;
+        };
+        layout.fields.iter().all(|field| match (&field.semantics, field.rule) {
+            (SemanticClass::Checksum, Some(FieldRule::Checksum(rule))) => {
+                let span = crate::dynamic::Span {
+                    offset: field.offset,
+                    width: field.width,
+                };
+                checksum::is_valid(rule, span, generated)
+            }
+            _ => true,
+        })
     }
 
     fn reproduces_flat(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
