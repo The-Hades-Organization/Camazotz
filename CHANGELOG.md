@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `camazotz-infer` turns a text key value seen only once (the handshake, a resource read once) into its own type, in both directions, once the key position is settled by the other messages: lower confidence, the count in the evidence, still paired by the echoed transaction id. Its dynamic fields inherit the class of the same position in sibling types with the same key; the rest stay low-confidence constants. Without a stable key, rare messages still do not become types.
 - `camazotz-infer` splits text and hybrid messages into variable-width token fields, so the transaction id, endpoint, date, time and decimal length are found as their own fields; decimal ASCII sizes and counters are read as numbers. On the `textrpc` corpus the capture is fully explained by its own specification (was 56.0%).
 - `camazotz-sim` resolves the layout of each recorded message, so a response with variable-width fields echoes the request id and carries the current time; a decimal ASCII counter wraps at a power of ten instead of masking bits.
 - `camazotz diff` (both modes) measures each response, and the request it echoes, in its own resolved layout, so variable-width text fields are compared field by field.

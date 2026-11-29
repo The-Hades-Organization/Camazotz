@@ -45,9 +45,11 @@ pub(crate) struct Proposal {
     pub field: KeyField,
     pub coverage: f32,
     pub groups: BTreeMap<String, Vec<usize>>,
-    /// Mensagens sem o token ou com valor que não recorre.
+    /// Mensagens sem o token legível.
     pub noise: Vec<usize>,
     pub confidence: f32,
+    /// Quantos valores de ocorrência única viraram grupo (já contados em `groups`).
+    pub single_count: usize,
 }
 
 fn max_distinct(messages: usize) -> usize {
@@ -97,16 +99,17 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
     if (seen as f32) < MIN_COVERAGE * messages.len() as f32 {
         return None;
     }
+    // A chave é escolhida só pelos valores recorrentes; os de ocorrência única entram depois, quando ela já está firme.
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut noise = missing;
+    let mut singles: Vec<(&str, usize)> = Vec::new();
     for (value, members) in by_value {
         if members.len() >= 2 {
             groups.insert(value.to_owned(), members);
         } else {
-            noise.extend(members);
+            singles.extend(members.into_iter().map(|member| (value, member)));
         }
     }
-    let recurring = messages.len() - noise.len();
+    let recurring = messages.len() - missing.len() - singles.len();
     if groups.len() < 2
         || groups.len() > max_distinct(messages.len())
         || (recurring as f32) < MIN_RECURRING * messages.len() as f32
@@ -116,6 +119,11 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
     if tracks_session(&groups, sessions) {
         return None;
     }
+    let single_count = singles.len();
+    for (value, member) in singles {
+        groups.insert(value.to_owned(), vec![member]);
+    }
+    let mut noise = missing;
     noise.sort_unstable();
     Some(Proposal {
         field,
@@ -123,6 +131,7 @@ fn evaluate(field: KeyField, messages: &[&[u8]], sessions: &[SessionId]) -> Opti
         confidence: (recurring as f32 / messages.len() as f32) * (seen as f32 / messages.len() as f32),
         groups,
         noise,
+        single_count,
     })
 }
 
@@ -151,9 +160,17 @@ pub(crate) fn detect(messages: &[&[u8]], sessions: &[SessionId], preferred: Opti
     candidate_fields().find_map(|field| evaluate(field, messages, sessions))
 }
 
-/// Confiança de um tipo da chave: a da chave, escalada pelo tamanho do grupo.
+/// Fator da confiança de um tipo visto uma vez só: a posição da chave está firme, mas o valor não recorre.
+const SINGLE_OCCURRENCE_FACTOR: f32 = 0.5;
+
+/// Confiança de um tipo da chave: a da chave, escalada pelo tamanho do grupo. Ocorrência única vale menos.
 pub(crate) fn group_confidence(proposal: &Proposal, members: usize) -> f32 {
-    proposal.confidence * confidence_from_count(members)
+    let base = proposal.confidence * confidence_from_count(members);
+    if members == 1 {
+        base * SINGLE_OCCURRENCE_FACTOR
+    } else {
+        base
+    }
 }
 
 #[cfg(test)]
@@ -197,6 +214,29 @@ mod tests {
         let sessions: Vec<SessionId> = (0..30).map(|i| SessionId(i / 10)).collect();
 
         assert_eq!(detect(&refs(&messages), &sessions, None), None);
+    }
+
+    #[test]
+    fn given_a_stable_key_when_a_value_occurs_once_then_it_becomes_a_group() {
+        let paths = ["/Status/Read", "/Config/Write", "/Status/Read"];
+        let mut messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, paths[i % 3], 4000)).collect();
+        messages.push(message(30, "/Session/Hello", 4000));
+        let sessions = vec![SessionId(0); 31];
+
+        let proposal = detect(&refs(&messages), &sessions, None).expect("a key");
+
+        assert_eq!(proposal.groups.len(), 3);
+        assert_eq!(proposal.groups["/Session/Hello"], vec![30]);
+        assert_eq!(proposal.single_count, 1);
+        assert!(proposal.noise.is_empty());
+    }
+
+    #[test]
+    fn given_no_stable_key_when_values_occur_once_then_they_do_not_become_groups() {
+        // Só valores únicos: nenhum token recorre, então não há chave e nada vira tipo.
+        let messages: Vec<Vec<u8>> = (0..30).map(|i| message(i, &format!("/R/{i}"), 4000)).collect();
+
+        assert_eq!(detect(&refs(&messages), &[SessionId(0); 30], None), None);
     }
 
     #[test]
