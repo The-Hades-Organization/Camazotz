@@ -528,16 +528,41 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
     // Pedidos ainda sem resposta, na ordem em que chegaram: o servidor pode mandar vários em rajada antes da primeira
     // resposta, e cada resposta fecha o pedido mais antigo do tipo a que ela responde.
     let mut pending: Vec<(usize, usize)> = Vec::new();
+    // Só há rajada comprovada quando duas respostas seguem coladas, sem pedido no meio; sem isso a resposta é a
+    // mensagem logo após o pedido, e um pedido sem resposta não pode roubar a resposta de outro.
+    let burst = messages.windows(2).zip(classified.windows(2)).any(|(pair, kinds)| {
+        pair.iter().zip(kinds).all(|(m, k)| {
+            m.direction == Direction::DeviceToClient
+                && k.is_some_and(|k| {
+                    spec.messages[k].role == MessageRole::Response && spec.messages[k].initiative.is_none()
+                })
+        })
+    });
     for (index, (message, kind)) in messages.iter().zip(classified).enumerate() {
         let Some(kind) = *kind else { continue };
         let ty = &spec.messages[kind];
         match (message.direction, ty.role) {
             (Direction::DeviceToClient, MessageRole::Response) if ty.initiative.is_none() => {
-                let position = pending.iter().position(|&(_, request_kind)| {
+                let matches = |&(_, request_kind): &(usize, usize)| {
                     ty.responds_to
                         .as_ref()
                         .is_none_or(|target| *target == spec.messages[request_kind].id)
-                });
+                };
+                let position = if burst {
+                    pending.iter().position(matches)
+                } else {
+                    // Sem rajada: só vale o pedido imediatamente anterior; os demais pendentes são descartados.
+                    let last = pending
+                        .len()
+                        .checked_sub(1)
+                        .filter(|&i| pending[i].0 + 1 == index && matches(&pending[i]));
+                    let keep = last.map(|i| pending[i]);
+                    pending.clear();
+                    keep.map(|entry| {
+                        pending.push(entry);
+                        0
+                    })
+                };
                 if let Some(position) = position {
                     let (request_index, request_kind) = pending.remove(position);
                     exchanges.push(Exchange {
