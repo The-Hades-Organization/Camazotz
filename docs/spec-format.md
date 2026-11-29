@@ -80,6 +80,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
 | `rule` | Optional, only with `size`, `counter`, `echo` or `timestamp`: how to recompute the field, see below |
+| `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
 
 ### Semantic classes
 
@@ -94,6 +95,10 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `timestamp` | none | Date or time as text; the rule gives the format |
 | `volatile` | none | Text that changes per session and has no rule (for example an ephemeral `address:port` of the client). A simulator ignores it when matching a request |
 | `unknown` | none | No detector explained the field |
+
+### Variable-width fields
+
+Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. The field never has zero width.
 
 ### Field rule
 

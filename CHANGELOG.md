@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `camazotz-spec`: optional field `delimiter` for variable-width text tokens, and `MessageType::resolved` to recompute field offsets and widths for a given message.
+
 ## [0.1.1]
 
 ### Fixed

@@ -16,6 +16,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         confidence: Confidence::new(0.9).unwrap(),
         evidence: vec![0, 3, 7],
         rule: None,
+        delimiter: None,
     }
 }
 
@@ -49,6 +50,7 @@ fn request() -> MessageType {
                     wrap: Some(65536),
                     shared_across_types: false,
                 })),
+                delimiter: None,
                 ..field("seq", 2, 2, SemanticClass::Counter)
             },
         ],
@@ -71,6 +73,7 @@ fn response() -> MessageType {
                     scale: 1,
                     delta: 0,
                 })),
+                delimiter: None,
                 ..field("length", 0, 2, SemanticClass::Size)
             },
             field("status", 2, 1, SemanticClass::Enumeration { values: vec![0, 1, 7] }),

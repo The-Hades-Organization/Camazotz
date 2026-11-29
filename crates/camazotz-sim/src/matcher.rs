@@ -109,6 +109,7 @@ mod tests {
             confidence: Confidence::new(1.0).unwrap(),
             evidence: Vec::new(),
             rule: None,
+            delimiter: None,
         }
     }
 

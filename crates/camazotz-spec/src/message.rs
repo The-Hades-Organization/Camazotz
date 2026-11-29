@@ -86,6 +86,41 @@ pub struct MessageType {
     pub fields: Vec<Field>,
 }
 
+impl MessageType {
+    /// Algum campo tem largura variável (`delimiter`).
+    pub fn has_variable_fields(&self) -> bool {
+        self.fields.iter().any(|field| field.delimiter.is_some())
+    }
+
+    /// O tipo com `offset` e `width` de cada campo refeitos para `message`. Campo com `delimiter` mede até a primeira
+    /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida. `None` quando
+    /// a mensagem não comporta os campos. Sem campo variável devolve uma cópia.
+    pub fn resolved(&self, message: &[u8]) -> Option<MessageType> {
+        let mut resolved = self.clone();
+        if !self.has_variable_fields() {
+            return Some(resolved);
+        }
+        let mut cursor = self.fields.first().map_or(0, |field| field.offset);
+        let mut previous_end = cursor;
+        for (field, original) in resolved.fields.iter_mut().zip(&self.fields) {
+            cursor += original.offset.saturating_sub(previous_end);
+            previous_end = original.offset + original.width;
+            let rest = message.get(cursor..)?;
+            let width = match original.delimiter {
+                Some(delimiter) => rest.iter().position(|byte| *byte == delimiter).unwrap_or(rest.len()),
+                None => original.width,
+            };
+            if width == 0 || width > rest.len() {
+                return None;
+            }
+            field.offset = cursor;
+            field.width = width;
+            cursor += width;
+        }
+        Some(resolved)
+    }
+}
+
 #[cfg(test)]
 mod type_key_tests {
     use super::*;
@@ -120,5 +155,67 @@ mod type_key_tests {
         let mut message = b"x\x00/A".to_vec();
         message.resize(TYPE_KEY_HEADER_REACH + 10, b'z');
         assert!(!key("/A").matches(&message));
+    }
+}
+
+#[cfg(test)]
+mod resolved_tests {
+    use super::*;
+    use crate::field::{Confidence, SemanticClass};
+
+    fn field(offset: usize, width: usize, delimiter: Option<u8>) -> Field {
+        Field {
+            name: format!("f{offset}"),
+            offset,
+            width,
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Unknown,
+            confidence: Confidence::new(1.0).expect("valid"),
+            evidence: vec![],
+            rule: None,
+            delimiter,
+        }
+    }
+
+    fn message_type(fields: Vec<Field>) -> MessageType {
+        MessageType {
+            id: "t".to_owned(),
+            opcode: None,
+            type_key: None,
+            direction: Direction::ClientToDevice,
+            role: MessageRole::Request,
+            responds_to: None,
+            fidelity: None,
+            fields,
+        }
+    }
+
+    #[test]
+    fn a_type_without_variable_fields_resolves_to_itself() {
+        let ty = message_type(vec![field(0, 2, None)]);
+        assert_eq!(ty.resolved(b"ab"), Some(ty));
+    }
+
+    #[test]
+    fn variable_fields_follow_the_delimiter_in_each_message() {
+        let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
+        let resolved = ty.resolved(b"abcde\x00zz").expect("fits");
+        let spans: Vec<_> = resolved.fields.iter().map(|f| (f.offset, f.width)).collect();
+        assert_eq!(spans, vec![(0, 5), (5, 1), (6, 2)]);
+    }
+
+    #[test]
+    fn a_message_that_does_not_fit_does_not_resolve() {
+        let ty = message_type(vec![field(0, 3, Some(0)), field(3, 1, None), field(4, 2, None)]);
+        assert_eq!(ty.resolved(b"abc\x00z"), None);
+        assert_eq!(ty.resolved(b"\x00\x00zz"), None);
+    }
+
+    #[test]
+    fn the_gap_between_reference_fields_is_kept() {
+        let ty = message_type(vec![field(0, 2, Some(b'-')), field(3, 1, None)]);
+        let resolved = ty.resolved(b"abcd-x?").expect("fits");
+        let spans: Vec<_> = resolved.fields.iter().map(|f| (f.offset, f.width)).collect();
+        assert_eq!(spans, vec![(0, 4), (5, 1)]);
     }
 }

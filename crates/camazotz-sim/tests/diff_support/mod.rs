@@ -27,6 +27,7 @@ fn field(name: &str, offset: usize, semantics: SemanticClass) -> Field {
         confidence: Confidence::new(1.0).expect("valid confidence"),
         evidence: vec![0],
         rule: None,
+        delimiter: None,
     }
 }
 

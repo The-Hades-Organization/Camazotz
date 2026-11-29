@@ -166,4 +166,8 @@ pub struct Field {
     /// Como recalcular o campo; só acompanha as classes `size`, `counter`, `echo` e `timestamp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<FieldRule>,
+    /// Largura variável: o campo vai até antes da primeira ocorrência deste byte (que pertence ao campo seguinte).
+    /// `offset` e `width` descrevem então a mensagem de referência; `MessageType::resolved` refaz ambos por mensagem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimiter: Option<u8>,
 }

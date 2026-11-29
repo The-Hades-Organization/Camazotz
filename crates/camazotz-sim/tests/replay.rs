@@ -40,6 +40,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         confidence: Confidence::new(1.0).unwrap(),
         evidence: Vec::new(),
         rule: None,
+        delimiter: None,
     }
 }
 

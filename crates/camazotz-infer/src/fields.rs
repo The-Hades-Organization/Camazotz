@@ -126,6 +126,7 @@ impl TypeFields {
                     .expect("confiança já limitada a 0..=1"),
                 evidence: field.messages.clone(),
                 rule: None,
+                delimiter: None,
             })
             .collect()
     }

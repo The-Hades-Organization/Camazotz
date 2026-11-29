@@ -15,6 +15,7 @@ fn field(name: &str, semantics: SemanticClass, rule: Option<FieldRule>) -> Field
         confidence: Confidence::new(0.9).unwrap(),
         evidence: vec![0, 1],
         rule,
+        delimiter: None,
     }
 }
 

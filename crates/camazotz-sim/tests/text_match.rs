@@ -65,6 +65,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass, rule
         confidence: Confidence::new(1.0).unwrap(),
         evidence: Vec::new(),
         rule,
+        delimiter: None,
     }
 }
 
