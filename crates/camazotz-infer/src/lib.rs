@@ -15,6 +15,7 @@ mod cluster;
 mod content;
 mod delimiter;
 mod detect;
+mod detect_checksum;
 mod detect_constant;
 mod detect_counter;
 mod detect_echo;
@@ -43,6 +44,7 @@ pub use detect::{
     Alternative, Candidate, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES, TypeDetections, class_name,
     detect_fields,
 };
+pub use detect_checksum::ChecksumFinding;
 pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};

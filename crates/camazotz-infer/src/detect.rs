@@ -28,6 +28,7 @@ use camazotz_capture::SessionId;
 pub(crate) use camazotz_spec::{CounterRule, FieldRule as DetectedRule, SizeRule, SizeSpan};
 use camazotz_spec::{Endianness, SemanticClass};
 
+use crate::detect_checksum::{self, ChecksumFinding};
 use crate::detect_constant;
 use crate::detect_counter;
 use crate::detect_echo;
@@ -192,6 +193,8 @@ pub struct FieldDetection {
 pub struct TypeDetections {
     pub type_id: String,
     pub fields: Vec<FieldDetection>,
+    /// Checksum do tipo, achado sobre as mensagens inteiras; o campo exato sai na montagem da especificação.
+    pub checksum: Option<ChecksumFinding>,
 }
 
 /// O que a etapa concluiu.
@@ -249,6 +252,8 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
         SemanticClass::Echo => "echo",
         SemanticClass::Timestamp => "timestamp",
         SemanticClass::Volatile => "volatile",
+        SemanticClass::Checksum => "checksum",
+        SemanticClass::SessionId => "session_id",
         SemanticClass::Unknown => "unknown",
     }
 }
@@ -464,6 +469,13 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
         result.types.push(TypeDetections {
             type_id: kind.type_id.clone(),
             fields: detections,
+            checksum: detect_checksum::detect(
+                &kind
+                    .members
+                    .iter()
+                    .map(|message| (*message, message_bytes(flows, types, *message)))
+                    .collect::<Vec<_>>(),
+            ),
         });
     }
     result
