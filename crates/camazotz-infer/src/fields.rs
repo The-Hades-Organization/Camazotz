@@ -33,6 +33,10 @@ const MIN_TEXT_COLUMNS: usize = 3;
 /// Parcela mínima de bytes imprimíveis em cada coluna de uma corrida de texto.
 const MIN_PRINTABLE_SHARE: f32 = 0.9;
 
+/// Menor largura a que o campo de tamanho do enquadramento é reduzido: um tamanho de 1 byte lido mais largo pelo
+/// enquadramento quase sempre é de 2, com o byte alto zero porque as mensagens são curtas.
+const MIN_TRIMMED_LENGTH_WIDTH: usize = 2;
+
 /// Larguras de número aceitas como campo numérico.
 const NUMERIC_WIDTHS: [usize; 4] = [1, 2, 4, 8];
 
@@ -384,6 +388,8 @@ struct KnownField {
     range: Range<usize>,
     endianness: Endianness,
     note: String,
+    /// Campo de tamanho do enquadramento: pode ser lido mais estreito (ver `trim_leading_zeros`).
+    framing: bool,
 }
 
 fn known_fields(kind: &InferredType, framing: &Framing, width: usize) -> Vec<KnownField> {
@@ -401,6 +407,7 @@ fn known_fields(kind: &InferredType, framing: &Framing, width: usize) -> Vec<Kno
             range: length,
             endianness,
             note: "length field found by the framing stage".to_string(),
+            framing: true,
         });
     }
     if let Some(opcode) = kind.opcode {
@@ -408,6 +415,7 @@ fn known_fields(kind: &InferredType, framing: &Framing, width: usize) -> Vec<Kno
             range: opcode.field.offset..opcode.field.offset + opcode.field.width,
             endianness: opcode.field.endianness,
             note: "opcode field found by the type stage".to_string(),
+            framing: false,
         });
     }
     known.retain(|field| field.range.end <= width);
@@ -420,6 +428,39 @@ fn known_fields(kind: &InferredType, framing: &Framing, width: usize) -> Vec<Kno
         }
     }
     kept
+}
+
+/// O enquadramento lê o campo de tamanho o mais largo possível (decisão do projeto); aqui os zeros constantes à
+/// esquerda saem dele, até a menor largura numérica que guarda os bytes restantes. Os bytes retirados viram campo
+/// próprio e a leitura larga fica na evidência como equivalente.
+fn trim_leading_zeros(known: &mut [KnownField], columns: &[Column]) {
+    for field in known.iter_mut().filter(|field| field.framing) {
+        let zeros = field
+            .range
+            .clone()
+            .take_while(|column| is_zero_column(columns, *column))
+            .count();
+        let remaining = field.range.len() - zeros;
+        let Some(width) = NUMERIC_WIDTHS
+            .iter()
+            .copied()
+            .find(|width| *width >= remaining.max(MIN_TRIMMED_LENGTH_WIDTH))
+        else {
+            continue;
+        };
+        if width >= field.range.len() {
+            continue;
+        }
+        let wide = field.range.clone();
+        field.range.start = wide.end - width;
+        field.note = format!(
+            "length field found by the framing stage; its equivalent {}-byte reading at bytes {}..{} has the same values, the {} constant zero byte(s) before it are a field of their own",
+            wide.len(),
+            wide.start,
+            wide.end,
+            wide.len() - width
+        );
+    }
 }
 
 /// Peças de uma faixa limpa, com os campos conhecidos nela como peças próprias.
@@ -468,7 +509,8 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFi
     let columns = column_stats(&alignment);
     let width = alignment.width();
     let count_confidence = confidence_from_count(bytes.len());
-    let known = known_fields(kind, framing, width);
+    let mut known = known_fields(kind, framing, width);
+    trim_leading_zeros(&mut known, &columns);
     let regions = if sizes_differ {
         align::unstable_regions(&alignment, MERGE_GAP_COLUMNS)
     } else {

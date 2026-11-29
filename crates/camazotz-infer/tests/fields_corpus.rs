@@ -117,7 +117,7 @@ fn assert_rates(name: &str, min_recall: f64, min_precision: f64) {
 
 #[test]
 fn given_the_modbus_capture_when_inferring_fields_then_most_truth_boundaries_are_found() {
-    assert_rates("modbus", 0.70, 0.85);
+    assert_rates("modbus", 0.88, 0.88);
 }
 
 #[test]
@@ -141,10 +141,6 @@ fn given_the_modbus_header_when_inferring_fields_then_the_mbap_fields_are_split_
             .take_while(|field| field.offset < 8)
             .map(|field| (field.offset, field.width))
             .collect();
-        // O campo de tamanho do enquadramento pode vir lido com 4 bytes desde o byte 2 (mesmas fronteiras de
-        // mensagem, o protocolo é sempre zero): a leitura mais larga fica e engole a fronteira em 4.
-        let wide = vec![(0, 2), (2, 4), (6, 1), (7, 1)];
-        let narrow = vec![(0, 2), (2, 2), (4, 2), (6, 1), (7, 1)];
-        assert!(head == wide || head == narrow, "{}: {head:?}", kind.type_id);
+        assert_eq!(head, vec![(0, 2), (2, 2), (4, 2), (6, 1), (7, 1)], "{}", kind.type_id);
     }
 }
