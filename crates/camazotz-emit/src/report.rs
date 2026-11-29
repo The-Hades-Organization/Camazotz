@@ -5,14 +5,19 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use camazotz_spec::{
-    Direction, Endianness, FallbackReason, FidelityLevel, Field, JsonClass, JsonField, MessageRole, MessageType,
-    Opcode, SelectorSource, SemanticClass, SensitiveKind, Spec, StringEncoding, Transport,
+    BoundaryProposer, Direction, DisputedBoundary, Endianness, FallbackReason, FidelityLevel, Field, JsonClass,
+    JsonField, MessageRole, MessageType, Opcode, SegmentationMethod, SelectorSource, SemanticClass, SensitiveKind,
+    Spec, StringEncoding, Transport,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
 pub const LOW_CONFIDENCE_THRESHOLD: f64 = 0.7;
 /// Quantos exemplos em hex cada tipo de mensagem mostra.
 pub const MAX_EXAMPLES: usize = 3;
+/// Concordância abaixo disto entra nos avisos (spec de segmentação).
+pub const LOW_AGREEMENT_THRESHOLD: f64 = 0.5;
+/// Bytes mostrados de cada lado de uma fronteira em disputa.
+const BOUNDARY_CONTEXT_BYTES: usize = 4;
 /// Acima disto o exemplo é cortado, para uma mensagem grande não dominar a seção.
 const MAX_EXAMPLE_BYTES: usize = 48;
 
@@ -156,6 +161,7 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
     write_field_table(out, message, spec);
     write_json_body(out, spec, message);
     write_selectors(out, spec, message);
+    write_segmentation(out, spec, message, context);
     if has_sensitive_field(spec, message) {
         out.push_str("Examples are withheld: this type has fields marked sensitive.\n\n");
     } else {
@@ -313,6 +319,67 @@ fn json_class_text(class: &JsonClass) -> String {
     }
 }
 
+/// Subseção `### Segmentation`: método, concordância e uma linha por fronteira em disputa, com os bytes ao redor na
+/// primeira mensagem de exemplo (omitidos quando o tipo tem campo sensível, como os exemplos).
+fn write_segmentation(out: &mut String, spec: &Spec, message: &MessageType, context: &ReportContext) {
+    let Some(segmentation) = &message.segmentation else {
+        return;
+    };
+    let method = match segmentation.method {
+        SegmentationMethod::Consensus => "consensus",
+        SegmentationMethod::Delta => "delta",
+    };
+    out.push_str("### Segmentation\n\n");
+    let _ = writeln!(
+        out,
+        "Method: {method}. Agreement: {:.0}% of the proposed boundaries.\n",
+        segmentation.agreement * 100.0
+    );
+    out.push_str("| Offset | Proposed by | Support | Bytes around |\n|---|---|---|---|\n");
+    let sample = if has_sensitive_field(spec, message) {
+        None
+    } else {
+        example_indexes(message, context)
+            .first()
+            .map(|index| context.messages[*index].as_slice())
+    };
+    for boundary in &segmentation.disputed {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} |",
+            boundary.offset,
+            proposer_text(boundary),
+            boundary
+                .support
+                .map_or_else(|| "-".to_string(), |share| format!("{:.0}%", share * 100.0)),
+            sample.map_or_else(|| "-".to_string(), |bytes| boundary_bytes(bytes, boundary.offset)),
+        );
+    }
+    out.push('\n');
+}
+
+fn proposer_text(boundary: &DisputedBoundary) -> &'static str {
+    match boundary.proposed_by {
+        BoundaryProposer::Alignment => "alignment",
+        BoundaryProposer::Delta => "delta",
+    }
+}
+
+/// Bytes antes e depois da fronteira, no formato `... 3f 00 | 1a 2b ...`.
+fn boundary_bytes(bytes: &[u8], offset: usize) -> String {
+    let offset = offset.min(bytes.len());
+    let from = offset.saturating_sub(BOUNDARY_CONTEXT_BYTES);
+    let to = (offset + BOUNDARY_CONTEXT_BYTES).min(bytes.len());
+    let hex = |slice: &[u8]| slice.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+    let lead = if from > 0 { "... " } else { "" };
+    let trail = if to < bytes.len() { " ..." } else { "" };
+    format!(
+        "{lead}{} | {}{trail}",
+        hex(&bytes[from..offset]),
+        hex(&bytes[offset..to])
+    )
+}
+
 fn write_examples(out: &mut String, message: &MessageType, context: &ReportContext) {
     let indexes = example_indexes(message, context);
     if indexes.is_empty() {
@@ -379,6 +446,21 @@ fn write_warnings(out: &mut String, spec: &Spec, context: &ReportContext) {
                 out,
                 "- Unexplained fields: {} has {unknown} field(s) of class `unknown`.",
                 code(&message.id)
+            );
+        }
+    }
+    for message in &spec.messages {
+        let Some(segmentation) = &message.segmentation else {
+            continue;
+        };
+        if segmentation.agreement < LOW_AGREEMENT_THRESHOLD {
+            any = true;
+            let _ = writeln!(
+                out,
+                "- Low segmentation agreement: {} has {:.0}% (below {:.0}%), field boundaries are uncertain.",
+                code(&message.id),
+                segmentation.agreement * 100.0,
+                LOW_AGREEMENT_THRESHOLD * 100.0
             );
         }
     }
