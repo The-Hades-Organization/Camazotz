@@ -16,7 +16,7 @@ use camazotz_spec::{
 
 use crate::checksum;
 use crate::dynamic::{
-    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic,
+    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate_measured, timestamp_places, without_dynamic,
 };
 use crate::error::SimError;
 use crate::identity::{Identity, IdentitySwap};
@@ -453,7 +453,7 @@ impl Plan {
 
     /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois
     /// tem campo de largura variável; `None` se o layout não comporta as regras.
-    fn rules_for(&self, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
+    fn rules_for(&self, kind: usize, recorded: &[u8], original: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
         let ty = &self.spec.messages[kind];
         let parent = ty
             .responds_to
@@ -465,11 +465,20 @@ impl Plan {
         }
         let layout = ty.resolved(recorded)?;
         let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
-        relocate(&self.types[kind].rules, &layout, request_layout.as_ref(), recorded)
+        // O tamanho gravado é lido da mensagem antes da troca de identidade: uma largura nova entra no tamanho emitido.
+        let before = ty.resolved(original);
+        relocate_measured(
+            &self.types[kind].rules,
+            &layout,
+            request_layout.as_ref(),
+            recorded,
+            before.as_ref().map(|before| (before, original)),
+        )
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
         // A identidade troca a mensagem gravada antes de tudo: corpo, eco, tamanho e checksum partem do valor novo.
+        let original = recorded;
         let swapped = self.identity.as_ref().map(|swap| swap.apply(kind, recorded));
         let recorded = swapped.as_deref().unwrap_or(recorded);
         let emitted = state.emitted[kind];
@@ -484,7 +493,7 @@ impl Plan {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
-                let rules = self.rules_for(kind, recorded, request);
+                let rules = self.rules_for(kind, recorded, original, request);
                 if let Some(rules) = &rules {
                     self.assign_session_id(state, rules);
                 }

@@ -422,11 +422,24 @@ fn moved(rule: &Rule, layout: &MessageType, request: Option<&MessageType>) -> Op
 
 /// Refaz os trechos de `rules` para o layout de largura variável de uma mensagem: `layout` é o tipo resolvido contra a
 /// mensagem gravada `recorded` e `request` o do pedido respondido. `None` quando um campo da regra não existe.
-pub fn relocate(
+#[cfg(test)]
+fn relocate(
     rules: &[Rule],
     layout: &MessageType,
     request: Option<&MessageType>,
     recorded: &[u8],
+) -> Option<Vec<Rule>> {
+    relocate_measured(rules, layout, request, recorded, None)
+}
+
+/// Como `relocate`, mas o valor gravado do tamanho é lido de `original` (layout e bytes antes de uma troca de largura
+/// por identidade): o delta então absorve só o que o campo não conta, e a troca de largura entra no tamanho emitido.
+pub fn relocate_measured(
+    rules: &[Rule],
+    layout: &MessageType,
+    request: Option<&MessageType>,
+    recorded: &[u8],
+    original: Option<(&MessageType, &[u8])>,
 ) -> Option<Vec<Rule>> {
     rules
         .iter()
@@ -439,12 +452,24 @@ pub fn relocate(
                 field,
                 ..
             } => {
-                let value = i64::try_from(place.read(recorded)?).ok()?;
+                let (value, length) = match original {
+                    Some((before, bytes)) => {
+                        let at = before.fields.get(field)?;
+                        let before_place = Place {
+                            offset: at.offset,
+                            width: at.width,
+                            ..place
+                        };
+                        (before_place.read(bytes)?, bytes.len())
+                    }
+                    None => (place.read(recorded)?, recorded.len()),
+                };
+                let value = i64::try_from(value).ok()?;
                 Some(Rule::Size {
                     place,
                     measure,
                     scale,
-                    delta: measure.length(place, recorded.len())? - value.checked_mul(scale)?,
+                    delta: measure.length(place, length)? - value.checked_mul(scale)?,
                     field,
                 })
             }

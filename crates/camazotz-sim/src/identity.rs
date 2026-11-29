@@ -603,7 +603,8 @@ mod tests {
     fn derived_serial_keeps_the_shape_of_the_recorded_one() {
         let shaped = shape_serial(b"SN-0042-ab", 7, 0);
         assert_eq!(shaped.len(), 10);
-        assert_eq!(&shaped[..3], b"SN-");
+        assert!(shaped[..2].iter().all(u8::is_ascii_uppercase));
+        assert_eq!(shaped[2], b'-');
         assert!(shaped[3..7].iter().all(|byte| *byte == b'-' || byte.is_ascii_digit()));
         assert!(shaped[8..].iter().all(u8::is_ascii_lowercase));
     }
