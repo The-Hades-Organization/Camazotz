@@ -21,15 +21,19 @@ use crate::dynamic::{
     without_dynamic_and,
 };
 use crate::error::SimError;
+use crate::framing::Delimiters;
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
-use crate::recording::Recording;
+use crate::recording::{RecordedMessage, Recording};
+use crate::selector::{
+    NEAREST, SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+};
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
-use crate::wire::Place;
+use crate::wire::{NumberFormat, Place};
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +42,8 @@ enum FrameRule {
     SizePrefixed { place: Place, delta: i64 },
     /// Todas as mensagens gravadas do tipo têm o mesmo tamanho.
     Fixed(usize),
+    /// Marcador de início e de fim: a mensagem vai do primeiro até o primeiro marcador de fim.
+    Delimited(Delimiters),
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -57,6 +63,8 @@ struct TypePlan {
     /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
     json: Option<JsonBodyPlan>,
     frame: FrameRule,
+    /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
+    frame_fallback: FrameRule,
     mode: Mode,
 }
 
@@ -90,6 +98,17 @@ struct Exchange {
     request: Vec<u8>,
     response_type: usize,
     response: Vec<u8>,
+    /// Valores dos campos seletores do pedido gravado; `None` quando o tipo não tem seletor.
+    selector: Option<SelectorValues>,
+}
+
+/// A troca escolhida para um pedido e por que a escolha saiu assim.
+struct Found<'a> {
+    exchange: Option<&'a Exchange>,
+    /// A escolha pelo estado decidiu entre respostas diferentes.
+    dependent: bool,
+    /// `selector` ou `selector_nearest` quando o seletor decidiu; `None` no critério anterior.
+    selection: Option<&'static str>,
 }
 
 /// Mensagem que o dispositivo manda por iniciativa própria, no ponto da conversa em que a gravação a mostra.
@@ -131,6 +150,8 @@ pub struct Response {
     /// Por que a resposta saiu reescrita com largura diferente da gravada (campo, largura gravada e nova); o log
     /// registra.
     pub rewrite_reason: Option<String>,
+    /// Por que a troca gravada foi escolhida pelo seletor do pedido (`selector`, `selector_nearest`); o log registra.
+    pub selection: Option<&'static str>,
     /// Estado antes e depois desta resposta, quando a spec tem máquina de estados.
     pub state_step: Option<StateStep>,
 }
@@ -186,6 +207,8 @@ pub struct SessionState {
     session_id: Option<Vec<u8>>,
     /// Posição na máquina de estados da spec; `None` quando a spec não tem máquina.
     cursor: Option<Cursor>,
+    /// Vez de cada seletor entre as gravações de mesmo valor, para alternar a resposta.
+    selector_turns: Turns,
 }
 
 impl SessionState {
@@ -224,12 +247,15 @@ pub struct Plan {
     /// Ligações escrita -> leitura da spec; `None` quando o simulador não guarda estado.
     data: Option<DataPlan>,
     store: Arc<DeviceStore>,
+    selectors: SelectorPlans,
     /// Valores que as leituras gravadas mostram: o último de cada chave semeia o estado do dispositivo e o primeiro
     /// é o ponto de partida da conferência da reprodução.
     initial_last: Values,
     initial_first: Values,
     /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
     identity: Option<Arc<IdentitySwap>>,
+    /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
+    request_starts: Option<Vec<u8>>,
 }
 
 impl Plan {
@@ -259,7 +285,7 @@ impl Plan {
                     .as_deref()
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
-                let frame = derive_frame(&rules, samples);
+                let (frame, frame_fallback) = derive_frame(&rules, samples);
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
                         Mode::Verbatim(fidelity.fallback_reason)
@@ -279,13 +305,19 @@ impl Plan {
                     rules,
                     json,
                     frame,
+                    frame_fallback,
                     mode,
                 }
             })
             .collect();
 
         let states = recorded_states(&spec, &classified);
-        let (exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
+        let selectors = SelectorPlans::build(&spec);
+        let (mut exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
+        for exchange in &mut exchanges {
+            let ty = &spec.messages[exchange.request_type];
+            exchange.selector = selectors.values(exchange.request_type, ty, &exchange.request);
+        }
         if exchanges.is_empty() && initiated.is_empty() {
             return Err(SimError::NothingToReplay);
         }
@@ -309,11 +341,14 @@ impl Plan {
             state_policy: StatePolicy::default(),
             data,
             store: Arc::new(store),
+            selectors,
             initial_first,
             initial_last,
             identity: None,
+            request_starts: None,
         };
         plan.check_framing();
+        plan.request_starts = plan.leading_bytes();
         plan.check_reproduction();
         Ok(plan)
     }
@@ -474,6 +509,7 @@ impl Plan {
             sent_unprompted: 0,
             session_id: None,
             cursor: self.spec.states.as_ref().map(Cursor::new),
+            selector_turns: Turns::default(),
         }
     }
 
@@ -551,9 +587,17 @@ impl Plan {
         if let Some(index) = kind {
             self.adopt_session_id(state, index, request);
         }
-        let (exchange, dependent) = match kind {
-            Some(index) => self.find_exchange(index, request, before.as_deref()),
-            None => (None, false),
+        let Found {
+            exchange,
+            dependent,
+            selection,
+        } = match kind {
+            Some(index) => self.find_exchange(index, request, before.as_deref(), state),
+            None => Found {
+                exchange: None,
+                dependent: false,
+                selection: None,
+            },
         };
         if exchange.is_none() {
             state.unknown_requests += 1;
@@ -565,6 +609,7 @@ impl Plan {
             if write_failure.is_some() {
                 response.rewrite_reason = write_failure;
             }
+            response.selection = selection;
             response
         });
         if let (Some(response), Some(trace)) = (response.as_mut(), trace.as_mut()) {
@@ -680,48 +725,151 @@ impl Plan {
         self.frame_of(buffer).1
     }
 
-    /// A gravação que responde ao pedido; entre várias candidatas, a do mesmo estado da conversa. O segundo valor diz
-    /// se a escolha pelo estado decidiu entre respostas diferentes.
-    fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>) -> (Option<&Exchange>, bool) {
-        let exact: Vec<&Exchange> = self
-            .exchanges
-            .iter()
-            .filter(|exchange| exchange.request == request)
-            .collect();
-        let candidates = if exact.is_empty() {
+    /// A gravação que responde ao pedido. Com seletores no tipo, só as trocas de mesmo valor de seletor concorrem
+    /// (mesmo que o campo seja ecoado ou dinâmico); dentro delas vale o critério de conteúdo, depois a troca mais
+    /// parecida e, entre gravações equivalentes, o rodízio por sessão. Sem seletor, ou sem troca de mesmo valor, vale
+    /// o critério de conteúdo e depois o estado da conversa sobre todas as trocas do tipo.
+    fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>, session: &mut SessionState) -> Found<'_> {
+        let selected = self
+            .selectors
+            .values(kind, &self.spec.messages[kind], request)
+            .and_then(|values| {
+                let group: Vec<&Exchange> = self
+                    .exchanges
+                    .iter()
+                    .filter(|exchange| exchange.request_type == kind && exchange.selector.as_ref() == Some(&values))
+                    .collect();
+                (!group.is_empty()).then_some((values, group))
+            });
+        let Some((values, group)) = selected else {
+            let candidates = self.content_candidates(kind, request, self.exchanges.iter());
+            let (exchange, dependent) = prefer_state(&candidates, state);
+            if exchange.is_some() {
+                return Found {
+                    exchange,
+                    dependent,
+                    selection: None,
+                };
+            }
+            // Último recurso antes do replay: sem seletor (cada valor visto uma vez não o sustenta) e sem conteúdo
+            // igual, a troca do tipo que mais divide tokens com o pedido, o que inclui o caminho do recurso.
+            let of_kind: Vec<&Exchange> = self
+                .exchanges
+                .iter()
+                .filter(|exchange| exchange.request_type == kind)
+                .collect();
             let ty = &self.spec.messages[kind];
             let echoed = self.echoed_request_fields(&ty.id);
-            // Os valores que o pedido escreve no estado mudam de uma escrita para outra: não distinguem o pedido.
-            let comparable = |layout: &MessageType, bytes: &[u8]| {
+            let body_field = self
+                .spec
+                .bodies
+                .iter()
+                .find(|body| body.message == ty.id)
+                .map(|body| body.field);
+            // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
+            // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
+            let comparable = |bytes: &[u8]| {
+                let layout = ty.resolved(bytes)?;
+                let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
                 let written = self
                     .data
                     .as_ref()
                     .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
-                without_dynamic_and(layout, bytes, &echoed, &written)
+                Some(without_dynamic_and(
+                    &layout,
+                    bytes,
+                    &echoed,
+                    &body.chain(written).collect::<Vec<_>>(),
+                ))
             };
-            let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
-            self.exchanges
+            let wanted = comparable(request);
+            let same_header: Vec<(usize, &Exchange)> = of_kind
                 .iter()
-                .filter(|exchange| {
-                    exchange.request_type == kind
-                        && wanted.as_ref().is_some_and(|wanted| {
-                            ty.resolved(&exchange.request)
-                                .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
-                        })
-                })
-                .collect()
-        } else {
-            exact
+                .filter(|exchange| wanted.is_some() && comparable(&exchange.request) == wanted)
+                .map(|exchange| (shared_fields(ty, request, &exchange.request), *exchange))
+                .collect();
+            let overlap = same_header.iter().map(|(score, _)| *score).max().unwrap_or(0);
+            let closest: Vec<&Exchange> = same_header
+                .into_iter()
+                .filter(|(score, _)| *score == overlap)
+                .map(|(_, exchange)| exchange)
+                .collect();
+            if closest.is_empty() {
+                return Found {
+                    exchange: None,
+                    dependent: false,
+                    selection: None,
+                };
+            }
+            let (pool, dependent) = state_pool(&closest, state);
+            let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
+            return Found {
+                exchange: pool.get(turn).copied(),
+                dependent,
+                selection: Some(NEAREST),
+            };
         };
-        let preferred = state.and_then(|state| {
-            candidates
-                .iter()
-                .copied()
-                .find(|exchange| exchange.state.as_deref() == Some(state))
-        });
-        let dependent =
-            preferred.is_some_and(|chosen| candidates.iter().any(|other| other.response != chosen.response));
-        (preferred.or_else(|| candidates.first().copied()), dependent)
+        let mut candidates = self.content_candidates(kind, request, group.iter().copied());
+        let mut selection = SELECTOR;
+        if candidates.is_empty() {
+            candidates = self.nearest(kind, request, &group);
+            selection = SELECTOR_NEAREST;
+        }
+        let (pool, dependent) = state_pool(&candidates, state);
+        let turn = session.selector_turns.next(kind, &values, pool.len());
+        Found {
+            exchange: pool.get(turn).copied(),
+            dependent,
+            selection: Some(selection),
+        }
+    }
+
+    /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
+    /// sozinhos (nem o eco, nem o que o pedido escreve no estado) iguais.
+    fn content_candidates<'a>(
+        &self,
+        kind: usize,
+        request: &[u8],
+        pool: impl Iterator<Item = &'a Exchange> + Clone,
+    ) -> Vec<&'a Exchange> {
+        let exact: Vec<&Exchange> = pool.clone().filter(|exchange| exchange.request == request).collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        let ty = &self.spec.messages[kind];
+        let echoed = self.echoed_request_fields(&ty.id);
+        // Os valores que o pedido escreve no estado mudam de uma escrita para outra: não distinguem o pedido.
+        let comparable = |layout: &MessageType, bytes: &[u8]| {
+            let written = self
+                .data
+                .as_ref()
+                .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
+            without_dynamic_and(layout, bytes, &echoed, &written)
+        };
+        let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
+        pool.filter(|exchange| {
+            exchange.request_type == kind
+                && wanted.as_ref().is_some_and(|wanted| {
+                    ty.resolved(&exchange.request)
+                        .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                })
+        })
+        .collect()
+    }
+
+    /// As trocas de `group` que dividem mais tokens com o pedido: o pedido traz parâmetros que a gravação não viu.
+    fn nearest<'a>(&self, kind: usize, request: &[u8], group: &[&'a Exchange]) -> Vec<&'a Exchange> {
+        let ty = &self.spec.messages[kind];
+        let scored: Vec<(usize, &Exchange)> = group
+            .iter()
+            .map(|exchange| (shared_tokens(ty, request, &exchange.request), *exchange))
+            .collect();
+        let best = scored.iter().map(|(score, _)| *score).max().unwrap_or(0);
+        scored
+            .into_iter()
+            .filter(|(score, _)| *score == best)
+            .map(|(_, exchange)| exchange)
+            .collect()
     }
 
     /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
@@ -845,6 +993,7 @@ impl Plan {
             bytes,
             fidelity,
             rewrite_reason,
+            selection: None,
             state_step: None,
         }
     }
@@ -899,6 +1048,14 @@ impl Plan {
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
         }
+        // Um byte que não abre nenhum pedido não vai ser completado por bytes que ainda cheguem.
+        if self
+            .request_starts
+            .as_ref()
+            .is_some_and(|starts| !starts.contains(&buffer[0]))
+        {
+            return (None, Frame::Unrecognized);
+        }
         // Ainda podem vir bytes que completem a assinatura de algum tipo de pedido.
         let longest = self
             .spec
@@ -919,6 +1076,7 @@ impl Plan {
     fn frame_by_rule(&self, rule: FrameRule, buffer: &[u8]) -> Frame {
         match rule {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
+            FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -959,8 +1117,42 @@ impl Plan {
             .map(|exchange| exchange.request_type)
             .collect();
         for kind in broken {
-            self.types[kind].frame = FrameRule::Unframed;
+            self.types[kind].frame = self.types[kind].frame_fallback;
         }
+    }
+
+    /// Primeiro byte de cada tipo de pedido de cliente para dispositivo; `None` se algum tipo não tem como ser
+    /// reconhecido pelo primeiro byte.
+    fn leading_bytes(&self) -> Option<Vec<u8>> {
+        let mut starts = Vec::new();
+        for (index, message) in self.spec.messages.iter().enumerate() {
+            if message.direction != Direction::ClientToDevice || message.role != MessageRole::Request {
+                continue;
+            }
+            let from_constant = message.fields.iter().find_map(|field| match &field.semantics {
+                SemanticClass::Constant { value } if field.offset == 0 => value.first().copied(),
+                _ => None,
+            });
+            let start = match self.types[index].frame {
+                FrameRule::Delimited(delimiters) => Some(delimiters.start),
+                _ => from_constant,
+            }?;
+            starts.push(start);
+        }
+        (!starts.is_empty()).then_some(starts)
+    }
+
+    /// Quantos bytes do início de `buffer` descartar quando nenhum tipo o reconhece: até o próximo byte que abre um
+    /// pedido, para a mensagem seguinte não se perder junto; sem ele, o buffer inteiro.
+    pub fn unrecognized_length(&self, buffer: &[u8]) -> usize {
+        let Some(starts) = &self.request_starts else {
+            return buffer.len();
+        };
+        buffer
+            .iter()
+            .skip(1)
+            .position(|byte| starts.contains(byte))
+            .map_or(buffer.len(), |at| at + 1)
     }
 
     /// A resposta gerada iguala a gravada, salvo nos timestamps (o relógio muda) e nos ids de sessão (o simulador
@@ -1108,17 +1300,112 @@ fn recorded_values(data: &DataPlan, recording: &Recording, classified: &[Option<
     (first, last)
 }
 
-fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
+/// A regra de enquadramento do tipo e a de reserva, usada quando a primeira não devolve cada gravado inteiro.
+fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
+    let delimited = Delimiters::derive(samples).map(FrameRule::Delimited);
+    let fallback = delimited.unwrap_or(FrameRule::Unframed);
     if let Some(Rule::Size { place, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. }))
         && let Some((first, value)) = samples.first().and_then(|first| Some((first, place.read(first)?)))
         && let Ok(delta) = i64::try_from(first.len()).and_then(|total| Ok(total - i64::try_from(value)?))
     {
-        return FrameRule::SizePrefixed { place: *place, delta };
+        // Tamanho em texto fica em posição que acompanha a largura dos campos antes dele: com marcadores, eles mandam.
+        if place.format == NumberFormat::AsciiDecimal
+            && let Some(rule) = delimited
+        {
+            return (rule, fallback);
+        }
+        return (FrameRule::SizePrefixed { place: *place, delta }, fallback);
     }
-    match samples.split_first() {
-        Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
-        _ => FrameRule::Unframed,
+    // Marcadores de controle (SOH/EOT e afins) mostram texto delimitado: o tamanho das amostras é acaso, e um pedido
+    // maior que a gravação seria cortado no tamanho dela.
+    let primary = match (delimited, samples.split_first()) {
+        (Some(rule @ FrameRule::Delimited(markers)), _) if markers.is_control_pair() => rule,
+        (_, Some((first, rest))) if rest.iter().all(|sample| sample.len() == first.len()) => {
+            FrameRule::Fixed(first.len())
+        }
+        _ => fallback,
+    };
+    (primary, fallback)
+}
+
+/// Entre as candidatas, a do mesmo estado da conversa, e se essa escolha decidiu entre respostas diferentes.
+fn prefer_state<'a>(candidates: &[&'a Exchange], state: Option<&str>) -> (Option<&'a Exchange>, bool) {
+    let preferred = state.and_then(|state| {
+        candidates
+            .iter()
+            .copied()
+            .find(|exchange| exchange.state.as_deref() == Some(state))
+    });
+    let dependent = preferred.is_some_and(|chosen| candidates.iter().any(|other| other.response != chosen.response));
+    (preferred.or_else(|| candidates.first().copied()), dependent)
+}
+
+/// As candidatas do mesmo estado da conversa (todas, quando nenhuma é do estado) e se o estado separou respostas
+/// diferentes.
+fn state_pool<'a>(candidates: &[&'a Exchange], state: Option<&str>) -> (Vec<&'a Exchange>, bool) {
+    let same_state: Vec<&Exchange> = state
+        .map(|state| {
+            candidates
+                .iter()
+                .copied()
+                .filter(|exchange| exchange.state.as_deref() == Some(state))
+                .collect()
+        })
+        .unwrap_or_default();
+    if same_state.is_empty() {
+        return (candidates.to_vec(), false);
     }
+    let dependent = candidates
+        .iter()
+        .any(|other| same_state.iter().any(|chosen| other.response != chosen.response));
+    (same_state, dependent)
+}
+
+/// Campo que a resposta ecoa do pedido e que não se repete entre os pedidos gravados (o id de transação): ele
+/// pareia a resposta com o pedido certo mesmo fora de ordem.
+struct Correlation {
+    request_field: usize,
+    response_field: usize,
+}
+
+fn field_bytes<'a>(ty: &MessageType, bytes: &'a [u8], field: usize) -> Option<&'a [u8]> {
+    ty.field_span(bytes, field).and_then(|span| bytes.get(span))
+}
+
+/// O campo de correlação do tipo de resposta `kind`; `None` quando ele não ecoa campo nenhum que seja único por pedido.
+fn correlation(
+    spec: &Spec,
+    messages: &[RecordedMessage],
+    classified: &[Option<usize>],
+    kind: usize,
+) -> Option<Correlation> {
+    let response = &spec.messages[kind];
+    if response.role != MessageRole::Response || response.initiative.is_some() {
+        return None;
+    }
+    let request_kind = spec
+        .messages
+        .iter()
+        .position(|candidate| Some(&candidate.id) == response.responds_to.as_ref())?;
+    let request = &spec.messages[request_kind];
+    response.fields.iter().enumerate().find_map(|(response_field, field)| {
+        let Some(FieldRule::Echo(echo)) = field.rule else {
+            return None;
+        };
+        let mut seen = BTreeSet::new();
+        let mut count = 0usize;
+        for (message, class) in messages.iter().zip(classified) {
+            if *class != Some(request_kind) || message.direction != Direction::ClientToDevice {
+                continue;
+            }
+            seen.insert(field_bytes(request, &message.bytes, echo.request_field)?);
+            count += 1;
+        }
+        (count >= 2 && seen.len() == count).then_some(Correlation {
+            request_field: echo.request_field,
+            response_field,
+        })
+    })
 }
 
 /// Separa a gravação em pares pedido/resposta e nas mensagens que o dispositivo manda por iniciativa. Só os tipos
@@ -1148,6 +1435,9 @@ fn pair_up(
                 })
         })
     });
+    let correlations: Vec<Option<Correlation>> = (0..spec.messages.len())
+        .map(|kind| correlation(spec, messages, classified, kind))
+        .collect();
     for (index, (message, kind)) in messages.iter().zip(classified).enumerate() {
         let Some(kind) = *kind else { continue };
         let ty = &spec.messages[kind];
@@ -1158,7 +1448,23 @@ fn pair_up(
                         .as_ref()
                         .is_none_or(|target| *target == spec.messages[request_kind].id)
                 };
-                let position = if burst {
+                // Resposta que ecoa um id único do pedido fecha o pedido de mesmo id, não o mais antigo.
+                let correlated = correlations[kind].as_ref().and_then(|link| {
+                    let echoed = field_bytes(ty, &message.bytes, link.response_field)?;
+                    pending.iter().position(|entry| {
+                        let (request_index, request_kind) = *entry;
+                        matches(entry)
+                            && field_bytes(
+                                &spec.messages[request_kind],
+                                &messages[request_index].bytes,
+                                link.request_field,
+                            ) == Some(echoed)
+                    })
+                });
+                // Sem id correspondente (resposta truncada, id desconhecido) vale o pareamento por ordem.
+                let position = if correlated.is_some() {
+                    correlated
+                } else if burst {
                     pending.iter().position(matches)
                 } else {
                     // Sem rajada: só vale o pedido imediatamente anterior; os demais pendentes são descartados.
@@ -1181,6 +1487,7 @@ fn pair_up(
                         request: messages[request_index].bytes.clone(),
                         response_type: kind,
                         response: message.bytes.clone(),
+                        selector: None,
                     });
                 }
             }

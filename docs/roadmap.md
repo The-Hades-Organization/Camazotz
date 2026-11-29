@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.3.0 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -66,6 +66,16 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
 
 Left out of v0.2.0: N5 is not inferred and not measured by `fidelity` (hooks are written by a human, see [hooks.md](hooks.md)); the crate from `emit simulator` does not carry `--identity-file` or the target profile options; timestamp offsets are linked only in JSON bodies.
+
+## v0.2.1: response chosen by the request field, delivered 2026-11-29
+
+Fix release. The simulator answered by conversation order when requests of one type asked for different resources; it now answers with the resource the request names.
+
+| Area | Change |
+|---|---|
+| Inference | Selector fields per request type (header token, binary field, JSON path) in the optional `selectors` section; request/response pairing by a unique echoed id |
+| Simulator | Candidates restricted to exchanges with the same selector values, nearest exchange for unseen parameters, rotation among equivalent recordings |
+| Fidelity | `request_keyed`: recorded requests replayed in a shuffled order (`--shuffle=SEED`); new corpus protocol `textrpc-keyed`, with an end-to-end floor of 95% |
 
 ## v0.3.0: coverage and hard targets
 

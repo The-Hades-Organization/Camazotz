@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Added
+
+- `request_keyed` in `camazotz fidelity`: replays the recorded requests in a shuffled order (`--shuffle=SEED`) and reports, per type and in total, the share of responses that match the response recorded for the same request, in the Markdown, the `--json` report and the `--baseline` comparison; recorded exchanges are now paired by the echoed transaction id. New corpus protocol `textrpc-keyed` (generator `corpus/scripts/generate_keyed.py`): a burst of requests answered out of order, with a resource path and changing parameter tokens in the header.
+
+### Fixed
+
+- The simulator answers with the body of the resource requested. `camazotz-infer` detects the selector fields of a request type (a header token, a binary field or a JSON path whose value decides the response) into the new optional `selectors` section of the specification, pairs requests and responses by a unique echoed field (transaction id) when there is one, and `emit report` lists them. The simulator restricts the candidates to the exchanges with the same selector values, answers a request with unseen parameters by the nearest exchange of the same selector (logged `selector` and `selector_nearest`) and rotates among exchanges recorded with the same selector. Specifications without `selectors` behave as before. See `docs/spec-format.md`. The signature of a response ignores the fields that a rule derives (echo, size, checksum), the values copied from a request field and the fields that change on almost every reply, so a header clock or a copied parameter no longer hides the dependency. `request_keyed` accepts a body that differs from the recording only in a JSON counter path (the counter follows the order of the conversation).
+- A request larger than the read buffer, or than any recorded one, now arrives in any number of pieces (even with the header split) and is matched. A type whose messages open and close with the same control bytes and whose body is text (for example `0x01` ... `0x04`) is framed by those markers instead of a fixed length or a decimal size whose position moves with the header; a marker that opens a new message before the end shows the end was lost, and bytes that open no request are skipped up to the next start marker instead of swallowing the rest. Short binary messages are never framed this way.
+- In the client role (`--connect`), the simulator dials again when the connection ends (closed by the peer, I/O error or end of session): after the `reconnect_delay` of the timing model or, without a model, after 1 s, 2 s, 4 s ... up to 30 s, until Ctrl-C, and logs `reconnect`. `--no-reconnect` keeps the old behaviour (one session, then exit).
+- End-to-end tests of `camazotz-cli` wrote their specification to a fixed path under the shared target directory, so parallel runs read an empty file; each call now uses a directory of its own.
+- A write request seen once per path, with a body that changes on every call (an epoch), no longer falls back to replay. No selector can be detected for such a type (no value repeats), so the simulator, when no recorded exchange has the same content, compares the header ignoring the body and the fields that change by itself, answers with the exchange of the same header that shares the most fields (the resource path counts), repeats it as recorded even when it is a device error message, and logs `nearest`. See `docs/fidelity.md`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

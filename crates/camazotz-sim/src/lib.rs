@@ -24,9 +24,11 @@ mod dynamic;
 mod error;
 mod events;
 mod fidelity;
+mod fidelity_keyed;
 mod fidelity_measure;
 mod fidelity_peers;
 mod fidelity_rhythm;
+mod framing;
 mod hex;
 mod hooks;
 mod hooks_apply;
@@ -38,6 +40,7 @@ mod matcher;
 mod plan;
 mod recording;
 mod schedule;
+mod selector;
 mod session;
 mod session_id;
 mod state;
@@ -61,8 +64,11 @@ pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair, ListenedReplies
 pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use events::EventScript;
-pub use fidelity::{Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity};
-pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
+pub use fidelity::{
+    Baseline, Comparison, FidelityReport, KeyedChange, KeyedType, Level, Levels, Mode, RequestKeyed, RhythmNote, Score,
+    TypeFidelity,
+};
+pub use fidelity_measure::{DEFAULT_SHUFFLE_SEED, DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
 pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
 pub use hooks::{Call, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
 pub use identity::{Identity, IdentityError};

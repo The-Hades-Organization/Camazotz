@@ -74,6 +74,10 @@ pub struct SimulateArgs {
     /// from the listen port up).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     pub instances: Option<u16>,
+    /// Client role (`--connect`): do not dial again when the connection ends. By default the simulator redials after
+    /// the recorded reconnect delay or, without a timing model, with a 1 s to 30 s exponential backoff, until Ctrl-C.
+    #[arg(long)]
+    pub no_reconnect: bool,
     #[command(flatten)]
     pub target: TargetArgs,
 }
@@ -174,6 +178,7 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
     let options = Options {
         timing: args.timing,
         seed: args.seed,
+        reconnect: !args.no_reconnect,
         ..Options::default()
     };
     let events = match &args.events {

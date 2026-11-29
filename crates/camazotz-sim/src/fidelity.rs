@@ -63,7 +63,7 @@ pub struct Score {
 }
 
 impl Score {
-    fn of(applicable: usize, passed: usize) -> Self {
+    pub(crate) fn of(applicable: usize, passed: usize) -> Self {
         Self {
             applicable,
             passed,
@@ -140,6 +140,24 @@ pub struct RhythmNote {
     pub within_tolerance: bool,
 }
 
+/// Placar de um tipo de pedido na métrica `request_keyed`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyedType {
+    pub message_type: String,
+    pub score: Score,
+}
+
+/// "Resposta para o pedido certo": os pedidos gravados reapresentados em ordem embaralhada, e quantas respostas do
+/// simulador têm o corpo e a forma da resposta gravada para aquele mesmo pedido. Fica fora dos níveis N0 a N4 e do
+/// `--min-percent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequestKeyed {
+    /// Semente da ordem embaralhada.
+    pub seed: u64,
+    pub total: Score,
+    pub by_type: Vec<KeyedType>,
+}
+
 /// De onde vêm as respostas medidas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -164,6 +182,9 @@ pub struct FidelityReport {
     pub fallbacks: Vec<FallbackNote>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rhythm: Vec<RhythmNote>,
+    /// Só na medida do simulador contra uma gravação com respostas pareáveis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_keyed: Option<RequestKeyed>,
     /// Divergências de campo que tiraram respostas do N1.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub divergences: Vec<Divergence>,
@@ -234,6 +255,9 @@ impl FidelityReport {
                 let cells: Vec<String> = Level::ALL.iter().map(|level| cell(entry.levels.get(*level))).collect();
                 let _ = writeln!(out, "| {} | {} |", entry.message_type, cells.join(" | "));
             }
+        }
+        if let Some(keyed) = &self.request_keyed {
+            keyed.write_markdown(&mut out);
         }
         self.write_details(&mut out);
         if let Some(comparison) = &self.comparison {
@@ -315,6 +339,22 @@ impl FidelityReport {
     }
 }
 
+impl RequestKeyed {
+    fn write_markdown(&self, out: &mut String) {
+        let _ = writeln!(
+            out,
+            "\n## Response for the right request (`request_keyed`)\n\nRecorded requests replayed in shuffled order \
+             (seed {}): share of responses with the body and shape recorded for that same request.\n\n\
+             | Type | Right response |\n|---|---|\n| (total) | {} |",
+            self.seed,
+            cell(self.total)
+        );
+        for entry in &self.by_type {
+            let _ = writeln!(out, "| {} | {} |", entry.message_type, cell(entry.score));
+        }
+    }
+}
+
 fn counts(score: Score) -> String {
     if score.applicable == 0 {
         "-".to_string()
@@ -386,6 +426,8 @@ pub struct Baseline {
     total: Levels,
     #[serde(default)]
     by_type: Vec<TypeFidelity>,
+    #[serde(default)]
+    request_keyed: Option<RequestKeyed>,
 }
 
 impl Baseline {
@@ -403,6 +445,17 @@ pub enum ChangeKind {
     Appeared,
     /// O nível deixou de se aplicar.
     Disappeared,
+}
+
+impl ChangeKind {
+    fn sign(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "DOWN",
+            Self::Appeared => "new",
+            Self::Disappeared => "gone",
+        }
+    }
 }
 
 /// Mudança de um nível entre as duas execuções.
@@ -424,6 +477,21 @@ pub struct Comparison {
     pub regressions: usize,
     /// Mudanças do total e, depois, por tipo; níveis que ficaram iguais não aparecem.
     pub changes: Vec<LevelChange>,
+    /// Mudanças de `request_keyed` (total e por tipo); contam em `improvements` e `regressions`. Uma execução anterior
+    /// sem a métrica faz tudo aparecer como `new`, não como queda.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub request_keyed: Vec<KeyedChange>,
+}
+
+/// Mudança de `request_keyed` entre as duas execuções.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KeyedChange {
+    /// Ausente na mudança do total.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_type: Option<String>,
+    pub before: Option<f64>,
+    pub after: Option<f64>,
+    pub kind: ChangeKind,
 }
 
 impl Comparison {
@@ -433,25 +501,30 @@ impl Comparison {
             "\n## Against the baseline\n\n{} level(s) up, {} down.\n",
             self.improvements, self.regressions
         );
-        if self.changes.is_empty() {
+        if self.changes.is_empty() && self.request_keyed.is_empty() {
             let _ = writeln!(out, "No change.");
             return;
         }
         let _ = writeln!(out, "| Type | Level | Before | After | Change |\n|---|---|---|---|---|");
         for change in &self.changes {
-            let sign = match change.kind {
-                ChangeKind::Up => "up",
-                ChangeKind::Down => "DOWN",
-                ChangeKind::Appeared => "new",
-                ChangeKind::Disappeared => "gone",
-            };
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {} | {sign} |",
+                "| {} | {} | {} | {} | {} |",
                 change.message_type.as_deref().unwrap_or("(total)"),
                 change.level.label(),
                 percent_text(change.before),
                 percent_text(change.after),
+                change.kind.sign(),
+            );
+        }
+        for change in &self.request_keyed {
+            let _ = writeln!(
+                out,
+                "| {} | request_keyed | {} | {} | {} |",
+                change.message_type.as_deref().unwrap_or("(total)"),
+                percent_text(change.before),
+                percent_text(change.after),
+                change.kind.sign(),
             );
         }
     }
@@ -504,13 +577,57 @@ fn compare(report: &FidelityReport, baseline: &Baseline) -> Comparison {
     }) {
         push(Some(&gone.message_type), &gone.levels, &empty);
     }
-    let improvements = changes.iter().filter(|change| change.kind == ChangeKind::Up).count();
-    let regressions = changes.iter().filter(|change| change.kind == ChangeKind::Down).count();
+    let request_keyed = keyed_changes(report.request_keyed.as_ref(), baseline.request_keyed.as_ref());
+    let kinds = || {
+        changes
+            .iter()
+            .map(|change| change.kind)
+            .chain(request_keyed.iter().map(|change| change.kind))
+    };
+    let improvements = kinds().filter(|kind| *kind == ChangeKind::Up).count();
+    let regressions = kinds().filter(|kind| *kind == ChangeKind::Down).count();
     Comparison {
         improvements,
         regressions,
         changes,
+        request_keyed,
     }
+}
+
+/// Mudanças de `request_keyed`: total e depois cada tipo, de quem tem a métrica agora ou tinha antes.
+fn keyed_changes(now: Option<&RequestKeyed>, before: Option<&RequestKeyed>) -> Vec<KeyedChange> {
+    let mut changes = Vec::new();
+    let mut push = |message_type: Option<&str>, before: Option<f64>, after: Option<f64>| {
+        if let Some(kind) = change_of(before, after) {
+            changes.push(KeyedChange {
+                message_type: message_type.map(str::to_string),
+                before,
+                after,
+                kind,
+            });
+        }
+    };
+    push(
+        None,
+        before.and_then(|keyed| keyed.total.percent),
+        now.and_then(|keyed| keyed.total.percent),
+    );
+    let percent_of = |keyed: Option<&RequestKeyed>, name: &str| {
+        keyed
+            .and_then(|keyed| keyed.by_type.iter().find(|entry| entry.message_type == name))
+            .and_then(|entry| entry.score.percent)
+    };
+    let mut names: Vec<&str> = [now, before]
+        .into_iter()
+        .flatten()
+        .flat_map(|keyed| keyed.by_type.iter().map(|entry| entry.message_type.as_str()))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        push(Some(name), percent_of(before, name), percent_of(now, name));
+    }
+    changes
 }
 
 #[cfg(test)]
@@ -527,6 +644,7 @@ mod tests {
             state_deviations: Vec::new(),
             fallbacks: Vec::new(),
             rhythm: Vec::new(),
+            request_keyed: None,
             divergences: Vec::new(),
             warnings: Vec::new(),
             notes: Vec::new(),

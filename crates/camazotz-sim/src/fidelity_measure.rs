@@ -7,12 +7,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use camazotz_spec::{Direction, FallbackReason, MessageRole, Spec};
+use camazotz_spec::{Direction, FallbackReason, FieldRule, MessageRole, Spec};
 
 use crate::data_plan::DataPlan;
 use crate::diff_compare::{Comparer, Divergence};
 use crate::error::SimError;
 use crate::fidelity::{FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
+use crate::fidelity_keyed::measure_request_keyed;
 use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
 use crate::matcher::classify;
 use crate::plan::Plan;
@@ -22,6 +23,9 @@ use crate::state::StatePolicy;
 /// Variação aceita do ritmo medido, como fração (0,25 é 25%).
 pub const DEFAULT_TOLERANCE: f64 = 0.25;
 
+/// Semente padrão da ordem embaralhada da métrica `request_keyed`; fixa para a medida ser repetível.
+pub const DEFAULT_SHUFFLE_SEED: u64 = 0x5eed_c0de;
+
 /// Como medir.
 #[derive(Debug, Clone, Copy)]
 pub struct MeasureOptions {
@@ -29,6 +33,8 @@ pub struct MeasureOptions {
     pub seed: u64,
     /// Variação aceita do ritmo medido, como fração.
     pub tolerance: f64,
+    /// Semente da ordem embaralhada em que `request_keyed` reapresenta os pedidos gravados.
+    pub shuffle_seed: u64,
 }
 
 impl Default for MeasureOptions {
@@ -36,20 +42,65 @@ impl Default for MeasureOptions {
         Self {
             seed: 0,
             tolerance: DEFAULT_TOLERANCE,
+            shuffle_seed: DEFAULT_SHUFFLE_SEED,
         }
     }
 }
 
 /// Um pedido gravado e a resposta que o dispositivo deu a ele.
-struct Exchange {
+pub(crate) struct Exchange {
     /// Instante do pedido desde o início da gravação.
-    at: Duration,
-    request: Vec<u8>,
-    response: Option<Vec<u8>>,
+    pub(crate) at: Duration,
+    pub(crate) request: Vec<u8>,
+    pub(crate) response: Option<Vec<u8>>,
+}
+
+/// Quantos campos de eco do tipo da resposta repetem o campo do pedido; `None` quando o tipo da resposta não tem campo
+/// de eco (nada liga as duas pelo conteúdo).
+fn echo_matches(spec: &Spec, response_kind: usize, response: &[u8], request: &[u8]) -> Option<usize> {
+    let response_type = &spec.messages[response_kind];
+    let request_type = spec
+        .messages
+        .iter()
+        .find(|candidate| Some(candidate.id.as_str()) == response_type.responds_to.as_deref())?;
+    let response_layout = response_type.resolved(response)?;
+    let request_layout = request_type.resolved(request)?;
+    let mut echoes = 0;
+    let mut matches = 0;
+    for field in &response_layout.fields {
+        let Some(FieldRule::Echo(echo)) = field.rule else {
+            continue;
+        };
+        echoes += 1;
+        let Some(source) = request_layout.fields.get(echo.request_field) else {
+            continue;
+        };
+        let sent = request.get(source.offset..source.offset + source.width);
+        let received = response.get(field.offset..field.offset + field.width);
+        matches += usize::from(sent.is_some() && sent == received);
+    }
+    (echoes > 0).then_some(matches)
+}
+
+/// O pedido ainda sem resposta com que a resposta gravada mais repete campos de eco (o mais recente, no empate): o
+/// eco do id da transação decide entre pedidos em rajada. Sem campo de eco ou sem nenhum que case, quem decide é a
+/// ordem.
+fn pending_by_echo(spec: &Spec, exchanges: &[Exchange], response_kind: usize, response: &[u8]) -> Option<usize> {
+    exchanges
+        .iter()
+        .enumerate()
+        .filter(|(_, exchange)| exchange.response.is_none())
+        .filter_map(|(index, exchange)| {
+            echo_matches(spec, response_kind, response, &exchange.request)
+                .filter(|matches| *matches > 0)
+                .map(|matches| (matches, index))
+        })
+        .max()
+        .map(|(_, index)| index)
 }
 
 /// Separa a gravação em trocas (pedido e resposta) e mensagens que o dispositivo mandou por conta própria.
-fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
+pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
     let mut exchanges: Vec<Exchange> = Vec::new();
     let mut unprompted = Vec::new();
     let mut elapsed = Duration::ZERO;
@@ -67,9 +118,21 @@ fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
         let answers = kind.is_some_and(|kind| {
             spec.messages[kind].role == MessageRole::Response && spec.messages[kind].initiative.is_none()
         });
-        match exchanges.last_mut() {
-            Some(exchange) if answers && exchange.response.is_none() => exchange.response = Some(message.bytes.clone()),
-            _ => unprompted.push(Unprompted {
+        // Com respostas fora de ordem (rajada), o eco liga a resposta ao pedido dela; sem eco vale o último pedido.
+        let target = answers
+            .then(|| {
+                kind.and_then(|kind| pending_by_echo(spec, &exchanges, kind, &message.bytes))
+                    .or_else(|| {
+                        exchanges
+                            .len()
+                            .checked_sub(1)
+                            .filter(|last| exchanges[*last].response.is_none())
+                    })
+            })
+            .flatten();
+        match target {
+            Some(index) => exchanges[index].response = Some(message.bytes.clone()),
+            None => unprompted.push(Unprompted {
                 type_id: kind.map_or_else(|| UNMATCHED_TYPE.to_string(), |kind| spec.messages[kind].id.clone()),
                 at: elapsed,
             }),
@@ -179,6 +242,7 @@ pub fn measure_simulator(
             idle.mean_ms
         ));
     }
+    let request_keyed = measure_request_keyed(&plan, &exchanges, options);
     let (total, by_type) = tally.finish();
     Ok(FidelityReport {
         mode: Mode::Simulator,
@@ -195,6 +259,7 @@ pub fn measure_simulator(
             })
             .collect(),
         rhythm,
+        request_keyed,
         divergences,
         warnings: comparer.into_warnings(),
         notes,

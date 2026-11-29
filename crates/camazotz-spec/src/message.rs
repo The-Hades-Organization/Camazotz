@@ -129,13 +129,26 @@ impl MessageType {
     /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida; o token delimitado vazio fica com largura zero. `None` quando
     /// a mensagem não comporta os campos. Sem campo variável devolve uma cópia.
     pub fn resolved(&self, message: &[u8]) -> Option<MessageType> {
+        self.resolved_until(message, self.fields.len())
+    }
+
+    /// Como [`MessageType::resolved`], mas só até o campo `index` (inclusive): um pedido com mais ou menos tokens
+    /// opcionais depois dele não impede achar o campo. `None` quando `index` não existe ou o trecho não comporta.
+    pub fn field_span(&self, message: &[u8], index: usize) -> Option<std::ops::Range<usize>> {
+        let resolved = self.resolved_until(message, index.checked_add(1)?)?;
+        let field = resolved.fields.get(index)?;
+        Some(field.offset..field.offset + field.width)
+    }
+
+    /// Resolve os `count` primeiros campos; os demais ficam como na referência.
+    fn resolved_until(&self, message: &[u8], count: usize) -> Option<MessageType> {
         let mut resolved = self.clone();
         if !self.has_variable_fields() {
             return Some(resolved);
         }
         let mut cursor = self.fields.first().map_or(0, |field| field.offset);
         let mut previous_end = cursor;
-        for (field, original) in resolved.fields.iter_mut().zip(&self.fields) {
+        for (field, original) in resolved.fields.iter_mut().zip(&self.fields).take(count) {
             cursor += original.offset.saturating_sub(previous_end);
             previous_end = original.offset + original.width;
             let rest = message.get(cursor..)?;

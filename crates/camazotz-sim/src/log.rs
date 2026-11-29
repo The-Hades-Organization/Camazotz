@@ -26,6 +26,8 @@ enum Event {
     Seed,
     /// Um gancho de comportamento (N5) suprimiu uma mensagem ou teve a edição rejeitada.
     Hook,
+    /// O cliente vai discar de novo depois de a conexão cair.
+    Reconnect,
 }
 
 #[derive(Serialize)]
@@ -267,6 +269,18 @@ impl SessionLog {
         })
     }
 
+    /// Registra a nova discagem do papel cliente: `session` é a sessão que ela abrirá e `delay` a espera até lá.
+    pub fn reconnect(&self, session: u64, delay: std::time::Duration) -> io::Result<()> {
+        let detail = format!("redialing in {} ms", delay.as_millis());
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Reconnect,
+            detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
     /// Resumo do fim da sessão: pedidos sem gravação e mensagens espontâneas.
     pub fn summary(&self, session: u64, unknown_requests: u64, sent_unprompted: u64) -> io::Result<()> {
         let detail = format!("unknown_requests={unknown_requests} sent_unprompted={sent_unprompted}");
@@ -285,6 +299,11 @@ impl SessionLog {
     }
 
     pub fn sent(&self, session: u64, response: &Response) -> io::Result<()> {
+        let detail = match (response.selection, response.rewrite_reason.as_deref()) {
+            (Some(selection), Some(rewrite)) => Some(format!("{selection}; {rewrite}")),
+            (Some(selection), None) => Some(selection.to_owned()),
+            (None, rewrite) => rewrite.map(str::to_owned),
+        };
         self.write(Entry {
             timestamp: String::new(),
             instance: self.instance,
@@ -294,7 +313,7 @@ impl SessionLog {
             hex: Some(hex::encode(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
-            detail: response.rewrite_reason.as_deref(),
+            detail: detail.as_deref(),
             state_before: response.state_step.as_ref().map(|step| step.before.as_str()),
             state_after: response.state_step.as_ref().map(|step| step.after.as_str()),
             ..Entry::default()

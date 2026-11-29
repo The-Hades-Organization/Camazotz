@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -23,8 +24,12 @@ fn corpus(protocol: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no capture in the {protocol} corpus"))
 }
 
+/// Diretório próprio de cada chamada (processo e contador): o `CARGO_TARGET_TMPDIR` pode ser compartilhado com outras
+/// execuções, e um caminho fixo deixaria um teste ler o `spec.json` que outro está escrevendo.
 fn workdir(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fidelity-e2e").join(name);
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let unique = format!("{}-{}-{name}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fidelity-e2e").join(unique);
     std::fs::create_dir_all(&dir).expect("create the test work directory");
     dir
 }
