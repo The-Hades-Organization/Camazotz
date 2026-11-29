@@ -26,6 +26,8 @@ enum Event {
     Seed,
     /// Um gancho de comportamento (N5) suprimiu uma mensagem ou teve a edição rejeitada.
     Hook,
+    /// O cliente vai discar de novo depois de a conexão cair.
+    Reconnect,
 }
 
 #[derive(Serialize)]
@@ -262,6 +264,18 @@ impl SessionLog {
             hex: None,
             level: None,
             fallback_reason: None,
+            detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Registra a nova discagem do papel cliente: `session` é a sessão que ela abrirá e `delay` a espera até lá.
+    pub fn reconnect(&self, session: u64, delay: std::time::Duration) -> io::Result<()> {
+        let detail = format!("redialing in {} ms", delay.as_millis());
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Reconnect,
             detail: Some(&detail),
             ..Entry::default()
         })

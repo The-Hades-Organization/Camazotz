@@ -21,6 +21,7 @@ use crate::dynamic::{
     without_dynamic_and,
 };
 use crate::error::SimError;
+use crate::framing::Delimiters;
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
@@ -30,7 +31,7 @@ use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assi
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
-use crate::wire::Place;
+use crate::wire::{NumberFormat, Place};
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ enum FrameRule {
     SizePrefixed { place: Place, delta: i64 },
     /// Todas as mensagens gravadas do tipo têm o mesmo tamanho.
     Fixed(usize),
+    /// Marcador de início e de fim: a mensagem vai do primeiro até o primeiro marcador de fim.
+    Delimited(Delimiters),
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -58,6 +61,8 @@ struct TypePlan {
     /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
     json: Option<JsonBodyPlan>,
     frame: FrameRule,
+    /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
+    frame_fallback: FrameRule,
     mode: Mode,
 }
 
@@ -247,6 +252,8 @@ pub struct Plan {
     initial_first: Values,
     /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
     identity: Option<Arc<IdentitySwap>>,
+    /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
+    request_starts: Option<Vec<u8>>,
 }
 
 impl Plan {
@@ -276,7 +283,7 @@ impl Plan {
                     .as_deref()
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
-                let frame = derive_frame(&rules, samples);
+                let (frame, frame_fallback) = derive_frame(&rules, samples);
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
                         Mode::Verbatim(fidelity.fallback_reason)
@@ -296,6 +303,7 @@ impl Plan {
                     rules,
                     json,
                     frame,
+                    frame_fallback,
                     mode,
                 }
             })
@@ -335,8 +343,10 @@ impl Plan {
             initial_first,
             initial_last,
             identity: None,
+            request_starts: None,
         };
         plan.check_framing();
+        plan.request_starts = plan.leading_bytes();
         plan.check_reproduction();
         Ok(plan)
     }
@@ -977,6 +987,14 @@ impl Plan {
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
         }
+        // Um byte que não abre nenhum pedido não vai ser completado por bytes que ainda cheguem.
+        if self
+            .request_starts
+            .as_ref()
+            .is_some_and(|starts| !starts.contains(&buffer[0]))
+        {
+            return (None, Frame::Unrecognized);
+        }
         // Ainda podem vir bytes que completem a assinatura de algum tipo de pedido.
         let longest = self
             .spec
@@ -997,6 +1015,7 @@ impl Plan {
     fn frame_by_rule(&self, rule: FrameRule, buffer: &[u8]) -> Frame {
         match rule {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
+            FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -1037,8 +1056,42 @@ impl Plan {
             .map(|exchange| exchange.request_type)
             .collect();
         for kind in broken {
-            self.types[kind].frame = FrameRule::Unframed;
+            self.types[kind].frame = self.types[kind].frame_fallback;
         }
+    }
+
+    /// Primeiro byte de cada tipo de pedido de cliente para dispositivo; `None` se algum tipo não tem como ser
+    /// reconhecido pelo primeiro byte.
+    fn leading_bytes(&self) -> Option<Vec<u8>> {
+        let mut starts = Vec::new();
+        for (index, message) in self.spec.messages.iter().enumerate() {
+            if message.direction != Direction::ClientToDevice || message.role != MessageRole::Request {
+                continue;
+            }
+            let from_constant = message.fields.iter().find_map(|field| match &field.semantics {
+                SemanticClass::Constant { value } if field.offset == 0 => value.first().copied(),
+                _ => None,
+            });
+            let start = match self.types[index].frame {
+                FrameRule::Delimited(delimiters) => Some(delimiters.start),
+                _ => from_constant,
+            }?;
+            starts.push(start);
+        }
+        (!starts.is_empty()).then_some(starts)
+    }
+
+    /// Quantos bytes do início de `buffer` descartar quando nenhum tipo o reconhece: até o próximo byte que abre um
+    /// pedido, para a mensagem seguinte não se perder junto; sem ele, o buffer inteiro.
+    pub fn unrecognized_length(&self, buffer: &[u8]) -> usize {
+        let Some(starts) = &self.request_starts else {
+            return buffer.len();
+        };
+        buffer
+            .iter()
+            .skip(1)
+            .position(|byte| starts.contains(byte))
+            .map_or(buffer.len(), |at| at + 1)
     }
 
     /// A resposta gerada iguala a gravada, salvo nos timestamps (o relógio muda) e nos ids de sessão (o simulador
@@ -1186,17 +1239,32 @@ fn recorded_values(data: &DataPlan, recording: &Recording, classified: &[Option<
     (first, last)
 }
 
-fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
+/// A regra de enquadramento do tipo e a de reserva, usada quando a primeira não devolve cada gravado inteiro.
+fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
+    let delimited = Delimiters::derive(samples).map(FrameRule::Delimited);
+    let fallback = delimited.unwrap_or(FrameRule::Unframed);
     if let Some(Rule::Size { place, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. }))
         && let Some((first, value)) = samples.first().and_then(|first| Some((first, place.read(first)?)))
         && let Ok(delta) = i64::try_from(first.len()).and_then(|total| Ok(total - i64::try_from(value)?))
     {
-        return FrameRule::SizePrefixed { place: *place, delta };
+        // Tamanho em texto fica em posição que acompanha a largura dos campos antes dele: com marcadores, eles mandam.
+        if place.format == NumberFormat::AsciiDecimal
+            && let Some(rule) = delimited
+        {
+            return (rule, fallback);
+        }
+        return (FrameRule::SizePrefixed { place: *place, delta }, fallback);
     }
-    match samples.split_first() {
-        Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
-        _ => FrameRule::Unframed,
-    }
+    // Marcadores de controle (SOH/EOT e afins) mostram texto delimitado: o tamanho das amostras é acaso, e um pedido
+    // maior que a gravação seria cortado no tamanho dela.
+    let primary = match (delimited, samples.split_first()) {
+        (Some(rule @ FrameRule::Delimited(markers)), _) if markers.is_control_pair() => rule,
+        (_, Some((first, rest))) if rest.iter().all(|sample| sample.len() == first.len()) => {
+            FrameRule::Fixed(first.len())
+        }
+        _ => fallback,
+    };
+    (primary, fallback)
 }
 
 /// Entre as candidatas, a do mesmo estado da conversa, e se essa escolha decidiu entre respostas diferentes.

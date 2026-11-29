@@ -29,6 +29,12 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 5. **Large captures do not load into memory.** Captures are memory-mapped and read with lazy iterators.
 6. **Generic by design.** Nothing in the code, the documentation or the examples names a company, a product or a proprietary protocol of a test target.
 
+## Simulator framing and redial
+
+The simulator cuts the byte stream into requests per message type. A type framed by a size field uses it; a type whose messages all open and close with the same control bytes and have a text body (for example `0x01` ... `0x04`) is framed by those markers, because a decimal size moves with the header width and a fixed length truncates a request larger than the recorded ones. Short binary messages are never framed by markers. A new start marker before the end marker shows the end was lost: the truncated message is closed there. Bytes that open no known request are skipped up to the next start marker, so one bad frame does not swallow the ones after it. A request may arrive in any number of reads.
+
+In the client role (`--connect`) the simulator dials again whenever the connection ends (closed by the peer, I/O error, end of session), after the `reconnect_delay` of the timing model or, without one, after 1 s, 2 s, 4 s ... up to 30 s, until it is stopped. Each redial is logged as `reconnect`. `--no-reconnect` makes it serve one connection and exit.
+
 ## Diff listen mode
 
 `diff` normally dials its two targets (devices that accept connections). A device that dials the server (client role, TCP) is compared in listen mode: `--listen-a` and `--listen-b` open two ports, one device dials each, and `diff` plays the server.
