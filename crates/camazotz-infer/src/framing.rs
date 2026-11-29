@@ -153,6 +153,7 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
     let mut accepted: Vec<Decision> = proposals
         .into_iter()
         .flatten()
+        .map(|decision| weigh_length_prefix(streams, decision))
         .filter(|decision| decision.confidence >= MIN_CONFIDENCE)
         .collect();
     accepted.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
@@ -222,6 +223,42 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
         best.confidence *= 0.85;
     }
     best
+}
+
+/// Quantas mensagens por valor distinto da posição regular do cabeçalho uma leitura precisa para valer a nota cheia.
+const FULL_HEADER_REPEAT: f32 = 4.0;
+
+/// Prefixo de tamanho que fecha em poucas mensagens, com a posição "regular" do cabeçalho tendo só 2 valores em 5
+/// mensagens, é acaso: um fluxo de comandos curtos sem campo de tamanho também fecha em algum deslocamento. A nota cai
+/// na proporção em que a regularidade fica abaixo de `FULL_HEADER_REPEAT` mensagens por valor distinto.
+fn weigh_length_prefix(streams: &[&[u8]], mut decision: Decision) -> Decision {
+    let Framing::LengthPrefix(prefix) = decision.framing else {
+        return decision;
+    };
+    let mut starts: Vec<(&[u8], usize)> = Vec::new();
+    let mut min_total = usize::MAX;
+    for stream in streams {
+        for range in split(&decision.framing, stream).messages {
+            min_total = min_total.min(range.len());
+            starts.push((*stream, range.start));
+        }
+    }
+    let skipped = match prefix.encoding {
+        LengthEncoding::Fixed { width, .. } => usize::from(width),
+        LengthEncoding::Varint => 4,
+    };
+    let window = 0..16.min(min_total);
+    let Some(regularity) = header_regularity(&starts, window, prefix.offset..prefix.offset + skipped) else {
+        return decision;
+    };
+    let repeat = regularity.seen as f32 / regularity.distinct.max(1) as f32;
+    if repeat < FULL_HEADER_REPEAT {
+        decision.confidence *= repeat / FULL_HEADER_REPEAT;
+        decision.evidence.push(format!(
+            "weak evidence: the steadiest header byte repeats only {repeat:.1} time(s) per value, the size field may be chance"
+        ));
+    }
+    decision
 }
 
 /// Todas as mensagens do corte começam com o mesmo byte e terminam com o mesmo byte.

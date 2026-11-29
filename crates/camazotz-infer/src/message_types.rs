@@ -152,18 +152,41 @@ fn direction_label(direction: Direction) -> &'static str {
     }
 }
 
-/// Sentido em que a maioria das sessões começa: o dos pedidos. Empate fica com o sentido para o dispositivo.
-fn request_direction(flows: &[Flow]) -> Option<Direction> {
+/// Sentido dos pedidos: o em que a maioria das sessões começa, salvo saudação. Empate fica com o sentido para o
+/// dispositivo.
+///
+/// Quando o dispositivo fala primeiro e, em cada sessão em que isso acontece, manda mais mensagens do que o cliente
+/// (que também fala), a primeira é uma saudação que ninguém responde: os pedidos são os do cliente.
+fn request_direction(flows: &[Flow], analyses: &[FlowAnalysis], warnings: &mut Vec<String>) -> Option<Direction> {
     let mut initiators: BTreeMap<SessionId, Direction> = BTreeMap::new();
-    for flow in flows {
+    let mut counts: BTreeMap<SessionId, [usize; 2]> = BTreeMap::new();
+    for (flow, analysis) in flows.iter().zip(analyses) {
         initiators.entry(flow.session).or_insert(flow.direction);
+        counts.entry(flow.session).or_default()[usize::from(flow.direction == Direction::FromDevice)] +=
+            analysis.messages.len();
     }
     let from_device = initiators.values().filter(|d| **d == Direction::FromDevice).count();
     let to_device = initiators.len() - from_device;
     if initiators.is_empty() {
         None
     } else if from_device > to_device {
-        Some(Direction::FromDevice)
+        let greeted = initiators
+            .iter()
+            .filter(|(_, direction)| **direction == Direction::FromDevice)
+            .all(|(session, _)| {
+                counts
+                    .get(session)
+                    .is_some_and(|[client, device]| *client > 0 && device > client)
+            });
+        if greeted {
+            warnings.push(
+                "the device speaks first and sends more messages than the client in every session: its first message is read as an unanswered greeting, and the client direction carries the requests"
+                    .to_string(),
+            );
+            Some(Direction::ToDevice)
+        } else {
+            Some(Direction::FromDevice)
+        }
     } else {
         Some(Direction::ToDevice)
     }
@@ -292,7 +315,7 @@ fn groups_from_type_key(proposal: &type_key::Proposal, indexes: &[usize], total:
 pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     let mut result = TypeAnalysis::default();
     let (refs, bytes) = collect_messages(flows, analyses, &mut result.warnings);
-    result.request_direction = request_direction(flows);
+    result.request_direction = request_direction(flows, analyses, &mut result.warnings);
     let request_direction = result.request_direction.unwrap_or(Direction::ToDevice);
     // Chave textual achada no primeiro sentido: o outro sentido tenta a mesma antes de procurar outra.
     let mut key_field: Option<KeyField> = None;
