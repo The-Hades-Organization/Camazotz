@@ -52,10 +52,10 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Data | Simulator storage in editable files (initial state and what was written) |
 | Events | Spontaneous messages: what the device sends unprompted, at the observed rate |
 | Events | Event scripts: inject sequences (fault, alarm, state change) from a file |
-| Capture | Labels: mark spans of a capture with the action that produced them |
+| Capture | Labels: `camazotz mark` tags the traffic of a `relay` recording with the action that produced it; `infer --label` filters (see [labels.md](labels.md)) |
 | Capture | Mask sensitive fields (credentials, serials) in captures, specifications and reports |
 | Capture | Export a sanitised capture: `pcap` with sensitive fields masked, ready to share |
-| Capture | Live capture from a network interface (without eBPF) |
+| Capture | Live capture from a network interface (without eBPF): `camazotz capture`, behind the `live` feature (libpcap) |
 | Simulator | **Own identity**: configurable fictitious serial and MAC; refuses to start with an identifier seen in a capture unless an explicit flag allows it |
 | Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
 | Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5) |

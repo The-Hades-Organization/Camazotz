@@ -156,6 +156,17 @@ Optional top-level array `sensitive`, absent when empty. Each entry marks a fiel
 
 `infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
 
+## Actions
+
+Optional top-level array `actions`, absent when the recording has no action marks. Each entry says in which actions of the operator a message type appeared:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `actions` | array of strings | Names given to `camazotz mark`, without repeats, in the order they appeared in the recording |
+
+It only records where a type came from; the simulator does not read it. `infer --label <action>` builds the specification from one action, so every entry then lists that action alone. See [labels.md](labels.md).
+
 ## Fidelity record
 
 | Key | Values |
@@ -210,4 +221,5 @@ A text or hybrid message may carry a JSON body: the field holds an object or a l
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
 - a field has width 0 or an `offset + width` that overflows;
 - a `states` section has a duplicate state `id`, an `initial` that does not exist, a transition to or from an unknown state, a `message_type` that is not a message `id` or whose `direction` differs from the type's, or two transitions for the same state and type;
+- `actions` names a message `id` that does not exist, names the same message twice, or has an empty list or an empty action name;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

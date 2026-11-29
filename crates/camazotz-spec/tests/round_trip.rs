@@ -2,7 +2,7 @@
 
 use camazotz_spec::{
     Confidence, CounterRule, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
-    Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION,
+    Initiative, InitiativeBasis, MessageActions, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SCHEMA_VERSION,
     SemanticClass, SizeRule, SizeSpan, Spec, SpecError, State, StateMachine, StringEncoding, Transition, Transport,
 };
 
@@ -391,4 +391,50 @@ fn given_a_transition_with_the_wrong_direction_when_validated_then_it_is_invalid
     let mut bad = transition("s0", "read-request");
     bad.direction = Direction::DeviceToClient;
     assert_invalid(&with_states(vec![bad]), "direction");
+}
+
+fn actions_for(message: &str, names: &[&str]) -> MessageActions {
+    MessageActions {
+        message: message.to_owned(),
+        actions: names.iter().map(|n| (*n).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn given_a_spec_with_actions_when_serialized_and_read_back_then_they_survive() {
+    let mut spec = sample();
+    spec.actions = vec![actions_for("read-request", &["login", "poll"])];
+    let back = Spec::from_json(&spec.to_json().unwrap()).unwrap();
+    assert_eq!(back.actions, spec.actions);
+}
+
+#[test]
+fn given_a_spec_without_actions_when_serialized_then_the_key_is_absent_and_it_still_loads() {
+    let json = sample().to_json().unwrap();
+    assert!(!json.contains("\"actions\""));
+    assert!(Spec::from_json(&json).unwrap().actions.is_empty());
+}
+
+#[test]
+fn given_actions_naming_an_unknown_message_when_validated_then_the_spec_is_rejected() {
+    let mut spec = sample();
+    spec.actions = vec![actions_for("no-such-message", &["login"])];
+    assert!(matches!(spec.validate(), Err(SpecError::Invalid(_))));
+}
+
+#[test]
+fn given_actions_repeating_a_message_when_validated_then_the_spec_is_rejected() {
+    let mut spec = sample();
+    spec.actions = vec![
+        actions_for("read-request", &["login"]),
+        actions_for("read-request", &["poll"]),
+    ];
+    assert!(matches!(spec.validate(), Err(SpecError::Invalid(_))));
+}
+
+#[test]
+fn given_an_empty_action_name_when_validated_then_the_spec_is_rejected() {
+    let mut spec = sample();
+    spec.actions = vec![actions_for("read-request", &[""])];
+    assert!(matches!(spec.validate(), Err(SpecError::Invalid(_))));
 }
