@@ -72,6 +72,7 @@ pub fn score_peer_replies(
         state_deviations: deviations,
         fallbacks: Vec::new(),
         rhythm: Vec::new(),
+        request_keyed: None,
         divergences,
         warnings: comparer.into_warnings(),
         notes,

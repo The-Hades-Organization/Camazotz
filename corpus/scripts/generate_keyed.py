@@ -32,8 +32,8 @@ CODE_READ, CODE_WRITE = "000", "002"
 ROLE_REQUEST, ROLE_RESPONSE = "REQ", "RSP"
 SESSIONS = 2
 EXTRA_PER_SESSION = 14
-BURST_RATE = 0.5  # fração dos lotes com mais de um pedido em rajada
-SHUFFLE_RATE = 0.5  # fração das rajadas em que o dispositivo responde fora de ordem
+BURST_RATE = 0.8  # fração dos lotes com mais de um pedido em rajada
+SHUFFLE_RATE = 0.8  # fração das rajadas em que o dispositivo responde fora de ordem
 BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
 BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SERVER_ENDPOINT = "198.51.100.7:40000"  # constante, colado ao id nos pedidos
@@ -233,7 +233,7 @@ def generate_keyed(rng):
         queue = operations(rng, world)
         count = 0
         while queue:
-            size = rng.randrange(2, 5) if rng.random() < BURST_RATE else 1
+            size = rng.randrange(2, 6) if rng.random() < BURST_RATE else 1
             batch, queue = queue[:size], queue[size:]
             pairs = []
             for op in batch:

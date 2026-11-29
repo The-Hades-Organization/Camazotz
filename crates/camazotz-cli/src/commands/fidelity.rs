@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use camazotz_sim::{
-    Baseline, DiffConfig, FidelityReport, LinkOptions, ListenConfig, MeasureOptions, Target, measure_simulator,
-    run_fidelity_targets, score_peer_replies,
+    Baseline, DEFAULT_SHUFFLE_SEED, DiffConfig, FidelityReport, LinkOptions, ListenConfig, MeasureOptions, Target,
+    measure_simulator, run_fidelity_targets, score_peer_replies,
 };
 use camazotz_spec::{Direction as SpecDirection, Spec};
 use clap::Args;
@@ -60,6 +60,10 @@ pub struct FidelityArgs {
     /// Seed of the simulated rhythm; the same seed repeats the measurement.
     #[arg(long, value_name = "N", default_value_t = 0)]
     pub seed: u64,
+    /// Seed of the shuffled order in which the `request_keyed` metric replays the recorded requests (written
+    /// `--shuffle=SEED`). The metric is always measured with a fixed default seed; the bare flag keeps it.
+    #[arg(long, value_name = "SEED", num_args = 0..=1, require_equals = true)]
+    pub shuffle: Option<Option<u64>>,
     #[command(flatten)]
     pub target: TargetArgs,
     #[command(flatten)]
@@ -113,6 +117,7 @@ pub async fn run(args: &FidelityArgs) -> Result<(), CliError> {
             let options = MeasureOptions {
                 seed: args.seed,
                 tolerance: args.timing_tolerance / 100.0,
+                shuffle_seed: args.shuffle.flatten().unwrap_or(DEFAULT_SHUFFLE_SEED),
             };
             measure_simulator(spec, &dataset.recording()?, options).map_err(|err| CliError::failure(err.to_string()))?
         }
