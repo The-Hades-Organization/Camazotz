@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::framing::{
     Decision, Endianness, Framing, LengthCounts, LengthEncoding, LengthPrefix, MAX_MESSAGE_BYTES, MAX_REMAINDER_SHARE,
-    MIN_MESSAGES, Split, confidence_from_count, header_regularity,
+    MIN_MESSAGES, Regularity, Split, confidence_from_count, header_regularity, is_printable,
 };
 
 /// Posição mais distante do início da mensagem em que se procura o campo de tamanho.
@@ -109,6 +109,22 @@ fn field_width(prefix: &LengthPrefix) -> usize {
     }
 }
 
+/// Fração mínima de bytes imprimíveis para tratar o fluxo como texto.
+const MIN_TEXT_SHARE: f32 = 0.9;
+
+/// Num fluxo de texto, um "campo de tamanho" feito só de caracteres legíveis é texto comum caindo por acaso numa
+/// leitura que fecha, não um prefixo de tamanho.
+fn field_reads_as_text(fit: &Fit, prefix: &LengthPrefix) -> bool {
+    let width = match prefix.encoding {
+        LengthEncoding::Fixed { width, .. } => usize::from(width),
+        LengthEncoding::Varint => 1,
+    };
+    fit.starts.iter().all(|(data, start)| {
+        data.get(start + prefix.offset..start + prefix.offset + width)
+            .is_some_and(|field| field.iter().all(|byte| is_printable(*byte)))
+    })
+}
+
 /// Resultado de um candidato sobre todos os fluxos do grupo.
 struct Fit<'a> {
     prefix: LengthPrefix,
@@ -158,6 +174,12 @@ fn fit<'a>(streams: &[&'a [u8]], prefix: LengthPrefix) -> Option<Fit<'a>> {
 /// Propõe um prefixo de tamanho para o grupo de fluxos, ou `None` sem evidência suficiente.
 pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     let total: usize = streams.iter().map(|stream| stream.len()).sum();
+    let printable: usize = streams
+        .iter()
+        .flat_map(|stream| stream.iter())
+        .filter(|b| is_printable(**b))
+        .count();
+    let text_flow = printable as f32 >= MIN_TEXT_SHARE * total as f32;
     let mut valid: Vec<(Fit, Regularity)> = Vec::new();
     for prefix in candidates() {
         let Some(fit) = fit(streams, prefix) else {
@@ -174,7 +196,15 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         if !lengths_vary {
             continue;
         }
-        let skip = prefix.offset..prefix.offset + 5;
+        // O varint ocupa de 1 a 4 bytes: todos ficam fora da checagem de regularidade.
+        let skipped = match prefix.encoding {
+            LengthEncoding::Fixed { .. } => field_width(&prefix),
+            LengthEncoding::Varint => MAX_VARINT_BYTES,
+        };
+        if text_flow && field_reads_as_text(&fit, &prefix) {
+            continue;
+        }
+        let skip = prefix.offset..prefix.offset + skipped;
         let window = 0..HEADER_WINDOW.min(fit.min_total);
         let Some(regularity) = header_regularity(&fit.starts, window, skip) else {
             continue;
@@ -185,7 +215,14 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     }
     // Entre leituras válidas vale a que fecha melhor os fluxos: um tamanho errado deixa mensagens "incompletas" no
     // fim. A ordenação é estável, então a ordem dos candidatos desempata.
-    valid.sort_by_key(|(fit, _)| (fit.remainder_bytes, fit.partial_streams));
+    // Em empate de fronteiras vale o campo mais largo (o mais estreito pode só ler os bytes baixos do mesmo valor).
+    valid.sort_by_key(|(fit, _)| {
+        (
+            fit.remainder_bytes,
+            fit.partial_streams,
+            Reverse(field_width(&fit.prefix)),
+        )
+    });
     let (fit, regularity) = valid.first()?;
     let score = (fit.remainder_bytes, fit.partial_streams);
     let equivalents = valid[1..]

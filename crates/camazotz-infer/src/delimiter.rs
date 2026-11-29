@@ -1,7 +1,7 @@
 //! Detector de delimitador: sequências de terminador comuns em protocolos de texto e de registros.
 
 use crate::framing::{
-    Decision, Framing, MAX_REMAINDER_SHARE, MIN_MESSAGES, Split, confidence_from_count, header_regularity,
+    Decision, Framing, MAX_REMAINDER_SHARE, MIN_MESSAGES, Split, confidence_from_count, header_regularity, is_printable,
 };
 
 /// Terminadores testados, do mais longo para o mais curto: com `\r\n` presente, `\n` sozinho dá as mesmas
@@ -33,10 +33,6 @@ pub(crate) fn split(data: &[u8], delimiter: &[u8]) -> Split {
         }
     }
     Split::finish(messages, start, data.len(), false)
-}
-
-fn is_printable(byte: u8) -> bool {
-    matches!(byte, 0x20..=0x7E | b'\t' | b'\r' | b'\n')
 }
 
 /// Propõe um delimitador para o grupo de fluxos, ou `None` sem evidência suficiente.

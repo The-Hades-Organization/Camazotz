@@ -185,6 +185,11 @@ pub(crate) fn header_regularity(
     best
 }
 
+/// Byte de texto legível: ASCII imprimível, tabulação e quebras de linha.
+pub(crate) fn is_printable(byte: u8) -> bool {
+    matches!(byte, 0x20..=0x7E | b'\t' | b'\r' | b'\n')
+}
+
 /// Uma posição do cabeçalho e quão estável ela é.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Regularity {
@@ -194,8 +199,8 @@ pub(crate) struct Regularity {
 }
 
 impl Regularity {
-    /// Poucos valores distintos para o número de mensagens: um quarto delas, no máximo (e nunca menos que dois).
+    /// Poucos valores distintos para o número de mensagens: um oitavo delas, no máximo (e nunca menos que dois).
     pub(crate) fn is_stable(&self) -> bool {
-        self.distinct <= (self.seen / 4).max(2)
+        self.distinct <= (self.seen / 8).max(2)
     }
 }

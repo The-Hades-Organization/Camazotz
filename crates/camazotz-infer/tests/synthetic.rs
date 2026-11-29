@@ -224,7 +224,7 @@ fn given_a_flow_that_ends_at_a_gap_when_analysing_then_a_warning_says_only_the_s
 
 #[test]
 fn given_a_message_with_an_encrypted_body_when_analysing_then_the_span_is_flagged_inside_that_message_only() {
-    // Cabeçalho com tamanho de 2 bytes big-endian e tipo fixo; a 5ª mensagem leva 600 bytes aleatórios.
+    // Cabeçalho com tipo fixo e tamanho de 2 bytes big-endian; a 5ª mensagem leva 600 bytes aleatórios.
     let mut data = Vec::new();
     for index in 0..10usize {
         let body = if index == 4 {
@@ -232,8 +232,8 @@ fn given_a_message_with_an_encrypted_body_when_analysing_then_the_span_is_flagge
         } else {
             format!("status ok {index}").into_bytes()
         };
-        data.extend_from_slice(&(body.len() as u16).to_be_bytes());
         data.push(0x01);
+        data.extend_from_slice(&(body.len() as u16).to_be_bytes());
         data.extend(body);
     }
     let analysis = &analyze(&[stream_flow(data)])[0];

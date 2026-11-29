@@ -6,6 +6,10 @@ use crate::framing::{Decision, Framing, Split, confidence_from_count};
 const MAX_SIZE: usize = 256;
 /// Mínimo de registros: o tamanho fixo é a hipótese mais fraca, então exige mais repetição que as outras.
 const MIN_RECORDS: usize = 8;
+/// Máximo de valores distintos na posição estável: dados aleatórios ou texto variam demais num byte qualquer.
+const MAX_STABLE_VALUES: usize = 4;
+/// Desconto da confiança: o tamanho fixo é a hipótese mais fraca e perde para outra que dê as mesmas fronteiras.
+const FIXED_SIZE_FACTOR: f32 = 0.75;
 
 /// Parte o fluxo em registros de `size` bytes; o resto fica fora das mensagens.
 pub(crate) fn split(data: &[u8], size: usize) -> Split {
@@ -33,7 +37,7 @@ fn stable_position(streams: &[&[u8]], size: usize) -> Option<(usize, usize)> {
         if distinct > 1 {
             varies = true;
         }
-        if stable.is_none() && distinct <= (records / 8).max(2) {
+        if stable.is_none() && distinct <= (records / 8).clamp(2, MAX_STABLE_VALUES) {
             stable = Some((position, distinct));
         }
     }
@@ -62,7 +66,7 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         };
         return Some(Decision {
             framing: Framing::FixedSize { size },
-            confidence: confidence_from_count(records),
+            confidence: confidence_from_count(records) * FIXED_SIZE_FACTOR,
             evidence: vec![
                 format!("{records} records of {size} bytes tile every flow exactly"),
                 format!("record byte {position} takes {distinct} distinct value(s) across the records"),
