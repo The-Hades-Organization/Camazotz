@@ -14,7 +14,7 @@ use camazotz_spec::{
 };
 
 use crate::dynamic::{
-    Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
+    Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic,
 };
 use crate::error::SimError;
 use crate::matcher::{classify, signature_len};
@@ -105,6 +105,9 @@ pub struct Response {
     pub type_id: String,
     pub bytes: Vec<u8>,
     pub fidelity: ResponseFidelity,
+    /// Por que a resposta saiu reescrita com largura diferente da gravada (campo, largura gravada e nova); o log
+    /// registra.
+    pub rewrite_reason: Option<String>,
 }
 
 /// O que o simulador decidiu para uma mensagem recebida.
@@ -357,14 +360,13 @@ impl Plan {
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
-        let verbatim = |fidelity| (recorded.to_vec(), fidelity);
-        let (bytes, fidelity) = match plan.mode {
+        let verbatim = |fidelity| (recorded.to_vec(), fidelity, None);
+        let (bytes, fidelity, rewrite_reason) = match plan.mode {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
             Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
             Mode::Dynamic => {
-                let mut bytes = recorded.to_vec();
                 let context = Context {
                     emitted,
                     request,
@@ -373,9 +375,16 @@ impl Plan {
                 let applied = self
                     .rules_for(kind, recorded, request)
                     .ok_or(RuleError)
-                    .and_then(|rules| apply_rules(&rules, &mut bytes, &context));
+                    .and_then(|rules| assemble(&rules, &self.spec.messages[kind], recorded, &context));
                 match applied {
-                    Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
+                    Ok(assembled) => {
+                        let reason = self.describe_rewrites(kind, &assembled.rewrites);
+                        (
+                            assembled.bytes,
+                            ResponseFidelity::at(FidelityLevel::DynamicFields),
+                            reason,
+                        )
+                    }
                     Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
             }
@@ -384,7 +393,29 @@ impl Plan {
             type_id: self.spec.messages[kind].id.clone(),
             bytes,
             fidelity,
+            rewrite_reason,
         }
+    }
+
+    /// O motivo que o log registra quando algum campo saiu com largura diferente da gravada.
+    fn describe_rewrites(&self, kind: usize, rewrites: &[WidthChange]) -> Option<String> {
+        if rewrites.is_empty() {
+            return None;
+        }
+        let fields = &self.spec.messages[kind].fields;
+        let parts: Vec<String> = rewrites
+            .iter()
+            .map(|change| {
+                let name = fields.get(change.field).map_or("?", |field| field.name.as_str());
+                format!(
+                    "{} {name} rewritten with {} bytes (recorded {})",
+                    change.kind.as_str(),
+                    change.rewritten,
+                    change.recorded
+                )
+            })
+            .collect();
+        Some(parts.join("; "))
     }
 
     /// Tipo casado e enquadramento do início do buffer.
@@ -504,11 +535,11 @@ impl Plan {
 }
 
 fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
-    if let Some(Rule::Size { place, delta, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
-        return FrameRule::SizePrefixed {
-            place: *place,
-            delta: *delta,
-        };
+    if let Some(Rule::Size { place, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. }))
+        && let Some((first, value)) = samples.first().and_then(|first| Some((first, place.read(first)?)))
+        && let Ok(delta) = i64::try_from(first.len()).and_then(|total| Ok(total - i64::try_from(value)?))
+    {
+        return FrameRule::SizePrefixed { place: *place, delta };
     }
     match samples.split_first() {
         Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
