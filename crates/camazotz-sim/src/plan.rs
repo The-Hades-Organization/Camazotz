@@ -1255,8 +1255,13 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
         }
         return (FrameRule::SizePrefixed { place: *place, delta }, fallback);
     }
-    let primary = match samples.split_first() {
-        Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
+    // Marcadores de controle (SOH/EOT e afins) mostram texto delimitado: o tamanho das amostras é acaso, e um pedido
+    // maior que a gravação seria cortado no tamanho dela.
+    let primary = match (delimited, samples.split_first()) {
+        (Some(rule @ FrameRule::Delimited(markers)), _) if markers.is_control_pair() => rule,
+        (_, Some((first, rest))) if rest.iter().all(|sample| sample.len() == first.len()) => {
+            FrameRule::Fixed(first.len())
+        }
         _ => fallback,
     };
     (primary, fallback)

@@ -264,8 +264,7 @@ impl Simulator {
                     if !self.options.reconnect {
                         return Err(failure);
                     }
-                    self.log
-                        .error(session + 1, &format!("connection failed: {failure}"))?;
+                    self.log.error(session + 1, &format!("connection failed: {failure}"))?;
                     self.redial_delay(&mut gaps, &mut backoff)
                 }
             };

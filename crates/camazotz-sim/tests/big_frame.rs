@@ -58,7 +58,37 @@ fn request_type(id: &str, code: &str) -> MessageType {
         responds_to: None,
         fidelity: None,
         initiative: None,
-        fields: vec![field("start", 0, 1, SemanticClass::Constant { value: vec![0x01] })],
+        fields: vec![
+            field("start", 0, 1, SemanticClass::Constant { value: vec![0x01] }),
+            token("id", 1, 8, SemanticClass::Volatile),
+            token(
+                "address",
+                10,
+                4,
+                SemanticClass::Constant {
+                    value: b"addr".to_vec(),
+                },
+            ),
+            token(
+                "code",
+                15,
+                3,
+                SemanticClass::Variants {
+                    values: vec![code.as_bytes().to_vec()],
+                },
+            ),
+            token("path", 19, 6, SemanticClass::Volatile),
+            token("body", 26, 2, SemanticClass::Volatile),
+            field("end", 29, 1, SemanticClass::Constant { value: vec![0x04] }),
+        ],
+    }
+}
+
+/// Token terminado por NUL: a largura é a da mensagem de referência (`request("a00001", "000", "/items", "{}")`).
+fn token(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
+    Field {
+        delimiter: Some(0),
+        ..field(name, offset, width, semantics)
     }
 }
 
@@ -98,7 +128,10 @@ fn plan(role: DeviceRole) -> Plan {
     let recording = Recording::new(vec![
         recorded(Direction::ClientToDevice, request("a00001", "000", "/items", "{}")),
         recorded(Direction::DeviceToClient, READ_RESPONSE.to_vec()),
-        recorded(Direction::ClientToDevice, request("a00002", "002", "/config/x", "{\"v\":1}")),
+        recorded(
+            Direction::ClientToDevice,
+            request("a00002", "002", "/config/x", "{\"v\":1}"),
+        ),
         recorded(Direction::DeviceToClient, WRITE_RESPONSE.to_vec()),
         recorded(Direction::ClientToDevice, request("a00003", "000", "/status/1", "{}")),
         recorded(Direction::DeviceToClient, READ_RESPONSE.to_vec()),
@@ -227,8 +260,7 @@ async fn given_garbage_before_a_valid_frame_when_answering_then_the_frame_is_ans
 
     client.write_all(&traffic).await.unwrap();
 
-    let got = timeout(Duration::from_secs(2), read_until_ends_with(&mut client, READ_RESPONSE)).await;
-    eprintln!("DEBUG {got:?} {:?}", log.entries());
+    read_until_ends_with(&mut client, READ_RESPONSE).await;
     let received = log.events("received");
     let last = received.last().expect("a received entry");
     assert_eq!(last["message_type"], "read", "{received:?}");
