@@ -33,6 +33,7 @@ use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assi
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
+use crate::tlv_body::TlvPlan;
 use crate::wire::{NumberFormat, Place};
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
@@ -64,6 +65,8 @@ struct TypePlan {
     rules: Vec<Rule>,
     /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
     json: Option<JsonBodyPlan>,
+    /// Folhas dinâmicas dentro de uma estrutura TLV, quando o tipo tem uma.
+    tlv: Option<TlvPlan>,
     frame: FrameRule,
     /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
     frame_fallback: FrameRule,
@@ -323,9 +326,23 @@ impl Plan {
                             .and_then(|parent| spec.bodies.iter().find(|candidate| candidate.message == parent.id));
                         JsonBodyPlan::build(body, message, samples, request.zip(parent_body))
                     });
+                let tlv = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        let parent = request.and_then(|parent| {
+                            spec.structures
+                                .iter()
+                                .find(|candidate| candidate.message == parent.id)
+                                .map(|found| (parent, found))
+                        });
+                        TlvPlan::build(structure, message, samples, parent)
+                    });
                 TypePlan {
                     rules,
                     json,
+                    tlv,
                     frame,
                     frame_fallback,
                     mode,
@@ -967,7 +984,9 @@ impl Plan {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() && !self.reads_state(kind) => {
+            Mode::Dynamic
+                if plan.rules.is_empty() && plan.json.is_none() && plan.tlv.is_none() && !self.reads_state(kind) =>
+            {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
@@ -996,13 +1015,18 @@ impl Plan {
                 };
                 let applied = rules.ok_or(RuleError).and_then(|rules| {
                     // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
-                    match &plan.json {
-                        Some(json) => {
+                    match (&plan.json, &plan.tlv) {
+                        (Some(json), _) => {
                             let patched = json.apply(base, request, emitted, context.now)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
-                        None => assemble(&rules, &self.spec.messages[kind], base, &context),
+                        (None, Some(tlv)) => {
+                            let patched = tlv.apply(base, request, emitted)?;
+                            let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
+                            assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
+                        }
+                        (None, None) => assemble(&rules, &self.spec.messages[kind], base, &context),
                     }
                 });
                 match applied {

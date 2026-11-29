@@ -156,7 +156,9 @@ pub fn path_steps(path: &str) -> Option<Vec<&str>> {
         let tag = step.strip_suffix("[]").unwrap_or(step);
         !tag.is_empty()
             && tag.len() % 2 == 0
-            && tag.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && tag
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     });
     well_formed.then_some(steps)
 }
@@ -183,7 +185,9 @@ fn validate_width(what: &str, id: &str, width: usize) -> Result<(), SpecError> {
     if matches!(width, 1 | 2 | 4) {
         Ok(())
     } else {
-        Err(invalid(format!("structure of `{id}` has a fixed {what} of width {width} (1, 2 or 4)")))
+        Err(invalid(format!(
+            "structure of `{id}` has a fixed {what} of width {width} (1, 2 or 4)"
+        )))
     }
 }
 
@@ -202,7 +206,10 @@ pub(crate) fn validate(structures: &[Structure], messages: &[MessageType]) -> Re
             )));
         }
         if !seen.insert((id.as_str(), structure.field)) {
-            return Err(invalid(format!("`{id}` has two structures in field {}", structure.field)));
+            return Err(invalid(format!(
+                "`{id}` has two structures in field {}",
+                structure.field
+            )));
         }
         match &structure.shape {
             StructureShape::Tlv {
@@ -234,9 +241,7 @@ pub(crate) fn validate(structures: &[Structure], messages: &[MessageType]) -> Re
                     )));
                 }
                 if record.is_empty() || record.iter().any(|field| field.width == 0) {
-                    return Err(invalid(format!(
-                        "record of `{id}` must have fields, none of width 0"
-                    )));
+                    return Err(invalid(format!("record of `{id}` must have fields, none of width 0")));
                 }
             }
         }
@@ -255,10 +260,16 @@ fn validate_nodes(
     let mut paths = HashSet::new();
     for node in nodes {
         let Some(steps) = path_steps(&node.path) else {
-            return Err(invalid(format!("structure of `{id}` has the malformed path `{}`", node.path)));
+            return Err(invalid(format!(
+                "structure of `{id}` has the malformed path `{}`",
+                node.path
+            )));
         };
         if !paths.insert(node.path.as_str()) {
-            return Err(invalid(format!("structure of `{id}` lists the path `{}` twice", node.path)));
+            return Err(invalid(format!(
+                "structure of `{id}` lists the path `{}` twice",
+                node.path
+            )));
         }
         if steps.len() > max_depth {
             return Err(invalid(format!(

@@ -368,7 +368,7 @@ fn single_block_length_span(messages: &[&[u8]]) -> Option<Range<usize>> {
     } else {
         MAX_OFFSET.max(OPCODE_REACH)
     };
-    (fitting as f32 >= LENGTH_LIKE_SHARE * messages.len() as f32).then(|| 1..end)
+    (fitting as f32 >= LENGTH_LIKE_SHARE * messages.len() as f32).then_some(1..end)
 }
 
 /// Procura o opcode de um conjunto de mensagens do mesmo sentido. `excluded` é a faixa do campo de tamanho do

@@ -47,6 +47,7 @@ mod state;
 mod store;
 mod timestamp;
 mod timing;
+mod tlv_body;
 mod wire;
 
 pub use acceptance::{AcceptanceReport, Expectation, ScriptStep, StepFailure, evaluate_script, run_acceptance};

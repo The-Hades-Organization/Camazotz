@@ -436,10 +436,13 @@ fn validate_data(
                 }
             }
             DataTarget::Tlv { path } => {
-                let known = structures.iter().filter(|structure| &structure.message == id).any(|structure| {
-                    matches!(&structure.shape, crate::structure::StructureShape::Tlv { nodes, .. }
+                let known = structures
+                    .iter()
+                    .filter(|structure| &structure.message == id)
+                    .any(|structure| {
+                        matches!(&structure.shape, crate::structure::StructureShape::Tlv { nodes, .. }
                         if nodes.iter().any(|node| &node.path == path))
-                });
+                    });
                 if known {
                     Ok(())
                 } else {

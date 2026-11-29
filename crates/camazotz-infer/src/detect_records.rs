@@ -65,7 +65,7 @@ fn try_position(messages: &[&[u8]], offset: usize, width: usize) -> Option<Recor
             continue;
         };
         let rest = message.len() - (offset + width);
-        if count > 0 && rest % count == 0 {
+        if count > 0 && rest.is_multiple_of(count) {
             let record = rest / count;
             if (MIN_RECORD..=MAX_RECORD).contains(&record) {
                 *widths.entry(record).or_default() += 1;

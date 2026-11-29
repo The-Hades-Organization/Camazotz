@@ -218,11 +218,7 @@ fn path_text(fitted: &Fitted, path: &Path) -> String {
         for byte in tag {
             text.push_str(&format!("{byte:02x}"));
         }
-        let repeats = depth + 1 < path.len()
-            && fitted
-                .shape
-                .get(&path[..=depth].to_vec())
-                .is_some_and(|(_, _, most)| *most > 1);
+        let repeats = depth + 1 < path.len() && fitted.shape.get(&path[..=depth]).is_some_and(|(_, _, most)| *most > 1);
         if repeats {
             text.push_str("[]");
         }
