@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use camazotz_spec::{FieldRule, MessageType, SemanticClass};
+use camazotz_spec::{FieldRule, MessageType, SemanticClass, SizeSpan};
 
 use crate::timestamp::StampLayout;
 use crate::wire::{NumberFormat, Place};
@@ -31,12 +31,42 @@ impl Span {
     }
 }
 
+/// O trecho da mensagem que um campo de tamanho mede.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// A mensagem inteira.
+    WholeMessage,
+    /// Do fim do campo ao fim da mensagem.
+    AfterField,
+    /// O campo seguinte, com a largura que ele tem na mensagem em que a regra vale.
+    NextField { width: usize },
+}
+
+impl Measure {
+    /// Comprimento do trecho numa mensagem de `length` bytes em que o campo de tamanho ocupa `place`.
+    fn length(self, place: Place, length: usize) -> Option<i64> {
+        let bytes = match self {
+            Self::WholeMessage => length,
+            Self::AfterField => length.checked_sub(place.end()?)?,
+            Self::NextField { width } => width,
+        };
+        i64::try_from(bytes).ok()
+    }
+}
+
 /// Como um campo dinâmico é recalculado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
-    /// Valor = tamanho total da mensagem menos `delta`. O `delta` absorve o que o campo não conta (o cabeçalho, ou o
-    /// próprio campo).
-    Size { place: Place, delta: i64, field: usize },
+    /// Valor = (comprimento de `measure` menos `delta`) / `scale`. O `delta` absorve o que o campo não conta (o
+    /// cabeçalho, ou o próprio campo); medir o trecho certo é o que mantém o valor exato quando um campo de largura
+    /// variável antes dele muda de largura.
+    Size {
+        place: Place,
+        measure: Measure,
+        scale: i64,
+        delta: i64,
+        field: usize,
+    },
     /// Valor = `start + step * n`, com `n` mensagens do tipo já emitidas na sessão, dentro da largura do campo.
     Counter {
         place: Place,
@@ -44,19 +74,55 @@ pub enum Rule {
         step: u64,
         field: usize,
     },
-    /// Copia do pedido recebido o trecho `source` para o trecho `target` da resposta.
+    /// Copia do pedido recebido o trecho `source` para o trecho `target` da resposta. Em campo delimitado
+    /// (`delimiter`) o valor novo pode ter outra largura que o gravado.
     Echo {
         target: Span,
         source: Span,
         field: usize,
         source_field: usize,
+        delimiter: Option<u8>,
     },
-    /// Escreve o horário atual no formato do layout.
+    /// Escreve o horário atual no formato do layout; em campo delimitado a largura do layout vale, mesmo que a
+    /// gravada fosse outra.
     Timestamp {
         target: Span,
         layout: StampLayout,
         field: usize,
+        delimiter: Option<u8>,
     },
+}
+
+/// O que gerou uma mudança de largura na resposta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewriteKind {
+    Echo,
+    Timestamp,
+}
+
+impl RewriteKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Echo => "echo",
+            Self::Timestamp => "timestamp",
+        }
+    }
+}
+
+/// Campo da resposta que saiu com largura diferente da gravada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidthChange {
+    pub field: usize,
+    pub kind: RewriteKind,
+    pub recorded: usize,
+    pub rewritten: usize,
+}
+
+/// Mensagem montada: os bytes e os campos que mudaram de largura.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assembled {
+    pub bytes: Vec<u8>,
+    pub rewrites: Vec<WidthChange>,
 }
 
 /// O que o recálculo precisa saber além da mensagem gravada.
@@ -139,7 +205,8 @@ pub fn derive_rules(message: &MessageType, samples: &[&[u8]], request: Option<&M
     for (index, field) in layout.fields.iter().enumerate() {
         match field.semantics {
             SemanticClass::Size | SemanticClass::Counter => {
-                rules.extend(numeric_rule(field, index, samples, first));
+                let next_width = layout.fields.get(index + 1).map(|next| next.width);
+                rules.extend(numeric_rule(field, index, next_width, samples, first));
             }
             SemanticClass::Echo => rules.extend(echo_rule(field, index, request)),
             SemanticClass::Timestamp => rules.extend(timestamp_rule(field, index, first)),
@@ -149,16 +216,17 @@ pub fn derive_rules(message: &MessageType, samples: &[&[u8]], request: Option<&M
     rules
 }
 
-fn numeric_rule(field: &camazotz_spec::Field, index: usize, samples: &[&[u8]], first: &[u8]) -> Option<Rule> {
+fn numeric_rule(
+    field: &camazotz_spec::Field,
+    index: usize,
+    next_width: Option<usize>,
+    samples: &[&[u8]],
+    first: &[u8],
+) -> Option<Rule> {
     let place = place_of(field, Some(first));
     let start = place.read(first)?;
     if matches!(field.semantics, SemanticClass::Size) {
-        let (total, value) = (i64::try_from(first.len()).ok()?, i64::try_from(start).ok()?);
-        return Some(Rule::Size {
-            place,
-            delta: total - value,
-            field: index,
-        });
+        return size_rule(field, place, index, next_width, first);
     }
     let step = samples
         .get(1)
@@ -172,17 +240,47 @@ fn numeric_rule(field: &camazotz_spec::Field, index: usize, samples: &[&[u8]], f
     })
 }
 
-/// O eco só tem regra quando o campo do pedido existe e tem a mesma largura do da resposta.
+/// O trecho medido e a escala vêm da regra da especificação (sem regra, a mensagem inteira); o `delta` vem da
+/// amostra, que é o que o plano confere depois contra as gravações.
+fn size_rule(
+    field: &camazotz_spec::Field,
+    place: Place,
+    index: usize,
+    next_width: Option<usize>,
+    first: &[u8],
+) -> Option<Rule> {
+    let (span, scale) = match field.rule {
+        Some(FieldRule::Size(rule)) => (rule.span, i64::try_from(rule.scale).ok().filter(|scale| *scale > 0)?),
+        _ => (SizeSpan::WholeMessage, 1),
+    };
+    let measure = match span {
+        SizeSpan::WholeMessage => Measure::WholeMessage,
+        SizeSpan::AfterField => Measure::AfterField,
+        SizeSpan::NextField => Measure::NextField { width: next_width? },
+    };
+    let value = i64::try_from(place.read(first)?).ok()?;
+    Some(Rule::Size {
+        place,
+        measure,
+        scale,
+        delta: measure.length(place, first.len())? - value.checked_mul(scale)?,
+        field: index,
+    })
+}
+
+/// O eco só tem regra quando o campo do pedido existe e tem a mesma largura do da resposta, ou quando o campo da
+/// resposta é delimitado e acompanha a largura do valor que chegar.
 fn echo_rule(field: &camazotz_spec::Field, index: usize, request: Option<&MessageType>) -> Option<Rule> {
     let Some(FieldRule::Echo(echo)) = field.rule else {
         return None;
     };
     let source = request?.fields.get(echo.request_field)?;
-    (source.width == field.width).then(|| Rule::Echo {
+    (source.width == field.width || field.delimiter.is_some()).then(|| Rule::Echo {
         target: Span::of(field),
         source: Span::of(source),
         field: index,
         source_field: echo.request_field,
+        delimiter: field.delimiter,
     })
 }
 
@@ -196,7 +294,79 @@ fn timestamp_rule(field: &camazotz_spec::Field, index: usize, first: &[u8]) -> O
         target: Span::of(field),
         layout,
         field: index,
+        delimiter: field.delimiter,
     })
+}
+
+/// Leva `rule` para o layout de largura variável `layout` (de `request`, no caso do eco): refaz trechos e a largura do
+/// campo seguinte, mantendo o `delta` do tamanho. `None` quando um campo da regra não existe.
+fn moved(rule: &Rule, layout: &MessageType, request: Option<&MessageType>) -> Option<Rule> {
+    let place_at = |place: Place, field: usize| {
+        let at = layout.fields.get(field)?;
+        Some(Place {
+            offset: at.offset,
+            width: at.width,
+            ..place
+        })
+    };
+    let span = |field: usize| layout.fields.get(field).map(Span::of);
+    match *rule {
+        Rule::Size {
+            place,
+            measure,
+            scale,
+            delta,
+            field,
+        } => {
+            let measure = match measure {
+                Measure::NextField { .. } => Measure::NextField {
+                    width: layout.fields.get(field + 1)?.width,
+                },
+                other => other,
+            };
+            Some(Rule::Size {
+                place: place_at(place, field)?,
+                measure,
+                scale,
+                delta,
+                field,
+            })
+        }
+        Rule::Counter {
+            place,
+            start,
+            step,
+            field,
+        } => Some(Rule::Counter {
+            place: place_at(place, field)?,
+            start,
+            step,
+            field,
+        }),
+        Rule::Echo {
+            field,
+            source_field,
+            delimiter,
+            ..
+        } => Some(Rule::Echo {
+            target: span(field)?,
+            source: request?.fields.get(source_field).map(Span::of)?,
+            field,
+            source_field,
+            delimiter,
+        }),
+        Rule::Timestamp {
+            layout: stamp,
+            field,
+            delimiter,
+            ..
+        } => Some(Rule::Timestamp {
+            target: span(field)?,
+            layout: stamp,
+            field,
+            delimiter,
+        }),
+    }
 }
 
 /// Refaz os trechos de `rules` para o layout de largura variável de uma mensagem: `layout` é o tipo resolvido contra a
@@ -207,51 +377,27 @@ pub fn relocate(
     request: Option<&MessageType>,
     recorded: &[u8],
 ) -> Option<Vec<Rule>> {
-    let moved = |place: Place, field: usize| {
-        let at = layout.fields.get(field)?;
-        Some(Place {
-            offset: at.offset,
-            width: at.width,
-            ..place
-        })
-    };
-    let span = |field: usize| layout.fields.get(field).map(Span::of);
     rules
         .iter()
-        .map(|rule| match *rule {
-            Rule::Size { place, field, .. } => {
-                let place = moved(place, field)?;
-                // O tamanho gravado vale para a gravada: o delta absorve o que o campo não conta nela.
-                let value = i64::try_from(place.read(recorded)?).ok()?;
-                let delta = i64::try_from(recorded.len()).ok()? - value;
-                Some(Rule::Size { place, delta, field })
-            }
-            Rule::Counter {
+        .map(|rule| match moved(rule, layout, request)? {
+            // O tamanho gravado vale para a gravada: o delta absorve o que o campo não conta nela.
+            Rule::Size {
                 place,
-                start,
-                step,
+                measure,
+                scale,
                 field,
-            } => Some(Rule::Counter {
-                place: moved(place, field)?,
-                start,
-                step,
-                field,
-            }),
-            Rule::Echo {
-                field, source_field, ..
-            } => Some(Rule::Echo {
-                target: span(field)?,
-                source: request?.fields.get(source_field).map(Span::of)?,
-                field,
-                source_field,
-            }),
-            Rule::Timestamp {
-                layout: stamp, field, ..
-            } => Some(Rule::Timestamp {
-                target: span(field)?,
-                layout: stamp,
-                field,
-            }),
+                ..
+            } => {
+                let value = i64::try_from(place.read(recorded)?).ok()?;
+                Some(Rule::Size {
+                    place,
+                    measure,
+                    scale,
+                    delta: measure.length(place, recorded.len())? - value.checked_mul(scale)?,
+                    field,
+                })
+            }
+            other => Some(other),
         })
         .collect()
 }
@@ -272,34 +418,168 @@ pub fn without_dynamic(layout: &MessageType, bytes: &[u8], echoed: &[usize]) -> 
         .collect()
 }
 
-/// Recalcula na própria mensagem os campos regidos por `rules`. Em erro a mensagem pode ter ficado pela metade: o
-/// chamador descarta.
+/// Valor novo de um campo de eco ou de timestamp.
+struct Replacement {
+    target: Span,
+    bytes: Vec<u8>,
+    field: usize,
+    kind: RewriteKind,
+    delimiter: Option<u8>,
+}
+
+impl Replacement {
+    /// Largura nova só vale em campo delimitado, e o valor não pode conter o próprio delimitador: ele fecharia o campo
+    /// antes da hora e deslocaria tudo o que vem depois.
+    fn check(&self) -> Result<(), RuleError> {
+        match self.delimiter {
+            Some(delimiter) if self.bytes.contains(&delimiter) => Err(RuleError),
+            None if self.bytes.len() != self.target.width => Err(RuleError),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// O valor que `rule` escreve, quando é regra de conteúdo. `None` para tamanho e contador, e para o eco na abertura da
+/// sessão (sem pedido, o campo fica como gravado).
+fn replacement(rule: &Rule, context: &Context<'_>) -> Result<Option<Replacement>, RuleError> {
+    match *rule {
+        Rule::Echo {
+            target,
+            source,
+            field,
+            delimiter,
+            ..
+        } => {
+            let Some(request) = context.request else {
+                return Ok(None);
+            };
+            let copied = source
+                .end()
+                .and_then(|end| request.get(source.offset..end))
+                .ok_or(RuleError)?;
+            Ok(Some(Replacement {
+                target,
+                bytes: copied.to_vec(),
+                field,
+                kind: RewriteKind::Echo,
+                delimiter,
+            }))
+        }
+        Rule::Timestamp {
+            target,
+            layout,
+            field,
+            delimiter,
+        } => Ok(Some(Replacement {
+            target,
+            bytes: layout.render(context.now),
+            field,
+            kind: RewriteKind::Timestamp,
+            delimiter,
+        })),
+        Rule::Size { .. } | Rule::Counter { .. } => Ok(None),
+    }
+}
+
+/// Recalcula na própria mensagem os campos regidos por `rules`, sem mudar o comprimento dela. Em erro a mensagem pode
+/// ter ficado pela metade: o chamador descarta. Para mensagem com campo que muda de largura, `assemble`.
 pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) -> Result<(), RuleError> {
     for rule in rules {
+        if let Some(replaced) = replacement(rule, context)? {
+            write_bytes(replaced.target, message, &replaced.bytes)?;
+            continue;
+        }
         match *rule {
-            Rule::Size { place, delta, .. } => {
-                let total = i64::try_from(message.len()).map_err(|_| RuleError)?;
-                let value = u64::try_from(total - delta).map_err(|_| RuleError)?;
-                write_number(place, message, value)?;
+            Rule::Size {
+                place,
+                measure,
+                scale,
+                delta,
+                ..
+            } => {
+                let measured = measure.length(place, message.len()).ok_or(RuleError)?;
+                let value = measured.checked_sub(delta).ok_or(RuleError)?;
+                if scale == 0 || value % scale != 0 {
+                    return Err(RuleError);
+                }
+                write_number(place, message, u64::try_from(value / scale).map_err(|_| RuleError)?)?;
             }
             Rule::Counter { place, start, step, .. } => {
                 let advanced = i128::from(start) + i128::from(step) * i128::from(context.emitted);
                 let value = wrap_into(place, advanced);
                 write_number(place, message, value)?;
             }
-            Rule::Echo { target, source, .. } => {
-                // Na abertura da sessão não há pedido: o campo fica como gravado.
-                let Some(request) = context.request else { continue };
-                let copied = source
-                    .end()
-                    .and_then(|end| request.get(source.offset..end))
-                    .ok_or(RuleError)?;
-                write_bytes(target, message, copied)?;
-            }
-            Rule::Timestamp { target, layout, .. } => write_bytes(target, message, &layout.render(context.now))?,
+            Rule::Echo { .. } | Rule::Timestamp { .. } => {}
         }
     }
     Ok(())
+}
+
+/// Monta a resposta a partir da gravada `recorded`: escreve o eco e os timestamps com a largura que o valor novo tem,
+/// desloca o que vem depois e só então recalcula tamanhos e contadores sobre o resultado. `rules` já está refeito para
+/// `recorded` (ver `relocate`) e `layout` é o tipo, sem resolver, a que a mensagem pertence.
+pub fn assemble(
+    rules: &[Rule],
+    layout: &MessageType,
+    recorded: &[u8],
+    context: &Context<'_>,
+) -> Result<Assembled, RuleError> {
+    let mut replacements = Vec::new();
+    for rule in rules {
+        replacements.extend(replacement(rule, context)?);
+    }
+    replacements.sort_by_key(|replaced| replaced.target.offset);
+    let mut bytes = Vec::with_capacity(recorded.len());
+    let mut cursor = 0;
+    for replaced in &replacements {
+        replaced.check()?;
+        let end = replaced.target.end().ok_or(RuleError)?;
+        bytes.extend_from_slice(recorded.get(cursor..replaced.target.offset).ok_or(RuleError)?);
+        bytes.extend_from_slice(&replaced.bytes);
+        cursor = end;
+        if cursor > recorded.len() {
+            return Err(RuleError);
+        }
+    }
+    bytes.extend_from_slice(&recorded[cursor..]);
+
+    let rewrites: Vec<WidthChange> = replacements
+        .iter()
+        .filter(|replaced| replaced.bytes.len() != replaced.target.width)
+        .map(|replaced| WidthChange {
+            field: replaced.field,
+            kind: replaced.kind,
+            recorded: replaced.target.width,
+            rewritten: replaced.bytes.len(),
+        })
+        .collect();
+    let numeric: Vec<Rule> = rules
+        .iter()
+        .filter(|rule| matches!(rule, Rule::Size { .. } | Rule::Counter { .. }))
+        .copied()
+        .collect();
+    let numeric = if rewrites.is_empty() {
+        numeric
+    } else {
+        // Os campos depois do que mudou de largura estão em outros offsets: refaz o layout sobre o resultado.
+        let resolved = layout.resolved(&bytes).ok_or(RuleError)?;
+        let kept = rewrites.iter().all(|change| {
+            resolved
+                .fields
+                .get(change.field)
+                .is_some_and(|field| field.width == change.rewritten)
+        });
+        if !kept {
+            return Err(RuleError);
+        }
+        numeric
+            .iter()
+            .map(|rule| moved(rule, &resolved, None))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(RuleError)?
+    };
+    apply_rules(&numeric, &mut bytes, context)?;
+    Ok(Assembled { bytes, rewrites })
 }
 
 /// Leva o valor para dentro da largura do campo: binário volta por máscara de bits; decimal ASCII volta em
@@ -571,5 +851,155 @@ mod tests {
         let ty = message(vec![field("len", 0, 2, SemanticClass::Size)]);
         let rules = derive_rules(&ty, &[&[0x31, 0x32, 9]], None);
         assert!(matches!(rules[0], Rule::Size { place, .. } if place.format == NumberFormat::Binary));
+    }
+
+    /// Pedido com o endpoint delimitado e resposta com o tamanho (do fim do campo ao fim), o eco do endpoint e um corpo
+    /// de largura fixa depois do separador.
+    fn delimited_pair() -> (MessageType, MessageType) {
+        let mut endpoint = field("endpoint", 0, 5, SemanticClass::Volatile);
+        endpoint.delimiter = Some(b';');
+        let mut request = message(vec![endpoint]);
+        request.role = MessageRole::Request;
+        request.id = "req".to_owned();
+        let size = ruled(
+            field("len", 0, 5, SemanticClass::Size),
+            FieldRule::Size(camazotz_spec::SizeRule {
+                span: SizeSpan::AfterField,
+                scale: 1,
+                delta: 0,
+            }),
+        );
+        let mut echoed = ruled(
+            field("endpoint", 5, 5, SemanticClass::Echo),
+            FieldRule::Echo(camazotz_spec::EchoRule { request_field: 0 }),
+        );
+        echoed.delimiter = Some(b';');
+        let mut response = message(vec![size, echoed, field("body", 11, 4, SemanticClass::Unknown)]);
+        response.responds_to = Some("req".to_owned());
+        (request, response)
+    }
+
+    const RECORDED: &[u8] = b"0001012345;body";
+
+    fn assemble_echo(request_bytes: &[u8]) -> Result<Assembled, RuleError> {
+        let (request, response) = delimited_pair();
+        let rules = derive_rules(&response, &[RECORDED], Some(&request));
+        let layout = response.resolved(RECORDED).unwrap();
+        let request_layout = request.resolved(request_bytes).ok_or(RuleError)?;
+        let rules = relocate(&rules, &layout, Some(&request_layout), RECORDED).unwrap();
+        let context = Context {
+            request: Some(request_bytes),
+            ..emitted(0)
+        };
+        assemble(&rules, &response, RECORDED, &context)
+    }
+
+    #[test]
+    fn a_shorter_echo_moves_the_rest_and_keeps_the_size_exact() {
+        let assembled = assemble_echo(b"12;x").unwrap();
+        assert_eq!(assembled.bytes, b"0000712;body");
+        assert_eq!(
+            assembled.rewrites,
+            [WidthChange {
+                field: 1,
+                kind: RewriteKind::Echo,
+                recorded: 5,
+                rewritten: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn a_longer_echo_moves_the_rest_and_keeps_the_size_exact() {
+        let assembled = assemble_echo(b"1234567;x").unwrap();
+        assert_eq!(assembled.bytes, b"000121234567;body");
+        assert_eq!(assembled.rewrites[0].rewritten, 7);
+    }
+
+    #[test]
+    fn an_echo_of_the_recorded_width_reports_no_rewrite() {
+        let assembled = assemble_echo(b"54321;x").unwrap();
+        assert_eq!(assembled.bytes, b"0001054321;body");
+        assert!(assembled.rewrites.is_empty());
+    }
+
+    #[test]
+    fn an_empty_echo_is_written_as_an_empty_token() {
+        let assembled = assemble_echo(b";x").unwrap();
+        assert_eq!(assembled.bytes, b"00005;body");
+    }
+
+    #[test]
+    fn an_echo_holding_the_delimiter_is_an_error() {
+        // O pedido sem delimitador: o campo vai até o fim e o valor carrega o `;` que fecharia a resposta antes da hora.
+        let (_, response) = delimited_pair();
+        let (request, _) = delimited_pair();
+        let rules = derive_rules(&response, &[RECORDED], Some(&request));
+        let layout = response.resolved(RECORDED).unwrap();
+        let mut rules = relocate(&rules, &layout, Some(&request), RECORDED).unwrap();
+        for rule in &mut rules {
+            if let Rule::Echo { source, .. } = rule {
+                *source = Span { offset: 0, width: 4 };
+            }
+        }
+        let context = Context {
+            request: Some(b"1;23"),
+            ..emitted(0)
+        };
+        assert_eq!(assemble(&rules, &response, RECORDED, &context), Err(RuleError));
+    }
+
+    #[test]
+    fn a_fixed_field_with_another_width_is_an_error() {
+        let (request, mut response) = pair();
+        response.fields[0].width = 6;
+        let rules = derive_rules(&response, &[b"\x01000007"], Some(&request));
+        let mut shorter = request.clone();
+        shorter.fields[0].width = 4;
+        let layout = response.resolved(b"\x01000007").unwrap();
+        let rules = relocate(&rules, &layout, Some(&shorter), b"\x01000007").unwrap();
+        let context = Context {
+            request: Some(b"\x010004"),
+            ..emitted(0)
+        };
+        assert_eq!(assemble(&rules, &response, b"\x01000007", &context), Err(RuleError));
+    }
+
+    #[test]
+    fn a_delimited_timestamp_takes_the_width_of_its_layout() {
+        let mut stamp = ruled(
+            field("time", 1, 8, SemanticClass::Timestamp),
+            FieldRule::Timestamp(camazotz_spec::TimestampRule {
+                format: camazotz_spec::TimestampFormat::TimeHms,
+            }),
+        );
+        stamp.delimiter = Some(b';');
+        let ty = message(vec![stamp, field("tail", 9, 1, SemanticClass::Unknown)]);
+        let rules = derive_rules(&ty, &[b"\x0112:00:00;t"], None);
+        // Outra gravada do mesmo tipo, com o token mais curto.
+        let recorded = b"\x019:00:00;t";
+        let layout = ty.resolved(recorded).unwrap();
+        let rules = relocate(&rules, &layout, None, recorded).unwrap();
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(13 * 3600 + 5 * 60 + 9);
+        let assembled = assemble(&rules, &ty, recorded, &Context { now, ..emitted(0) }).unwrap();
+        assert_eq!(assembled.bytes, b"\x0113:05:09;t");
+        assert_eq!(assembled.rewrites[0].kind, RewriteKind::Timestamp);
+        assert_eq!(
+            (assembled.rewrites[0].recorded, assembled.rewrites[0].rewritten),
+            (7, 8)
+        );
+    }
+
+    #[test]
+    fn binary_messages_assemble_to_the_same_bytes_as_apply_rules() {
+        let (request, response) = pair();
+        let rules = derive_rules(&response, &[b"\x01000007tail"], Some(&request));
+        let context = Context {
+            request: Some(b"\x01000042other"),
+            ..emitted(0)
+        };
+        let assembled = assemble(&rules, &response, b"\x01000007tail", &context).unwrap();
+        assert_eq!(assembled.bytes, b"\x01000042tail");
+        assert!(assembled.rewrites.is_empty());
     }
 }

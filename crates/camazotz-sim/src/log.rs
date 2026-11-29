@@ -81,7 +81,11 @@ impl SessionLog {
     /// Mensagem que o simulador mandou sem pedido, com a base da iniciativa registrada na spec.
     pub fn sent_unprompted(&self, session: u64, unprompted: &Unprompted) -> io::Result<()> {
         let response = &unprompted.response;
-        let detail = format!("device-initiated: {}", unprompted.basis.as_str());
+        let mut detail = format!("device-initiated: {}", unprompted.basis.as_str());
+        if let Some(reason) = &response.rewrite_reason {
+            detail.push_str("; ");
+            detail.push_str(reason);
+        }
         self.write(Entry {
             timestamp: String::new(),
             session,
@@ -118,7 +122,7 @@ impl SessionLog {
             hex: Some(hex::encode(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
-            detail: None,
+            detail: response.rewrite_reason.as_deref(),
         })
     }
 

@@ -443,6 +443,69 @@ fn simulator_dials_stays_quiet_then_answers_the_handshake_and_every_resource() {
     assert!(summary.contains("sent_unprompted=0"), "{summary}");
 }
 
+/// O pedido com o endereço:porta do cliente com um dígito a menos na porta (ou a mais, com `grow`): a resposta ecoa o
+/// campo e tem de acompanhar a largura nova, com o tamanho refeito.
+fn endpoint_of_other_width(request: &[u8], grow: bool) -> Vec<u8> {
+    let mut parts: Vec<Vec<u8>> = request.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect();
+    if grow {
+        parts[1].push(b'7');
+    } else {
+        parts[1].pop();
+    }
+    parts.join(&0)
+}
+
+#[test]
+fn simulator_echoes_a_client_endpoint_of_another_width_and_keeps_the_size_exact() {
+    let dir = workdir("echo-width");
+    let spec = infer_spec("echo-width");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listen on a free port");
+    let address = listener.local_addr().expect("local address").to_string();
+    let child = simulator_command(&spec, &address)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the simulator");
+    let _simulator = Simulator(child);
+    let (mut stream, _) = listener.accept().expect("the simulator dials the server");
+    stream.set_read_timeout(Some(WAIT)).expect("read timeout");
+    drop(dir);
+
+    let recorded = messages(0);
+    // O handshake abre a sessão, na largura gravada.
+    stream.write_all(&renewed(&recorded[0], 0)).expect("send the handshake");
+    read_message(&mut stream);
+    let mut asked = BTreeSet::new();
+    for (serial, request) in recorded.iter().enumerate().skip(1) {
+        if path_of(request) == PARAMS_PATH || !asked.insert(path_of(request)) || asked.len() > 3 {
+            continue;
+        }
+        for grow in [false, true] {
+            let sent = endpoint_of_other_width(&renewed(request, serial), grow);
+            stream.write_all(&sent).expect("send the request");
+            let response = read_message(&mut stream);
+            let name = path_of(request);
+            assert_eq!(
+                token(&response, 1),
+                endpoint_of(&sent),
+                "{name}: the endpoint is echoed with its new width"
+            );
+            assert_eq!(
+                token(&response, 3),
+                name,
+                "{name}: the response is of the asked resource"
+            );
+            let body = token_from_end(&response, 2);
+            assert_eq!(
+                token_from_end(&response, 3),
+                format!("{:05}", body.len()),
+                "{name}: the length matches the body"
+            );
+        }
+    }
+    assert!(asked.len() >= 3, "several resources were asked: {asked:?}");
+}
+
 /// Endereço de loopback livre: abre a porta 0 e a solta para o `diff` abrir em seguida.
 fn free_address() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listen on a free port");

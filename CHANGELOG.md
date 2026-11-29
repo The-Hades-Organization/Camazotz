@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The simulator assembles a response whose echo or timestamp field is a delimited text token with the width the new value has, instead of copying the value into the recorded width: a request with a client endpoint of another width is answered with the endpoint echoed whole, the rest of the message shifted, and size fields recomputed over the result (a size that measures the part after its field, or the next field, stays exact; a decimal ASCII size keeps its width). A value that holds the field delimiter, or another width in a fixed field, falls back to the recorded response (`plan_did_not_reproduce`). The session log records the field, the recorded width and the new width in `detail` when a response was rewritten with another width.
+
 ### Fixed
 
 - `camazotz-infer` cuts a text token that glues a transaction id to the next token with no separator (an id followed by an endpoint in the request, by a serial in the response): when the digit run has the same width in every message of the direction, the id becomes its own field (counter in the request, echo in the response) and the rest keeps its shape (an endpoint stays volatile and echoed). A digit run of varying width, with nothing after it, shorter than three digits or in a token that never changes is left alone; the cut is decided over the whole direction, so a type seen once is cut like its siblings. The cut also covers an alphanumeric id: when the values of a token share a constant suffix of four bytes or more and differ only in a fixed-width alphanumeric head of five or more characters (or the mirror, a constant prefix and a fixed-width alphanumeric tail of four or more), the token is split there; a token of equal width with a date or time shape is not. A fixed-width alphanumeric field that grows in base-62 order (0-9, a-z, A-Z) within each session is volatile, so a type seen once inherits it.
