@@ -55,6 +55,6 @@ pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
 pub use structure::{
     IdentifierEncoding, LengthForm, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure, StructureNode, StructureShape,
-    TagForm, ValueLengthRange, normalized_path, parent_path, path_steps,
+    TagForm, ValueLengthRange, normalized_path, parent_path, path_steps, read_leaf,
 };
 pub use timing::{DurationStats, TimingModel, TypeTiming};

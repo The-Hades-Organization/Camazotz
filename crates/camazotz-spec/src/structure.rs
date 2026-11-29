@@ -177,6 +177,69 @@ pub fn normalized_path(path: &str) -> String {
     path.replace("[]", "")
 }
 
+/// O valor da folha em `path` de uma região de blocos (a primeira ocorrência de cada passo); `None` quando a região
+/// não fecha no caminho. Serve ao relatório e à visualização, que só leem um valor.
+pub fn read_leaf(tag: TagForm, length: LengthForm, region: &[u8], path: &str) -> Option<Vec<u8>> {
+    let steps = path_steps(path)?;
+    let mut level = region;
+    for (position, step) in steps.iter().enumerate() {
+        let wanted = step.strip_suffix("[]").unwrap_or(step);
+        let mut at = 0;
+        let mut found = None;
+        while at < level.len() {
+            let tag_width = match tag {
+                TagForm::Fixed { width, .. } => width,
+                TagForm::Base128 => level[at..].iter().position(|byte| *byte < 0x80)? + 1,
+            };
+            let tag_bytes = level.get(at..at + tag_width)?;
+            let (length_width, size) = read_length_form(length, level, at + tag_width)?;
+            let start = at + tag_width + length_width;
+            let end = start.checked_add(size)?;
+            let value = level.get(start..end)?;
+            if tag_bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>() == wanted {
+                found = Some(value);
+                break;
+            }
+            at = end;
+        }
+        let value = found?;
+        if position + 1 == steps.len() {
+            return Some(value.to_vec());
+        }
+        level = value;
+    }
+    None
+}
+
+fn read_length_form(form: LengthForm, bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    let big = |field: &[u8], little: bool| {
+        let mut ordered = field.to_vec();
+        if little {
+            ordered.reverse();
+        }
+        ordered.iter().try_fold(0usize, |acc, byte| {
+            acc.checked_mul(256)?.checked_add(usize::from(*byte))
+        })
+    };
+    match form {
+        LengthForm::ShortLong => {
+            let first = *bytes.get(at)?;
+            if first < 0x80 {
+                return Some((1, usize::from(first)));
+            }
+            let count = usize::from(first - 0x80);
+            if count == 0 || count > 4 {
+                return None;
+            }
+            Some((1 + count, big(bytes.get(at + 1..at + 1 + count)?, false)?))
+        }
+        LengthForm::Fixed { width, endianness } => Some((
+            width,
+            big(bytes.get(at..at + width)?, endianness == Some(Endianness::Little))?,
+        )),
+    }
+}
+
 fn invalid(reason: String) -> SpecError {
     SpecError::Invalid(reason)
 }
@@ -318,4 +381,40 @@ fn validate_nodes(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHORT_LONG: (TagForm, LengthForm) = (
+        TagForm::Fixed {
+            width: 1,
+            endianness: None,
+        },
+        LengthForm::ShortLong,
+    );
+
+    #[test]
+    fn given_nested_blocks_when_reading_a_leaf_then_the_first_occurrence_of_the_path_is_returned() {
+        let region = [
+            0x30, 0x0b, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x04, 0x03, b'a', b'b', b'c',
+        ];
+        assert_eq!(read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/02"), Some(vec![7]));
+        assert_eq!(
+            read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/04"),
+            Some(b"abc".to_vec())
+        );
+        assert_eq!(read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/05"), None);
+    }
+
+    #[test]
+    fn given_a_long_form_length_when_reading_a_leaf_then_it_is_followed() {
+        let mut region = vec![0x30, 0x81, 0x83, 0x02, 0x81, 0x80];
+        region.extend([5u8; 128]);
+        assert_eq!(
+            read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/02").map(|value| value.len()),
+            Some(128)
+        );
+    }
 }
