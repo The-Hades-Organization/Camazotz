@@ -13,6 +13,9 @@ use crate::framing::{
 const MAX_FIXED_OFFSET: usize = 32;
 /// Quantos bytes do início da mensagem se varrem atrás do separador; sem ele, o enquadramento não vale.
 const MAX_SEPARATOR_SCAN: usize = 64;
+/// Quantos bytes do início da mensagem se varrem atrás do token de dígitos (`DigitToken`): o cabeçalho antes dele
+/// tem campos de largura variável e pode passar de `MAX_SEPARATOR_SCAN`.
+const MAX_TOKEN_SCAN: usize = 512;
 /// Maior número de separadores que o campo pode ter antes de si.
 const MAX_SEPARATOR_COUNT: usize = 8;
 /// Menor largura testada: com 1 ou 2 dígitos qualquer texto com números fecha por acaso.
@@ -26,8 +29,8 @@ const HEADER_WINDOW: usize = 16;
 
 /// Onde o campo começa na mensagem que começa em `start`. `None` se os bytes ainda não estão no fluxo;
 /// `Some(Err(()))` se o separador não aparece onde deveria.
-fn field_start(data: &[u8], start: usize, anchor: LengthAnchor) -> Option<Result<usize, ()>> {
-    match anchor {
+fn field_start(data: &[u8], start: usize, length: &AsciiLength) -> Option<Result<usize, ()>> {
+    match length.anchor {
         LengthAnchor::Fixed { offset } => Some(Ok(start + offset)),
         LengthAnchor::AfterSeparator { byte, count } => {
             let window_end = (start + MAX_SEPARATOR_SCAN).min(data.len());
@@ -47,12 +50,38 @@ fn field_start(data: &[u8], start: usize, anchor: LengthAnchor) -> Option<Result
                 None
             }
         }
+        LengthAnchor::DigitToken { byte } => digit_token_start(data, start, byte, usize::from(length.digits)),
+    }
+}
+
+/// Início do primeiro token de exatamente `digits` dígitos logo depois de `byte`, dentro de `MAX_TOKEN_SCAN` bytes.
+/// O token não pode ser seguido de outro dígito: um número mais longo é outro campo.
+fn digit_token_start(data: &[u8], start: usize, byte: u8, digits: usize) -> Option<Result<usize, ()>> {
+    let window_end = (start + MAX_TOKEN_SCAN).min(data.len());
+    for position in start + 1..window_end {
+        if data[position - 1] != byte || !data[position].is_ascii_digit() {
+            continue;
+        }
+        let token_end = position + digits;
+        let Some(token) = data.get(position..=token_end) else {
+            // O token alcança o fim do fluxo: ainda faltam bytes para decidir.
+            return None;
+        };
+        let (field, after) = token.split_at(digits);
+        if field.iter().all(u8::is_ascii_digit) && !after[0].is_ascii_digit() {
+            return Some(Ok(position));
+        }
+    }
+    if start + MAX_TOKEN_SCAN <= data.len() {
+        Some(Err(()))
+    } else {
+        None
     }
 }
 
 /// Valor do campo e fim dele; `None` se faltam bytes, `Some(Err(()))` se não são dígitos.
 fn read_field(data: &[u8], start: usize, length: &AsciiLength) -> Option<Result<(usize, usize), ()>> {
-    let field_start = match field_start(data, start, length.anchor)? {
+    let field_start = match field_start(data, start, length)? {
         Ok(position) => position,
         Err(()) => return Some(Err(())),
     };
@@ -95,12 +124,12 @@ pub(crate) fn split(data: &[u8], length: &AsciiLength) -> Split {
 }
 
 /// Separadores possíveis: bytes que não são letra nem dígito nos primeiros bytes do primeiro fluxo.
-fn separator_bytes(streams: &[&[u8]]) -> Vec<(u8, usize)> {
+fn separator_bytes(streams: &[&[u8]], scan: usize) -> Vec<(u8, usize)> {
     let Some(first) = streams.iter().find(|stream| !stream.is_empty()) else {
         return Vec::new();
     };
     let mut counts = [0usize; 256];
-    for byte in first.iter().take(MAX_SEPARATOR_SCAN) {
+    for byte in first.iter().take(scan) {
         if !byte.is_ascii_alphanumeric() {
             counts[usize::from(*byte)] += 1;
         }
@@ -115,9 +144,14 @@ fn candidates(streams: &[&[u8]]) -> Vec<AsciiLength> {
     let mut anchors: Vec<LengthAnchor> = (0..=MAX_FIXED_OFFSET)
         .map(|offset| LengthAnchor::Fixed { offset })
         .collect();
-    for (byte, occurrences) in separator_bytes(streams) {
+    for (byte, occurrences) in separator_bytes(streams, MAX_SEPARATOR_SCAN) {
         anchors.extend((1..=occurrences).map(|count| LengthAnchor::AfterSeparator { byte, count }));
     }
+    anchors.extend(
+        separator_bytes(streams, MAX_TOKEN_SCAN)
+            .into_iter()
+            .map(|(byte, _)| LengthAnchor::DigitToken { byte }),
+    );
     let mut all = Vec::new();
     for anchor in anchors {
         for digits in MIN_DIGITS..=MAX_DIGITS {
@@ -174,7 +208,7 @@ fn fit<'a>(streams: &[&'a [u8]], length: AsciiLength) -> Option<Fit<'a>> {
 
 /// Quantos bytes o campo ocupa na mensagem que começa em `start`, para tirá-lo da checagem de regularidade.
 fn field_span(data: &[u8], start: usize, length: &AsciiLength) -> Option<Range<usize>> {
-    let Ok(field_start) = field_start(data, start, length.anchor)? else {
+    let Ok(field_start) = field_start(data, start, length)? else {
         return None;
     };
     Some(field_start - start..field_start - start + usize::from(length.digits))
@@ -230,7 +264,7 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
             starts_vary(fit),
             fit.remainder_bytes,
             fit.partial_streams,
-            matches!(fit.length.anchor, LengthAnchor::AfterSeparator { .. }),
+            anchor_rank(&fit.length.anchor),
             Reverse(fit.length.digits),
         )
     });
@@ -284,10 +318,20 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     })
 }
 
+/// Âncora mais simples primeiro: posição fixa, depois a contagem de separadores, depois o token de dígitos.
+fn anchor_rank(anchor: &LengthAnchor) -> u8 {
+    match anchor {
+        LengthAnchor::Fixed { .. } => 0,
+        LengthAnchor::AfterSeparator { .. } => 1,
+        LengthAnchor::DigitToken { .. } => 2,
+    }
+}
+
 fn describe(length: &AsciiLength) -> String {
     let anchor = match length.anchor {
         LengthAnchor::Fixed { offset } => format!("at offset {offset}"),
         LengthAnchor::AfterSeparator { byte, count } => format!("after separator 0x{byte:02x} number {count}"),
+        LengthAnchor::DigitToken { byte } => format!("as the first digit token after separator 0x{byte:02x}"),
     };
     let counts = if length.trailer == 0 {
         "the bytes after the field".to_string()

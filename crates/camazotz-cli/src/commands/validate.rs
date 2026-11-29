@@ -158,6 +158,7 @@ fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
             anchor: match length.anchor {
                 LengthAnchor::Fixed { offset } => AsciiAnchor::Fixed { offset },
                 LengthAnchor::AfterSeparator { byte, count } => AsciiAnchor::AfterSeparator { byte, count },
+                LengthAnchor::DigitToken { byte } => AsciiAnchor::DigitToken { byte },
             },
             digits: usize::from(length.digits),
             trailer: length.trailer,

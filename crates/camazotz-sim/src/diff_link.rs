@@ -14,6 +14,8 @@ use crate::diff_rules::field_value;
 
 /// Janela do cabeçalho em que o separador do campo de tamanho tem de aparecer.
 const MAX_SEPARATOR_SCAN: usize = 64;
+/// Janela em que o token de dígitos (`DigitToken`) tem de aparecer; o cabeçalho antes dele tem largura variável.
+const MAX_TOKEN_SCAN: usize = 512;
 
 /// Como uma resposta termina no fluxo de bytes do alvo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +51,13 @@ pub enum AsciiAnchor {
     Fixed { offset: usize },
     /// Logo depois da `count`-ésima ocorrência de `byte` (a primeira é `count == 1`).
     AfterSeparator { byte: u8, count: usize },
+    /// No primeiro token de exatamente `digits` dígitos logo depois de `byte`, seja qual for o número de separadores
+    /// antes dele.
+    DigitToken { byte: u8 },
 }
 
 /// Início do campo de tamanho; `Ok(None)` enquanto faltam bytes, `Err` quando o separador não aparece onde deveria.
-fn ascii_field_start(buffer: &[u8], anchor: AsciiAnchor, max_scan: usize) -> Result<Option<usize>, ()> {
+fn ascii_field_start(buffer: &[u8], anchor: AsciiAnchor, digits: usize, max_scan: usize) -> Result<Option<usize>, ()> {
     match anchor {
         AsciiAnchor::Fixed { offset } => Ok(Some(offset)),
         AsciiAnchor::AfterSeparator { byte, count } => {
@@ -68,6 +73,22 @@ fn ascii_field_start(buffer: &[u8], anchor: AsciiAnchor, max_scan: usize) -> Res
             // Sem o separador dentro da janela de busca o cabeçalho não é o esperado; antes disso, falta dado.
             if buffer.len() >= max_scan { Err(()) } else { Ok(None) }
         }
+        AsciiAnchor::DigitToken { byte } => {
+            for position in 1..buffer.len() {
+                if buffer[position - 1] != byte || !buffer[position].is_ascii_digit() {
+                    continue;
+                }
+                // O token alcança o fim do buffer: ainda faltam bytes para decidir.
+                let Some(token) = buffer.get(position..=position + digits) else {
+                    return Ok(None);
+                };
+                let (field, after) = token.split_at(digits);
+                if field.iter().all(u8::is_ascii_digit) && !after[0].is_ascii_digit() {
+                    return Ok(Some(position));
+                }
+            }
+            if buffer.len() >= max_scan { Err(()) } else { Ok(None) }
+        }
     }
 }
 
@@ -79,7 +100,7 @@ fn ascii_total(
     trailer: usize,
     max_scan: usize,
 ) -> Result<Option<usize>, ()> {
-    let Some(start) = ascii_field_start(buffer, anchor, max_scan)? else {
+    let Some(start) = ascii_field_start(buffer, anchor, digits, max_scan)? else {
         return Ok(None);
     };
     let end = start.checked_add(digits).ok_or(())?;
@@ -296,7 +317,13 @@ fn framed_length(buffer: &[u8], framing: &ResponseFraming) -> Result<Option<usiz
             anchor,
             digits,
             trailer,
-        } => ascii_total(buffer, *anchor, *digits, *trailer, MAX_SEPARATOR_SCAN),
+        } => {
+            let scan = match anchor {
+                AsciiAnchor::DigitToken { .. } => MAX_TOKEN_SCAN,
+                AsciiAnchor::Fixed { .. } | AsciiAnchor::AfterSeparator { .. } => MAX_SEPARATOR_SCAN,
+            };
+            ascii_total(buffer, *anchor, *digits, *trailer, scan)
+        }
         ResponseFraming::Delimiter { bytes } => {
             if bytes.is_empty() {
                 return Err(());
@@ -350,6 +377,20 @@ mod tests {
     fn ascii_length_gives_the_total_once_the_field_is_complete() {
         let message = b"\x01ab\x00cd\x00005\x00hello\x04";
         assert_eq!(framed_length(message, &framing()), Ok(Some(message.len())));
+    }
+
+    #[test]
+    fn digit_token_anchor_finds_the_length_after_a_header_of_any_width() {
+        let framing = ResponseFraming::AsciiLength {
+            anchor: AsciiAnchor::DigitToken { byte: 0 },
+            digits: 3,
+            trailer: 1,
+        };
+        let short = b"\x01ab\x00/p\x00005hello\x04";
+        let long = b"\x01abcdef\x000\x00::ffff:10.0.0.1:5000\x00/long/path\x00005hello\x04";
+        assert_eq!(framed_length(short, &framing), Ok(Some(short.len())));
+        assert_eq!(framed_length(long, &framing), Ok(Some(long.len())));
+        assert_eq!(framed_length(b"\x01ab\x00/p\x0000", &framing), Ok(None));
     }
 
     #[test]
