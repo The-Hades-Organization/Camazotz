@@ -6,9 +6,11 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-/// Piso do N1 sobre a própria gravação. Medido: 79,2% (38 de 48). O que falta são pedidos de comandos que a inferência
-/// de tipos funde ou perde sobre o texto cifrado; o piso sobe quando ela melhorar.
-const N1_FLOOR_PERCENT: f64 = 75.0;
+/// Medido com a fidelidade honesta: 10 trocas sem tipo (falham em N0 e N1) e 38 sem resposta gravada nem simulada
+/// (fora do denominador, declaradas). Antes de o relatório declarar as trocas sem par, elas contavam como acerto
+/// (38 de 48, 79,2%); o piso de 75% só se sustentava por isso. O que falta é a inferência de tipos sobre o texto
+/// cifrado e o pareamento das respostas, que não são desta unidade.
+const EXCHANGES: u64 = 48;
 
 fn capture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/xorlen/capture.pcap")
@@ -52,7 +54,7 @@ fn given_the_xorlen_capture_when_inferring_then_the_summary_reports_an_encrypted
 }
 
 #[test]
-fn given_the_xorlen_capture_when_measuring_fidelity_then_the_n1_floor_holds() {
+fn given_the_xorlen_capture_when_measuring_fidelity_then_every_exchange_is_measured_or_declared() {
     let (spec, _) = infer();
     let capture = capture();
     let output = camazotz(&[
@@ -64,6 +66,23 @@ fn given_the_xorlen_capture_when_measuring_fidelity_then_the_n1_floor_holds() {
     ]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let json: Value = serde_json::from_slice(&output.stdout).expect("fidelity JSON");
-    let n1 = json["total"]["n1"]["percent"].as_f64().expect("N1 measured");
-    assert!(n1 >= N1_FLOOR_PERCENT, "N1 is {n1:.1}%");
+    assert_eq!(json["exchanges"].as_u64(), Some(EXCHANGES), "{json}");
+    let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
+    let unclassified = json["unclassified"].as_u64().expect("unclassified is a number");
+    let applicable = json["total"]["n1"]["applicable"]
+        .as_u64()
+        .expect("applicable is a number");
+    assert!(
+        unpaired > 0,
+        "exchanges with no response on either side are declared: {json}"
+    );
+    assert!(
+        unclassified > 0,
+        "exchanges no message type explains are declared: {json}"
+    );
+    assert_eq!(
+        applicable + unpaired,
+        EXCHANGES,
+        "every exchange is measured or declared: {json}"
+    );
 }
