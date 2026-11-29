@@ -12,7 +12,8 @@ pub fn encode(bytes: &[u8]) -> String {
 }
 
 pub fn decode(text: &str) -> Result<Vec<u8>, &'static str> {
-    if !text.is_ascii() || text.len() % 2 != 0 {
+    // Bit de paridade em vez de `is_multiple_of`, que só existe depois do MSRV (1.88).
+    if !text.is_ascii() || text.len() & 1 == 1 {
         return Err("hex string must have an even number of ASCII digits");
     }
     text.as_bytes()
