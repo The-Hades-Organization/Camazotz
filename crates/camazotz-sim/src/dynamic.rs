@@ -852,4 +852,154 @@ mod tests {
         let rules = derive_rules(&ty, &[&[0x31, 0x32, 9]], None);
         assert!(matches!(rules[0], Rule::Size { place, .. } if place.format == NumberFormat::Binary));
     }
+
+    /// Pedido com o endpoint delimitado e resposta com o tamanho (do fim do campo ao fim), o eco do endpoint e um corpo
+    /// de largura fixa depois do separador.
+    fn delimited_pair() -> (MessageType, MessageType) {
+        let mut endpoint = field("endpoint", 0, 5, SemanticClass::Volatile);
+        endpoint.delimiter = Some(b';');
+        let mut request = message(vec![endpoint]);
+        request.role = MessageRole::Request;
+        request.id = "req".to_owned();
+        let size = ruled(
+            field("len", 0, 5, SemanticClass::Size),
+            FieldRule::Size(camazotz_spec::SizeRule {
+                span: SizeSpan::AfterField,
+                scale: 1,
+                delta: 0,
+            }),
+        );
+        let mut echoed = ruled(
+            field("endpoint", 5, 5, SemanticClass::Echo),
+            FieldRule::Echo(camazotz_spec::EchoRule { request_field: 0 }),
+        );
+        echoed.delimiter = Some(b';');
+        let mut response = message(vec![size, echoed, field("body", 11, 4, SemanticClass::Unknown)]);
+        response.responds_to = Some("req".to_owned());
+        (request, response)
+    }
+
+    const RECORDED: &[u8] = b"0001012345;body";
+
+    fn assemble_echo(request_bytes: &[u8]) -> Result<Assembled, RuleError> {
+        let (request, response) = delimited_pair();
+        let rules = derive_rules(&response, &[RECORDED], Some(&request));
+        let layout = response.resolved(RECORDED).unwrap();
+        let request_layout = request.resolved(request_bytes).ok_or(RuleError)?;
+        let rules = relocate(&rules, &layout, Some(&request_layout), RECORDED).unwrap();
+        let context = Context {
+            request: Some(request_bytes),
+            ..emitted(0)
+        };
+        assemble(&rules, &response, RECORDED, &context)
+    }
+
+    #[test]
+    fn a_shorter_echo_moves_the_rest_and_keeps_the_size_exact() {
+        let assembled = assemble_echo(b"12;x").unwrap();
+        assert_eq!(assembled.bytes, b"0000712;body");
+        assert_eq!(
+            assembled.rewrites,
+            [WidthChange {
+                field: 1,
+                kind: RewriteKind::Echo,
+                recorded: 5,
+                rewritten: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn a_longer_echo_moves_the_rest_and_keeps_the_size_exact() {
+        let assembled = assemble_echo(b"1234567;x").unwrap();
+        assert_eq!(assembled.bytes, b"000121234567;body");
+        assert_eq!(assembled.rewrites[0].rewritten, 7);
+    }
+
+    #[test]
+    fn an_echo_of_the_recorded_width_reports_no_rewrite() {
+        let assembled = assemble_echo(b"54321;x").unwrap();
+        assert_eq!(assembled.bytes, b"0001054321;body");
+        assert!(assembled.rewrites.is_empty());
+    }
+
+    #[test]
+    fn an_empty_echo_is_written_as_an_empty_token() {
+        let assembled = assemble_echo(b";x").unwrap();
+        assert_eq!(assembled.bytes, b"00005;body");
+    }
+
+    #[test]
+    fn an_echo_holding_the_delimiter_is_an_error() {
+        // O pedido sem delimitador: o campo vai até o fim e o valor carrega o `;` que fecharia a resposta antes da hora.
+        let (_, response) = delimited_pair();
+        let (request, _) = delimited_pair();
+        let rules = derive_rules(&response, &[RECORDED], Some(&request));
+        let layout = response.resolved(RECORDED).unwrap();
+        let mut rules = relocate(&rules, &layout, Some(&request), RECORDED).unwrap();
+        for rule in &mut rules {
+            if let Rule::Echo { source, .. } = rule {
+                *source = Span { offset: 0, width: 4 };
+            }
+        }
+        let context = Context {
+            request: Some(b"1;23"),
+            ..emitted(0)
+        };
+        assert_eq!(assemble(&rules, &response, RECORDED, &context), Err(RuleError));
+    }
+
+    #[test]
+    fn a_fixed_field_with_another_width_is_an_error() {
+        let (request, mut response) = pair();
+        response.fields[0].width = 6;
+        let rules = derive_rules(&response, &[b"\x01000007"], Some(&request));
+        let mut shorter = request.clone();
+        shorter.fields[0].width = 4;
+        let layout = response.resolved(b"\x01000007").unwrap();
+        let rules = relocate(&rules, &layout, Some(&shorter), b"\x01000007").unwrap();
+        let context = Context {
+            request: Some(b"\x010004"),
+            ..emitted(0)
+        };
+        assert_eq!(assemble(&rules, &response, b"\x01000007", &context), Err(RuleError));
+    }
+
+    #[test]
+    fn a_delimited_timestamp_takes_the_width_of_its_layout() {
+        let mut stamp = ruled(
+            field("time", 1, 8, SemanticClass::Timestamp),
+            FieldRule::Timestamp(camazotz_spec::TimestampRule {
+                format: camazotz_spec::TimestampFormat::TimeHms,
+            }),
+        );
+        stamp.delimiter = Some(b';');
+        let ty = message(vec![stamp, field("tail", 9, 1, SemanticClass::Unknown)]);
+        let rules = derive_rules(&ty, &[b"\x0112:00:00;t"], None);
+        // Outra gravada do mesmo tipo, com o token mais curto.
+        let recorded = b"\x019:00:00;t";
+        let layout = ty.resolved(recorded).unwrap();
+        let rules = relocate(&rules, &layout, None, recorded).unwrap();
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(13 * 3600 + 5 * 60 + 9);
+        let assembled = assemble(&rules, &ty, recorded, &Context { now, ..emitted(0) }).unwrap();
+        assert_eq!(assembled.bytes, b"\x0113:05:09;t");
+        assert_eq!(assembled.rewrites[0].kind, RewriteKind::Timestamp);
+        assert_eq!(
+            (assembled.rewrites[0].recorded, assembled.rewrites[0].rewritten),
+            (7, 8)
+        );
+    }
+
+    #[test]
+    fn binary_messages_assemble_to_the_same_bytes_as_apply_rules() {
+        let (request, response) = pair();
+        let rules = derive_rules(&response, &[b"\x01000007tail"], Some(&request));
+        let context = Context {
+            request: Some(b"\x01000042other"),
+            ..emitted(0)
+        };
+        let assembled = assemble(&rules, &response, b"\x01000007tail", &context).unwrap();
+        assert_eq!(assembled.bytes, b"\x01000042tail");
+        assert!(assembled.rewrites.is_empty());
+    }
 }
