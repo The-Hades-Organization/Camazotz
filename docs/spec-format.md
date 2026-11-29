@@ -289,6 +289,8 @@ Optional top-level array `selectors`: for a request type, the fields whose value
 
 **Simulator.** Among the recorded exchanges of the request type, the simulator keeps those with the same selector values as the request, then applies the usual criteria (non-dynamic fields, then state). A request with a known selector value but tokens or parameters never recorded is answered by the exchange with the same selector that shares the most tokens (logged `selector_nearest`; an exact match is logged `selector`); echo and width rules build the response as usual. When several exchanges share the selector values, each session takes them in turn, starting from the first.
 
+A type with no `selectors` entry (the detector needs values that repeat, so a type whose paths each appear once gets none) falls back, when no recorded request has the same content, to the exchanges whose header equals the request's once the body, the echoed fields and the fields that change by themselves are ignored; among them the one sharing the most equal fields (the resource path included) answers, logged `nearest`. No spec change is needed.
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:

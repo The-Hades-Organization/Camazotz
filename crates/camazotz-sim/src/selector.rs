@@ -3,13 +3,17 @@
 
 use std::collections::HashMap;
 
-use camazotz_spec::{MessageBody, MessageType, SelectorSource, Spec};
+use camazotz_spec::{MessageBody, MessageType, SelectorSource, SemanticClass, Spec};
 
 /// Motivo registrado no log quando o seletor decidiu a troca.
 pub(crate) const SELECTOR: &str = "selector";
 
 /// Motivo registrado quando o pedido trouxe tokens nunca vistos e a troca de mesmo seletor mais parecida respondeu.
 pub(crate) const SELECTOR_NEAREST: &str = "selector_nearest";
+
+/// Motivo registrado quando o tipo não tem seletor aplicável e nenhuma troca tem o mesmo conteúdo: respondeu a troca do
+/// mesmo tipo com mais tokens iguais ao pedido (o caminho do recurso é um deles), ignorando corpo e campos dinâmicos.
+pub(crate) const NEAREST: &str = "nearest";
 
 /// Teto de tokens comparados por pedido: a entrada vem da rede e a comparação é quadrática.
 const MAX_TOKENS: usize = 64;
@@ -86,6 +90,38 @@ pub(crate) fn shared_tokens(ty: &MessageType, first: &[u8], second: &[u8]) -> us
                 true
             }
             None => false,
+        })
+        .count()
+}
+
+/// Quantos campos (já com a largura de cada pedido) os dois pedidos têm iguais, sem contar os que mudam sozinhos
+/// (tamanho, contador, horário, soma, sessão, valor volátil). O eco entra: o caminho do recurso é um campo ecoado e
+/// é o que separa um recurso de outro; o identificador da transação, diferente a cada pedido, só não soma. `0` quando
+/// algum dos pedidos não cabe no layout.
+pub(crate) fn shared_fields(ty: &MessageType, first: &[u8], second: &[u8]) -> usize {
+    let (Some(left), Some(right)) = (ty.resolved(first), ty.resolved(second)) else {
+        return 0;
+    };
+    let slice = |bytes: &'_ [u8], offset: usize, width: usize| {
+        bytes.get(offset..offset.checked_add(width)?).map(<[u8]>::to_vec)
+    };
+    left.fields
+        .iter()
+        .zip(&right.fields)
+        .filter(|(field, _)| {
+            !matches!(
+                field.semantics,
+                SemanticClass::Size
+                    | SemanticClass::Counter
+                    | SemanticClass::Timestamp
+                    | SemanticClass::Checksum
+                    | SemanticClass::SessionId
+                    | SemanticClass::Volatile
+            )
+        })
+        .filter(|(a, b)| {
+            let (a_bytes, b_bytes) = (slice(first, a.offset, a.width), slice(second, b.offset, b.width));
+            a_bytes.is_some() && a_bytes == b_bytes
         })
         .count()
 }

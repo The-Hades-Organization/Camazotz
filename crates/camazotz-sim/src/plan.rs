@@ -26,7 +26,9 @@ use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::{RecordedMessage, Recording};
-use crate::selector::{SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_tokens};
+use crate::selector::{
+    NEAREST, SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+};
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
@@ -742,10 +744,69 @@ impl Plan {
         let Some((values, group)) = selected else {
             let candidates = self.content_candidates(kind, request, self.exchanges.iter());
             let (exchange, dependent) = prefer_state(&candidates, state);
+            if exchange.is_some() {
+                return Found {
+                    exchange,
+                    dependent,
+                    selection: None,
+                };
+            }
+            // Último recurso antes do replay: sem seletor (cada valor visto uma vez não o sustenta) e sem conteúdo
+            // igual, a troca do tipo que mais divide tokens com o pedido, o que inclui o caminho do recurso.
+            let of_kind: Vec<&Exchange> = self
+                .exchanges
+                .iter()
+                .filter(|exchange| exchange.request_type == kind)
+                .collect();
+            let ty = &self.spec.messages[kind];
+            let echoed = self.echoed_request_fields(&ty.id);
+            let body_field = self
+                .spec
+                .bodies
+                .iter()
+                .find(|body| body.message == ty.id)
+                .map(|body| body.field);
+            // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
+            // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
+            let comparable = |bytes: &[u8]| {
+                let layout = ty.resolved(bytes)?;
+                let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
+                let written = self
+                    .data
+                    .as_ref()
+                    .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
+                Some(without_dynamic_and(
+                    &layout,
+                    bytes,
+                    &echoed,
+                    &body.chain(written).collect::<Vec<_>>(),
+                ))
+            };
+            let wanted = comparable(request);
+            let same_header: Vec<(usize, &Exchange)> = of_kind
+                .iter()
+                .filter(|exchange| wanted.is_some() && comparable(&exchange.request) == wanted)
+                .map(|exchange| (shared_fields(ty, request, &exchange.request), *exchange))
+                .collect();
+            let overlap = same_header.iter().map(|(score, _)| *score).max().unwrap_or(0);
+            let closest: Vec<&Exchange> = same_header
+                .into_iter()
+                .filter(|(score, _)| *score == overlap)
+                .map(|(_, exchange)| exchange)
+                .collect();
+            if closest.is_empty() {
+                return Found {
+                    exchange: None,
+                    dependent: false,
+                    selection: None,
+                };
+            }
+            let (pool, dependent) = state_pool(&closest, state);
+            let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
             return Found {
-                exchange,
+                exchange: pool.get(turn).copied(),
                 dependent,
-                selection: None,
+                selection: Some(NEAREST),
             };
         };
         let mut candidates = self.content_candidates(kind, request, group.iter().copied());
