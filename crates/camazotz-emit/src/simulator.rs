@@ -178,7 +178,7 @@ impl Handlers {
                     let response_ids: Vec<String> = spec
                         .messages
                         .iter()
-                        .filter(|other| other.responds_to.as_deref() == Some(message.id.as_str()))
+                        .filter(|other| other.answers(&message.id))
                         .map(|other| other.id.clone())
                         .collect();
                     handlers.push(Handler {

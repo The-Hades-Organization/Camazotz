@@ -19,6 +19,7 @@ fn spec(with_selectors: bool) -> Spec {
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
+        responds_to_also: Vec::new(),
         type_key: None,
         fidelity: None,
         initiative: None,

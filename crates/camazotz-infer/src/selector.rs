@@ -66,7 +66,9 @@ fn responses_by_request(types: &TypeAnalysis) -> BTreeMap<&str, Vec<usize>> {
     let mut grouped: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (position, kind) in types.types.iter().enumerate() {
         if let Some(pairing) = &kind.responds_to {
-            grouped.entry(pairing.request_type.as_str()).or_default().push(position);
+            for (request_type, _) in pairing.links() {
+                grouped.entry(request_type).or_default().push(position);
+            }
         }
     }
     grouped
@@ -128,7 +130,14 @@ impl<'a> Group<'a> {
             let response_body = spec.bodies.iter().find(|body| body.message == kind.id);
             group.note_echoes(response, response_body);
             let mut replies = Vec::new();
-            for (request_index, response_index) in &kind.responds_to.as_ref()?.pairs {
+            // Só os pares deste tipo de pedido: uma resposta de vários pedidos entra em cada grupo com os próprios.
+            let pairs = kind
+                .responds_to
+                .as_ref()?
+                .links()
+                .find(|(request_type, _)| *request_type == id)?
+                .1;
+            for (request_index, response_index) in pairs {
                 if group.exchanges.len() + replies.len() >= MAX_EXCHANGES {
                     break;
                 }

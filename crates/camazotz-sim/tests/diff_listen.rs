@@ -49,6 +49,7 @@ fn message(id: &str, role: MessageRole, kind: u8, fields: Vec<Field>) -> Message
         },
         role,
         responds_to: (!request).then(|| "ping-request".to_string()),
+        responds_to_also: Vec::new(),
         fidelity: None,
         initiative: None,
         fields,

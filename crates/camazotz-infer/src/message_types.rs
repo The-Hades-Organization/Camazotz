@@ -4,7 +4,7 @@
 //! Índice de mensagem: posição na concatenação das mensagens de `FlowAnalysis::messages`, na ordem dos fluxos.
 //! É o que todas as evidências citam; `TypeAnalysis::messages` diz onde cada índice mora.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use camazotz_capture::{Direction, SessionId};
@@ -58,6 +58,28 @@ pub struct Pairing {
     /// Pares (pedido, resposta) que sustentam a ligação, como índices de mensagem.
     pub pairs: Vec<(usize, usize)>,
     pub evidence: Vec<String>,
+    /// Outros tipos de pedido que a mesma resposta também responde (JSON por linha: uma resposta sem método atende a
+    /// todos os métodos). Vazio quando a resposta responde a um tipo só.
+    pub also: Vec<AlsoPairing>,
+}
+
+/// Um tipo de pedido além do principal a que uma resposta responde, com os pares que o sustentam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlsoPairing {
+    pub request_type: String,
+    pub pairs: Vec<(usize, usize)>,
+}
+
+impl Pairing {
+    /// Todos os vínculos da resposta: o principal e depois os adicionais, cada um com o `id` do tipo de pedido e os
+    /// pares (pedido, resposta) que o sustentam.
+    pub fn links(&self) -> impl Iterator<Item = (&str, &[(usize, usize)])> {
+        std::iter::once((self.request_type.as_str(), self.pairs.as_slice())).chain(
+            self.also
+                .iter()
+                .map(|link| (link.request_type.as_str(), link.pairs.as_slice())),
+        )
+    }
 }
 
 /// Um tipo de mensagem inferido.
@@ -97,6 +119,9 @@ impl InferredType {
             },
             role: self.role,
             responds_to: self.responds_to.as_ref().map(|pairing| pairing.request_type.clone()),
+            responds_to_also: self.responds_to.as_ref().map_or_else(Vec::new, |pairing| {
+                pairing.also.iter().map(|link| link.request_type.clone()).collect()
+            }),
             fidelity: None,
             initiative: None,
             fields: Vec::new(),
@@ -481,9 +506,23 @@ fn link_requests(
         };
         let share = best_pairs.len() as f32 / total as f32;
         // JSON por linha: o método mora no pedido e a resposta é uma só (sem método), então ela responde a um tipo de
-        // pedido por método. `responds_to` guarda um único tipo, e ligá-la ao mais frequente faria o simulador só
-        // responder a esse; sem ligação ela continua classificável pelos bytes e pareada pela fila de pedidos.
+        // pedido por método. Com o id ecoado confirmando cada par, o vínculo sai com todos esses tipos; só pela ordem
+        // da fila nada prova que a resposta é de um método, e o vínculo fica de fora.
         if by_request.len() > 1 && best_pairs_are_by_method(&result.types[*best_type]) {
+            let all_by_method = by_request
+                .keys()
+                .all(|request| best_pairs_are_by_method(&result.types[*request]));
+            let all_pairs: Vec<(usize, usize)> = by_request.values().flatten().copied().collect();
+            let echo_confirmed = !matches!(method, PairingMethod::Order) || id_echo_confirms(&all_pairs, bytes);
+            if all_by_method && echo_confirmed {
+                result.types[response_type].responds_to = Some(link_all_methods(
+                    &result.types,
+                    &by_request,
+                    *best_type,
+                    total,
+                    confidence,
+                ));
+            }
             continue;
         }
         if share < MIN_LINK_SHARE {
@@ -511,8 +550,67 @@ fn link_requests(
             confidence: link_confidence,
             pairs: best_pairs.clone(),
             evidence: link_evidence,
+            also: Vec::new(),
         };
         result.types[response_type].responds_to = Some(pairing);
+    }
+}
+
+/// Quantos pares e quantos valores distintos o id ecoado precisa ter para valer como confirmação.
+const MIN_ECHO_EVIDENCE: usize = 4;
+
+/// Confirma por conteúdo que os pares (pedido, resposta) se correspondem: algum token do texto (cortado pelas aspas do
+/// JSON) volta igual na resposta em ao menos 90% dos pares e assume valores que mudam (não uma constante). O pareamento
+/// só pela ordem da fila fica provado quando o id que o pedido manda volta na resposta em quase todos os pares.
+fn id_echo_confirms(pairs: &[(usize, usize)], bytes: &[&[u8]]) -> bool {
+    const MAX_TOKEN: usize = 8;
+    if pairs.len() < MIN_ECHO_EVIDENCE {
+        return false;
+    }
+    (0..MAX_TOKEN).any(|index| {
+        let mut matched = 0usize;
+        let mut values: BTreeSet<&[u8]> = BTreeSet::new();
+        for (request, response) in pairs {
+            let token = |message: usize| bytes[message].split(|byte| *byte == type_key::JSON_QUOTE).nth(index);
+            if let (Some(sent), Some(received)) = (token(*request), token(*response))
+                && !sent.is_empty()
+                && sent == received
+            {
+                matched += 1;
+                values.insert(sent);
+            }
+        }
+        matched * 10 >= pairs.len() * 9 && values.len() >= MIN_ECHO_EVIDENCE && values.len() * 4 >= pairs.len()
+    })
+}
+
+/// O vínculo de uma resposta sem método a todos os tipos de pedido que ela responde: o mais frequente é o principal e
+/// os demais vão em ordem de `id`, para a especificação sair igual a cada execução.
+fn link_all_methods(
+    types: &[InferredType],
+    by_request: &BTreeMap<usize, Vec<(usize, usize)>>,
+    best_type: usize,
+    total: usize,
+    confidence: f32,
+) -> Pairing {
+    let mut also: Vec<AlsoPairing> = by_request
+        .iter()
+        .filter(|(request_type, _)| **request_type != best_type)
+        .map(|(request_type, pairs)| AlsoPairing {
+            request_type: types[*request_type].id.clone(),
+            pairs: pairs.clone(),
+        })
+        .collect();
+    also.sort_by(|a, b| a.request_type.cmp(&b.request_type));
+    Pairing {
+        request_type: types[best_type].id.clone(),
+        confidence,
+        pairs: by_request[&best_type].clone(),
+        evidence: vec![format!(
+            "the {total} paired response(s) of this type answer {} request types and the echoed id confirms each pair",
+            by_request.len()
+        )],
+        also,
     }
 }
 

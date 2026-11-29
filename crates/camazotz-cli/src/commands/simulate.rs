@@ -411,6 +411,7 @@ mod silent_spec_tests {
             direction: Direction::DeviceToClient,
             role: MessageRole::Response,
             responds_to: None,
+            responds_to_also: Vec::new(),
             fidelity: None,
             initiative,
             fields: Vec::new(),
