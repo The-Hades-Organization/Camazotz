@@ -73,7 +73,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
     let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
     let states = camazotz_infer::infer_states(&types, arrival, options);
-    let mut spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
+    let spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
         .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
         .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))

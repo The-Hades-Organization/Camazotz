@@ -140,10 +140,10 @@ fn event_loop(terminal: &mut DefaultTerminal, state: &mut ReviewState) -> io::Re
             if key.kind == KeyEventKind::Release {
                 continue;
             }
-            if let Some(key) = to_key(key.code) {
-                if state.handle_key(key) == Outcome::Quit {
-                    return Ok(());
-                }
+            if let Some(key) = to_key(key.code)
+                && state.handle_key(key) == Outcome::Quit
+            {
+                return Ok(());
             }
         }
     }

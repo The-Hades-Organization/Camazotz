@@ -2,7 +2,7 @@
 //! terminal; o `review` também edita os campos e grava os ajustes na especificação.
 
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use camazotz_capture::DeviceRole as CaptureRole;
 use camazotz_review::{Captured, ReviewState, render_plain, run_review, run_view};
@@ -61,11 +61,7 @@ pub struct ReviewArgs {
     pub output: Option<PathBuf>,
 }
 
-fn load(
-    spec: &PathBuf,
-    capture: &PathBuf,
-    target: &TargetArgs,
-) -> Result<(camazotz_spec::Spec, Vec<Captured>), CliError> {
+fn load(spec: &PathBuf, capture: &Path, target: &TargetArgs) -> Result<(camazotz_spec::Spec, Vec<Captured>), CliError> {
     let spec = load_spec(spec)?;
     let role = match spec.protocol.device_role {
         DeviceRole::Server => CaptureRole::Server,
@@ -86,12 +82,12 @@ fn load(
 
 pub fn view(args: &ViewArgs) -> Result<(), CliError> {
     let (spec, messages) = load(&args.spec, &args.capture, &args.target)?;
-    if let Some(id) = &args.type_id {
-        if !spec.messages.iter().any(|ty| &ty.id == id) {
-            return Err(CliError::usage(format!(
-                "--type: the specification has no message type `{id}`"
-            )));
-        }
+    if let Some(id) = &args.type_id
+        && !spec.messages.iter().any(|ty| &ty.id == id)
+    {
+        return Err(CliError::usage(format!(
+            "--type: the specification has no message type `{id}`"
+        )));
     }
     let interactive = !args.plain && std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
     let state = ReviewState::new(spec, messages, false);
