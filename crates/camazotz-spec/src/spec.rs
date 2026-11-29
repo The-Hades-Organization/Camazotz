@@ -146,7 +146,9 @@ fn validate_checksum(id: &str, field: &Field, algorithm: &ChecksumAlgorithm) -> 
         ChecksumAlgorithm::Crc(params) => matches!(params.width, 16 | 32),
     };
     if !supported {
-        return Err(invalid(format!("field `{id}.{name}` has a checksum width that is not supported")));
+        return Err(invalid(format!(
+            "field `{id}.{name}` has a checksum width that is not supported"
+        )));
     }
     if algorithm.width() != field.width {
         return Err(invalid(format!(

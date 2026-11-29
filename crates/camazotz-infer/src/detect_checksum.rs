@@ -9,9 +9,9 @@
 //! Aceita só com faixas cobertas distintas em número suficiente: mensagens iguais batem com qualquer coisa que
 //! acerte uma vez, e a coincidência por acaso fica improvável só com várias faixas diferentes.
 
-use camazotz_spec::{ChecksumAlgorithm, ChecksumPosition, ChecksumRule, CrcParams, Endianness};
 #[cfg(test)]
 use camazotz_spec::encode_value;
+use camazotz_spec::{ChecksumAlgorithm, ChecksumPosition, ChecksumRule, CrcParams, Endianness};
 
 /// Larguras testadas para o campo, em bytes.
 const WIDTHS: [usize; 3] = [1, 2, 4];
@@ -263,20 +263,36 @@ mod tests {
 
     #[test]
     fn given_too_few_messages_when_detecting_then_nothing_is_found() {
-        let messages = framed(5, ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS), Endianness::Little, 2);
+        let messages = framed(
+            5,
+            ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS),
+            Endianness::Little,
+            2,
+        );
         assert_eq!(detect(&refs(&messages)), None);
     }
 
     #[test]
     fn given_identical_messages_when_detecting_then_nothing_is_found() {
-        let one = framed(1, ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS), Endianness::Little, 2).remove(0);
+        let one = framed(
+            1,
+            ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS),
+            Endianness::Little,
+            2,
+        )
+        .remove(0);
         let messages = vec![one; 20];
         assert_eq!(detect(&refs(&messages)), None);
     }
 
     #[test]
     fn given_one_message_with_a_wrong_checksum_when_detecting_then_the_rule_is_rejected() {
-        let mut messages = framed(20, ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS), Endianness::Little, 2);
+        let mut messages = framed(
+            20,
+            ChecksumAlgorithm::Crc(CrcParams::CRC16_MODBUS),
+            Endianness::Little,
+            2,
+        );
         let last = messages[7].len() - 1;
         messages[7][last] ^= 0x01;
         assert_eq!(detect(&refs(&messages)), None);

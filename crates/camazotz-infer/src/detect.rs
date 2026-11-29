@@ -30,10 +30,10 @@ use camazotz_spec::{Endianness, SemanticClass};
 
 use crate::detect_checksum::{self, ChecksumFinding};
 use crate::detect_constant;
-use crate::detect_session;
 use crate::detect_counter;
 use crate::detect_echo;
 use crate::detect_enumeration;
+use crate::detect_session;
 use crate::detect_size;
 use crate::detect_string;
 use crate::detect_timestamp;

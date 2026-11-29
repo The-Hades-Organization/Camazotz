@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
 use camazotz_spec::{
-    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec,
-    SpecError,
+    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass,
+    Spec, SpecError,
 };
 
 use crate::analyze::analyze;

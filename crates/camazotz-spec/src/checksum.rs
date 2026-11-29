@@ -87,7 +87,12 @@ fn modulus_mask(bits: u8) -> u64 {
 /// Escreve `value` em `width` bytes, na ordem dada.
 pub fn encode_value(value: u64, width: usize, endianness: Endianness) -> Vec<u8> {
     let mut bytes: Vec<u8> = (0..width)
-        .map(|index| u32::try_from(index * 8).ok().and_then(|shift| value.checked_shr(shift)).unwrap_or(0) as u8)
+        .map(|index| {
+            u32::try_from(index * 8)
+                .ok()
+                .and_then(|shift| value.checked_shr(shift))
+                .unwrap_or(0) as u8
+        })
         .collect();
     if endianness == Endianness::Big {
         bytes.reverse();
@@ -170,6 +175,10 @@ mod tests {
             endianness: Endianness::Big,
         };
         assert_eq!(rule.expected(&[0xFF, 1, 2, 3, 0], 1, 0), Some(vec![6]));
-        assert_eq!(rule.field_start(1, 1, 0), None, "the field would sit inside the skipped header");
+        assert_eq!(
+            rule.field_start(1, 1, 0),
+            None,
+            "the field would sit inside the skipped header"
+        );
     }
 }
