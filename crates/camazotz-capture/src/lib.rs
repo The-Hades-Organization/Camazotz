@@ -1,7 +1,21 @@
 //! Entrada do Camazotz: leitura de `pcap`/`pcapng`, remontagem de fluxos TCP, sessões UDP e o `relay` que grava a
 //! conversa entre o cliente legítimo e o dispositivo com a direção de cada mensagem.
 //!
-//! Ainda sem implementação: ver `docs/roadmap.md` (v0.1.0, área Captura).
+//! A leitura de capturas está em [`Capture`]: `Capture::open` mapeia o arquivo, `Capture::packets` itera os pacotes e
+//! `Capture::messages` entrega mensagens com instante, sessão e [`Direction`]. O `relay` ainda não existe: ver
+//! `docs/roadmap.md` (v0.1.0, área Captura).
+
+mod pcap;
+mod pcap_decode;
+mod pcap_filter;
+mod pcapng;
+mod stream;
+mod stream_tcp;
+
+pub use pcap::{Capture, CaptureError, LinkType, Packet, Packets, Timestamp};
+pub use pcap_decode::Transport;
+pub use pcap_filter::Filter;
+pub use stream::{Content, DEFAULT_MAX_BUFFERED_BYTES, Message, Messages, Options, SessionId, SessionInfo, Stats};
 
 /// Direção de uma mensagem em relação ao dispositivo observado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
