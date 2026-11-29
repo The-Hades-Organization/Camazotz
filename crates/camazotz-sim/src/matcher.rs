@@ -1,0 +1,151 @@
+//! Casamento de uma mensagem com um tipo da especificação.
+
+use camazotz_spec::{Direction, Field, MessageType, SemanticClass};
+
+use crate::wire::Place;
+
+/// Fim do trecho que identifica o tipo: o opcode e os campos constantes.
+pub fn signature_len(message: &MessageType) -> usize {
+    let opcode_end = message
+        .opcode
+        .and_then(|op| op.offset.checked_add(op.width))
+        .unwrap_or(0);
+    constants(message)
+        .map(|(_, end, _)| end)
+        .chain([opcode_end])
+        .max()
+        .unwrap_or(0)
+}
+
+/// Campos constantes com o fim do intervalo e o valor esperado.
+fn constants(message: &MessageType) -> impl Iterator<Item = (&Field, usize, &[u8])> {
+    message.fields.iter().filter_map(|field| match &field.semantics {
+        SemanticClass::Constant { value } => Some((field, field.offset.checked_add(field.width)?, value.as_slice())),
+        _ => None,
+    })
+}
+
+/// O tipo casa quando o opcode (com máscara) e todos os campos constantes conferem. Um tipo sem opcode nem constante
+/// não tem como ser reconhecido e nunca casa.
+pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
+    if signature_len(message) == 0 {
+        return false;
+    }
+    if let Some(opcode) = message.opcode {
+        let place = Place {
+            offset: opcode.offset,
+            width: opcode.width,
+            endianness: opcode.endianness,
+        };
+        let Some(raw) = place.read(bytes) else { return false };
+        if raw & opcode.mask.unwrap_or(u64::MAX) != opcode.value {
+            return false;
+        }
+    }
+    constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
+}
+
+/// Índice do tipo mais específico (mais bytes de assinatura) que casa com a mensagem no sentido dado; o primeiro vence
+/// o empate.
+pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (index, message) in messages.iter().enumerate() {
+        if message.direction != direction || !matches(message, bytes) {
+            continue;
+        }
+        let specificity = signature_len(message);
+        if best.is_none_or(|(_, current)| specificity > current) {
+            best = Some((index, specificity));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+#[cfg(test)]
+mod tests {
+    use camazotz_spec::{Confidence, Endianness, MessageRole, Opcode};
+
+    use super::*;
+
+    fn message(id: &str, opcode: Option<Opcode>, fields: Vec<Field>) -> MessageType {
+        MessageType {
+            id: id.to_owned(),
+            opcode,
+            direction: Direction::ClientToDevice,
+            role: MessageRole::Request,
+            responds_to: None,
+            fidelity: None,
+            fields,
+        }
+    }
+
+    fn opcode(offset: usize, width: usize, mask: Option<u64>, value: u64) -> Opcode {
+        Opcode {
+            offset,
+            width,
+            endianness: Endianness::Big,
+            mask,
+            value,
+        }
+    }
+
+    fn constant(offset: usize, value: &[u8]) -> Field {
+        Field {
+            name: format!("c{offset}"),
+            offset,
+            width: value.len(),
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Constant { value: value.to_vec() },
+            confidence: Confidence::new(1.0).unwrap(),
+            evidence: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn matches_by_opcode_value() {
+        let ty = message("a", Some(opcode(0, 1, None, 0x10)), Vec::new());
+        assert!(matches(&ty, &[0x10, 0x99]));
+        assert!(!matches(&ty, &[0x11, 0x99]));
+    }
+
+    #[test]
+    fn mask_ignores_the_flag_bits() {
+        let ty = message("a", Some(opcode(0, 1, Some(0xf0), 0x30)), Vec::new());
+        assert!(matches(&ty, &[0x3a]));
+        assert!(!matches(&ty, &[0x4a]));
+    }
+
+    #[test]
+    fn a_message_shorter_than_the_signature_does_not_match() {
+        let ty = message("a", Some(opcode(2, 2, None, 1)), Vec::new());
+        assert!(!matches(&ty, &[0, 0, 0]));
+    }
+
+    #[test]
+    fn without_opcode_the_constant_fields_identify_the_type() {
+        let ty = message("a", None, vec![constant(0, &[0xca, 0xfe])]);
+        assert!(matches(&ty, &[0xca, 0xfe, 1]));
+        assert!(!matches(&ty, &[0xca, 0xff, 1]));
+    }
+
+    #[test]
+    fn a_type_with_no_signature_never_matches() {
+        let ty = message("a", None, Vec::new());
+        assert!(!matches(&ty, &[1, 2, 3]));
+    }
+
+    #[test]
+    fn classify_prefers_the_most_specific_type() {
+        let generic = message("generic", Some(opcode(0, 1, None, 1)), Vec::new());
+        let specific = message("specific", Some(opcode(0, 1, None, 1)), vec![constant(1, &[7, 7])]);
+        let types = [generic, specific];
+        assert_eq!(classify(&types, Direction::ClientToDevice, &[1, 7, 7]), Some(1));
+        assert_eq!(classify(&types, Direction::ClientToDevice, &[1, 0, 0]), Some(0));
+    }
+
+    #[test]
+    fn classify_keeps_the_directions_apart() {
+        let types = [message("a", Some(opcode(0, 1, None, 1)), Vec::new())];
+        assert_eq!(classify(&types, Direction::DeviceToClient, &[1]), None);
+    }
+}
