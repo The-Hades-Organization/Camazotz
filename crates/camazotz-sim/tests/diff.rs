@@ -165,6 +165,46 @@ fn different_types_are_a_type_divergence() {
 }
 
 #[test]
+fn counter_with_the_same_value_on_both_sides_is_equivalent_even_when_frozen() {
+    let frozen = [
+        Reply::Message(status_response(7, 1, 0xAA)),
+        Reply::Message(status_response(7, 1, 0xAA)),
+    ];
+    let report = compare_replies(&spec(), &frozen, &frozen);
+    assert_eq!(report.equivalent, 2);
+}
+
+#[test]
+fn counter_with_the_same_step_from_a_different_start_is_equivalent() {
+    let reference = [
+        Reply::Message(status_response(1, 1, 0xAA)),
+        Reply::Message(status_response(2, 1, 0xAA)),
+    ];
+    let candidate = [
+        Reply::Message(status_response(10, 1, 0xAA)),
+        Reply::Message(status_response(11, 1, 0xAA)),
+    ];
+    let report = compare_replies(&spec(), &reference, &candidate);
+    assert_eq!(report.equivalent, 2);
+}
+
+#[test]
+fn counter_with_a_different_step_is_a_rule_divergence() {
+    let reference = [
+        Reply::Message(status_response(1, 1, 0xAA)),
+        Reply::Message(status_response(2, 1, 0xAA)),
+    ];
+    let candidate = [
+        Reply::Message(status_response(1, 1, 0xAA)),
+        Reply::Message(status_response(5, 1, 0xAA)),
+    ];
+    let report = compare_replies(&spec(), &reference, &candidate);
+    assert_eq!(report.divergences.len(), 1);
+    assert_eq!(report.divergences[0].field, "seq");
+    assert_eq!(report.divergences[0].kind, DivergenceKind::Rule);
+}
+
+#[test]
 fn both_sides_silent_count_as_equivalent() {
     let report = compare_replies(&spec(), &[Reply::Silent], &[Reply::Silent]);
     assert_eq!(report.equivalent, 1);

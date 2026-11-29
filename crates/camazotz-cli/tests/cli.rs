@@ -253,6 +253,9 @@ fn diff_between_two_simulators_of_the_same_recording_reports_most_responses_equi
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let equivalent = percent(&output.stdout, "equivalent_percent");
     println!("equivalent_percent={equivalent}");
-    // Piso, não meta: as divergências restantes são da regra de contador do `camazotz-sim`.
-    assert!(equivalent > 50.0, "only {equivalent}% of the responses are equivalent");
+    // Dois simuladores da mesma gravação seguem a mesma regra de contador: o piso é o valor medido.
+    assert!(
+        equivalent >= 100.0,
+        "only {equivalent}% of the responses are equivalent"
+    );
 }

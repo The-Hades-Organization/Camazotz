@@ -105,6 +105,22 @@ impl CounterTracker {
     }
 }
 
+impl CounterTracker {
+    /// Registra o valor e devolve o passo em relação ao anterior do mesmo tipo e campo, módulo a faixa do campo;
+    /// `None` no primeiro valor, que ainda não tem referência.
+    pub fn step(&mut self, message_type: &str, field: &Field, value: u64) -> Option<u64> {
+        let previous = self
+            .last
+            .insert((message_type.to_string(), field.name.clone()), value)?;
+        let step = value.wrapping_sub(previous);
+        Some(if field.width >= 8 {
+            step
+        } else {
+            step & ((1u64 << (field.width * 8)) - 1)
+        })
+    }
+}
+
 /// Checa o tamanho pela regra: o valor é o tamanho da mensagem, o dela a partir do campo, ou o de um trecho que cabe
 /// depois do campo.
 fn size_holds(field: &Field, bytes: &[u8]) -> bool {

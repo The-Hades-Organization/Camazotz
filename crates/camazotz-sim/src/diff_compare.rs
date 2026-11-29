@@ -7,7 +7,8 @@ use camazotz_spec::{Direction, MessageRole, MessageType, SemanticClass, Spec};
 use serde::Serialize;
 
 use crate::diff_rules::{
-    CounterTracker, LENGTH_FIELD, MESSAGE_FIELD, RESPONSE_FIELD, check_field, field_bytes, match_type, to_hex,
+    CounterTracker, LENGTH_FIELD, MESSAGE_FIELD, RESPONSE_FIELD, check_field, field_bytes, field_value, match_type,
+    to_hex,
 };
 
 /// Natureza de uma divergência.
@@ -202,7 +203,36 @@ impl<'a> Comparer<'a> {
         let mut pending_warnings: Vec<(String, &'static str)> = Vec::new();
         for field in &message_type.fields {
             match &field.semantics {
-                SemanticClass::Size | SemanticClass::Counter => {
+                SemanticClass::Counter => {
+                    // Contador é equivalente quando o candidato segue a mesma regra da referência: o mesmo valor ou
+                    // o mesmo passo em relação à resposta anterior, não um avanço absoluto.
+                    let left = field_bytes(reference, field);
+                    let right = field_bytes(candidate, field);
+                    let value = |bytes: &[u8]| field_value(bytes, field.offset, field.width, field.endianness);
+                    let (Some(left_value), Some(right_value)) = (value(reference), value(candidate)) else {
+                        divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some("message too short for the field".to_string()),
+                        );
+                        continue;
+                    };
+                    let left_step = self.reference_counters.step(id, field, left_value);
+                    let right_step = self.candidate_counters.step(id, field, right_value);
+                    let same_rule = left_value == right_value || left_step == right_step;
+                    if !same_rule {
+                        divergence(
+                            &field.name,
+                            DivergenceKind::Rule,
+                            left.map(to_hex),
+                            right.map(to_hex),
+                            Some("does not follow the reference's step".to_string()),
+                        );
+                    }
+                }
+                SemanticClass::Size => {
                     let on_reference = check_field(id, field, reference, &mut self.reference_counters);
                     let on_candidate = check_field(id, field, candidate, &mut self.candidate_counters);
                     if on_reference.is_some() {
