@@ -15,6 +15,17 @@ A generated simulator is judged by one question: does the legitimate client beha
 
 N5 is never inferred. `emit simulator` generates the hooks (Rust traits); a human writes what goes in them.
 
+## Conversation state (N2)
+
+The simulator keeps a current state per session, taken from the `states` section of the spec, and starts at the initial state. Each request is checked against the transitions of that state:
+
+- A valid transition answers and advances the state.
+- A request type the spec does not expect in that state is a deviation. The policy, set with `simulate --state-policy`, decides what happens: `lenient` (default) answers by replay, keeps the state and logs the deviation; `strict` does not answer and logs the refusal.
+- When the spec marks handshake or authentication states, `strict` refuses loop messages (`setup_incomplete`) until the session has passed through them. A new connection starts again at the initial state.
+- When several recorded responses fit a request, the one recorded in the same state wins. If the state decided between different responses, the response is tagged N2.
+
+The session log records the state before and after each message and, at the end, a summary of deviations. `diff` (normal and listening modes) reports state divergences: a message one target accepted and the other refused.
+
 ## Every response says where it came from
 
 Each response the simulator sends is tagged with the level that produced it. When the simulator falls back to a lower level (for example, to replay because a write could not be tied to any read), the session log records the reason. This makes the gap to the next level visible message by message, instead of a single score.

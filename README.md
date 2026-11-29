@@ -69,6 +69,8 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 
 # Serve the specification as the device, answering by replay (session log in JSON lines)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
+# Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
 
 # Validate: how much of a capture the spec explains, and how far a simulator is from the reference
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
