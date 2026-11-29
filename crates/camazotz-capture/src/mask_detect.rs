@@ -147,12 +147,13 @@ fn value_after_key(data: &[u8], key_start: usize, key_end: usize, kind: Sensitiv
     if matches!(data.get(cursor), Some(b'"' | b'\'')) {
         cursor += 1;
     }
-    cursor = skip_spaces(data, cursor);
-    let separator = *data.get(cursor)?;
-    let value_start = match separator {
-        b':' | b'=' => skip_spaces(data, cursor + 1),
-        b' ' | b'\t' if is_line_start(data, key_start) => skip_spaces(data, cursor),
-        0 if key_start == 0 || data[key_start - 1] == 0 => cursor + 1,
+    // Forma de comando (`PASS valor`): o próprio espaço depois da chave é o separador, no início da linha.
+    let bare_space = matches!(data.get(cursor), Some(b' ' | b'\t')) && is_line_start(data, key_start);
+    let after_spaces = skip_spaces(data, cursor);
+    let value_start = match data.get(after_spaces)? {
+        _ if bare_space => after_spaces,
+        b':' | b'=' => skip_spaces(data, after_spaces + 1),
+        0 if key_start == 0 || data[key_start - 1] == 0 => after_spaces + 1,
         _ => return None,
     };
     let (start, end) = value_extent(data, value_start)?;
@@ -274,7 +275,7 @@ fn find_macs(data: &[u8], spans: &mut Vec<Span>) {
     let length = MAC_GROUPS * 3 - 1;
     let mut index = 0;
     while index + length <= data.len() {
-        if is_hex(data[index]) && (index == 0 || !is_hex(data[index - 1])) && mac_at(data, index) {
+        if is_hex(data[index]) && mac_boundary(data, index) && mac_at(data, index) {
             spans.push(Span {
                 start: index,
                 end: index + length,
@@ -285,6 +286,12 @@ fn find_macs(data: &[u8], spans: &mut Vec<Span>) {
             index += 1;
         }
     }
+}
+
+/// O MAC não começa no meio de uma sequência maior de grupos hexadecimais (`11:22:...` dentro de um id de 8 bytes).
+fn mac_boundary(data: &[u8], index: usize) -> bool {
+    let after_group = index >= 2 && matches!(data[index - 1], b':' | b'-') && is_hex(data[index - 2]);
+    (index == 0 || !is_hex(data[index - 1])) && !after_group
 }
 
 /// `xx:xx:xx:xx:xx:xx` ou `xx-xx-xx-xx-xx-xx`, com o mesmo separador, sem mais hexadecimais colados nas pontas.
