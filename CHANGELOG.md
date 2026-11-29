@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Conversation state machine. `camazotz-infer` learns it by k-tails over the sessions of the capture (`infer_states`, `StatesOptions`; `infer --states-k` sets the window, 1 to 4, default 2): states `s0`, `s1`, ... in breadth-first order, transitions labelled by message type with the number of times the capture walked them and the first messages as evidence, and roles tagged on states and transitions (handshake, stable loop, authentication, closing). The order between directions comes from the capture's real arrival order; without it the machine is rebuilt by alternation and its confidence drops. `camazotz-spec` gains the optional `states` section (validated against the message types) and the query API `next`, `accepts` and `allowed`. `camazotz emit diagram` draws it in Mermaid or DOT, the report gets a "Conversation states" section with the Mermaid diagram, and the `infer` summary has a `States:` line.
+
 ### Fixed
 
 - `camazotz-infer` cuts a text token that glues a transaction id to the next token with no separator (an id followed by an endpoint in the request, by a serial in the response): when the digit run has the same width in every message of the direction, the id becomes its own field (counter in the request, echo in the response) and the rest keeps its shape (an endpoint stays volatile and echoed). A digit run of varying width, with nothing after it, shorter than three digits or in a token that never changes is left alone; the cut is decided over the whole direction, so a type seen once is cut like its siblings. The cut also covers an alphanumeric id: when the values of a token share a constant suffix of four bytes or more and differ only in a fixed-width alphanumeric head of five or more characters (or the mirror, a constant prefix and a fixed-width alphanumeric tail of four or more), the token is split there; a token of equal width with a date or time shape is not. A fixed-width alphanumeric field that grows in base-62 order (0-9, a-z, A-Z) within each session is volatile, so a type seen once inherits it.

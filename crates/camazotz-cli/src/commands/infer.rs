@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use camazotz_capture::{DeviceRole as CaptureRole, Transport as CaptureTransport};
-use camazotz_infer::{TypeAnalysis, class_name, detect_fields, infer_fields, infer_types};
+use camazotz_infer::{StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields, infer_types};
 use camazotz_spec::{DeviceRole, MessageRole, Protocol, SemanticClass, Spec, Transport};
 use clap::Args;
 
@@ -25,6 +25,9 @@ pub struct InferArgs {
     /// Neutral name for the protocol in the specification (default: the manifest id).
     #[arg(long)]
     pub name: Option<String>,
+    /// Window of the k-tails merge that builds the conversation state machine (1 to 4; default 2).
+    #[arg(long, value_name = "K")]
+    pub states_k: Option<usize>,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
@@ -54,7 +57,14 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
         },
         port: profile.port.or(dataset.service_port),
     };
-    let spec = camazotz_infer::build_spec(protocol, &types, &fields, &detections)
+    let options = match args.states_k {
+        Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,
+        None => StatesOptions::default(),
+    };
+    // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
+    let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
+    let states = camazotz_infer::infer_states(&types, arrival, options);
+    let spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
@@ -95,6 +105,20 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         spec.messages.len(),
         spec.messages.len() - requests
     );
+    match &spec.states {
+        Some(machine) => {
+            let _ = writeln!(
+                out,
+                "States: {} ({} transitions, initial `{}`)",
+                machine.states.len(),
+                machine.transitions.len(),
+                machine.initial
+            );
+        }
+        None => {
+            let _ = writeln!(out, "States: none (no session with a known message type)");
+        }
+    }
     let mut total_fields = 0;
     let mut classified = 0;
     let mut lowest: Option<f64> = None;

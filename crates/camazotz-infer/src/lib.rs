@@ -53,10 +53,10 @@ pub use framing::{
     AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
-pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use spec_build::{build_spec, build_spec_with_states, infer_spec};

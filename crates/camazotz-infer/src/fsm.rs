@@ -301,7 +301,8 @@ fn authentication(types: &TypeAnalysis, traces: &[Trace], loop_symbols: &BTreeSe
 fn confidence_of(sessions: usize, reconstructed: bool) -> f64 {
     let base = 1.0 - 0.5f64.powf(sessions as f64 / 3.0);
     let factor = if reconstructed { RECONSTRUCTED_ORDER_FACTOR } else { 1.0 };
-    (base * factor).clamp(0.0, 1.0)
+    // Duas casas: o JSON volta idêntico (um f64 longo pode perder 1 ulp na leitura).
+    ((base * factor * 100.0).round() / 100.0).clamp(0.0, 1.0)
 }
 
 /// Infere a máquina de estados da conversa. `arrival` lista os índices de mensagem de `types` na ordem em que

@@ -198,7 +198,10 @@ mod tests {
     fn given_a_machine_when_rendering_dot_then_it_is_a_digraph_with_the_labelled_edge() {
         let out = render_diagram(&spec("bye"), DiagramFormat::Dot).expect("diagrama");
         assert!(out.starts_with("digraph conversation {"));
-        assert!(out.contains("\"s0\" -> \"s1\" [label=\"→ bye x3 [closing]\"];"), "{out}");
+        assert!(
+            out.contains("\"s0\" -> \"s1\" [label=\"→ bye x3 [closing]\"];"),
+            "{out}"
+        );
         assert!(out.contains("shape=doublecircle"), "{out}");
     }
 

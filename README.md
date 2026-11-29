@@ -79,6 +79,9 @@ camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --
 
 # Report in Markdown
 camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+
+# Conversation state machine as a diagram (Mermaid or Graphviz DOT; `infer --states-k 1..4` tunes the merge)
+camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 ```
 
 `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
