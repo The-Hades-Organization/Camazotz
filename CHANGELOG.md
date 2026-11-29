@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `infer` no longer turns recorded replies into spontaneous device messages: a device message that arrives right after a client message (in most of its occurrences) is not initiative even when no request type pairs with it, a periodic rhythm needs regular intervals without a client message before, and a specification with no request type infers no initiative at all.
+- `infer` prints a warning on stderr when it finds no request/response pair, and exits with the new code `4` when a capture with messages on both sides yields no request type (the specification is still written). `simulate` refuses a specification with no request type and no device initiative.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

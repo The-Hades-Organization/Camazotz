@@ -11,6 +11,9 @@ pub const EXIT_FAILURE: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 /// Código de saída: o comando rodou, mas o resultado não passou (aceitação incompleta, porcentagem abaixo do mínimo).
 pub const EXIT_CHECK_FAILED: u8 = 3;
+/// Código de saída: `infer` não achou nenhum tipo de pedido num alvo com mensagens dos dois sentidos (nenhum par
+/// pedido/resposta); a especificação é gravada, mas um simulador não teria o que responder.
+pub const EXIT_NO_REQUESTS: u8 = 4;
 
 /// Falha de um subcomando: a mensagem vai para o stderr e o código vira o código de saída do processo.
 #[derive(Debug)]
@@ -37,6 +40,13 @@ impl CliError {
     pub fn check_failed(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_CHECK_FAILED,
+            message: message.into(),
+        }
+    }
+
+    pub fn no_requests(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_NO_REQUESTS,
             message: message.into(),
         }
     }
