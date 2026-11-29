@@ -89,6 +89,29 @@ fn crcframe_reaches_the_n1_floor() {
     assert_floor("crcframe", N1_FLOOR_PERCENT);
 }
 
+/// Dispositivo que fala primeiro: os pedidos são os do cliente, e a gravação tem o que reproduzir. N1 não é medido aqui
+/// (a ligação de respostas depende de outras unidades); o que fica fixo é o papel de cada sentido e o ritmo do reporte.
+#[test]
+fn bannerbin_keeps_the_client_direction_as_the_request_direction() {
+    let (spec, capture) = infer("bannerbin");
+    let spec_json: Value = serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    let messages = spec_json["messages"].as_array().expect("messages");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let expected = if message["direction"] == "client_to_device" {
+            "request"
+        } else {
+            "response"
+        };
+        assert_eq!(message["role"], expected, "{message}");
+    }
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["mode"], "simulator");
+    let n4 = percent(&json, "n4").unwrap_or_else(|| panic!("bannerbin: N4 was not measured"));
+    assert!(n4 >= 50.0, "bannerbin: N4 is {n4:.1}%");
+}
+
 #[test]
 fn textrpc_real_keeps_its_n1_floor() {
     assert_floor("textrpc-real", TEXTRPC_REAL_N1_FLOOR_PERCENT);

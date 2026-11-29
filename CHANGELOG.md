@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Request direction, framing and request separation for a binary protocol in which the device speaks first. When the device opens every session but sends more messages than the client, its first message is read as an unanswered greeting and the client direction carries the requests (a warning says so). A length prefix that fits only by chance (the steadiest header byte repeats less than four times per value) loses confidence, so start/end delimiters win. Short commands of varying length between the same start and end bytes are framed by those bytes, so several commands arriving in one buffer are answered one by one. New corpus protocol `bannerbin` (generator `corpus/scripts/generate_bannerbin.py`).
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

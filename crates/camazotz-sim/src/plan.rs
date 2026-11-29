@@ -1318,14 +1318,40 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
     }
     // Marcadores de controle (SOH/EOT e afins) mostram texto delimitado: o tamanho das amostras é acaso, e um pedido
     // maior que a gravação seria cortado no tamanho dela.
+    let variable = variable_length_markers(samples);
     let primary = match (delimited, samples.split_first()) {
         (Some(rule @ FrameRule::Delimited(markers)), _) if markers.is_control_pair() => rule,
+        // Comandos curtos de tamanho variável entre os mesmos marcadores: sem eles, vários comandos chegados juntos
+        // no mesmo buffer virariam uma mensagem só.
+        _ if variable.is_some() => variable.map_or(fallback, FrameRule::Delimited),
         (_, Some((first, rest))) if rest.iter().all(|sample| sample.len() == first.len()) => {
             FrameRule::Fixed(first.len())
         }
         _ => fallback,
     };
     (primary, fallback)
+}
+
+/// Marcadores de início e de fim de mensagens curtas e de tamanhos diferentes: todas as amostras abrem com o mesmo byte,
+/// fecham com o mesmo (outro) byte e nenhum dos dois aparece no meio. Com tamanhos iguais o `Fixed` já separa; o
+/// tamanho variável sem campo de tamanho é o que só os marcadores resolvem.
+fn variable_length_markers(samples: &[&[u8]]) -> Option<Delimiters> {
+    let first = samples.first()?;
+    let markers = Delimiters {
+        start: *first.first()?,
+        end: *first.last()?,
+    };
+    let varies = samples.iter().any(|sample| sample.len() != first.len());
+    let fits = |sample: &&[u8]| match sample {
+        [start, interior @ .., end] => {
+            *start == markers.start
+                && *end == markers.end
+                && !interior.contains(&markers.start)
+                && !interior.contains(&markers.end)
+        }
+        _ => false,
+    };
+    (markers.start != markers.end && varies && samples.iter().all(fits)).then_some(markers)
 }
 
 /// Entre as candidatas, a do mesmo estado da conversa, e se essa escolha decidiu entre respostas diferentes.
@@ -1532,4 +1558,46 @@ fn recorded_states(spec: &Spec, classified: &[Option<usize>]) -> Vec<Option<Stri
             Some(from.to_owned())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STATUS: &[u8] = &[0xf0, b'S', 0xf7];
+    const LEVEL: &[u8] = &[0xf0, b'L', 0x05, 0xf7];
+    const READ: &[u8] = &[0xf0, b'R', 0x01, 0x02, 0xf7];
+
+    fn frames(rule: FrameRule, buffer: &[u8]) -> Vec<usize> {
+        let FrameRule::Delimited(markers) = rule else {
+            return vec![buffer.len()];
+        };
+        let mut sizes = Vec::new();
+        let mut rest = buffer;
+        while let Frame::Complete(len) = markers.frame(rest) {
+            sizes.push(len);
+            rest = &rest[len..];
+        }
+        sizes
+    }
+
+    #[test]
+    fn given_short_commands_of_varying_length_when_deriving_the_frame_then_markers_split_a_burst() {
+        let (rule, _) = derive_frame(&[], &[STATUS, LEVEL, READ]);
+        let burst = [STATUS, LEVEL, READ, STATUS].concat();
+        assert_eq!(frames(rule, &burst), vec![3, 4, 5, 3]);
+    }
+
+    #[test]
+    fn given_commands_of_one_length_when_deriving_the_frame_then_the_fixed_size_is_kept() {
+        let (rule, _) = derive_frame(&[], &[LEVEL, LEVEL]);
+        assert!(matches!(rule, FrameRule::Fixed(4)));
+    }
+
+    #[test]
+    fn given_a_marker_inside_a_command_when_deriving_the_frame_then_no_markers_are_used() {
+        let with_marker: &[u8] = &[0xf0, 0xf7, 0x01, 0xf7];
+        let (rule, _) = derive_frame(&[], &[STATUS, with_marker]);
+        assert!(matches!(rule, FrameRule::Unframed));
+    }
 }
