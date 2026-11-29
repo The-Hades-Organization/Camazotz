@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera o corpus público: capturas sintéticas de DNS, MQTT, Modbus/TCP e textrpc com o gabarito de campos.
+"""Gera o corpus público: capturas sintéticas de DNS, MQTT, Modbus/TCP e textrpc (mais a variante realista textrpc-real, em gravação do relay) com o gabarito de campos.
 
 Não usa rede nem dependências externas: os pacotes são montados byte a byte e o gabarito é gravado
 no mesmo instante em que cada campo é escrito, então a verdade e o fio não divergem.
@@ -559,6 +559,210 @@ def generate_textrpc(rng, sessions=8, pairs_per_session=19):
     return cap
 
 
+# ---------------------------------------------------------------- textrpc-real (variante realista, gravação do relay)
+#
+# O mesmo formato texto/híbrido do textrpc, com o que o tráfego real tem e o sintético não: a resposta do dispositivo
+# traz um token extra (serial) depois do id; o endereço tem dois formatos; alguns recursos levam um token extra antes
+# do tamanho decimal (que então não fica em offset fixo); os corpos vão de dezenas de bytes a ~10 KB; o primeiro pedido
+# de cada sessão é um handshake de caminho próprio; e o arquivo é uma gravação do relay (blocos de leitura de até
+# ~1,4 KB), não um pcap. Tudo fictício e gerado localmente.
+#   pedido:   0x01 | id | 0 | endereço | 0 | REQ | 0 | caminho | 0 | [extra | 0] | tamanho | 0 | corpo | 0 | data | 0 | hora | 0x04
+#   resposta: 0x01 | id | 0 | serial | 0 | endereço | 0 | RSP | 0 | caminho | 0 | [extra | 0] | tamanho | 0 | corpo | ...
+
+REAL_PORT = 7401
+REAL_RELAY_MAGIC = b"CMZRELAY"
+REAL_RELAY_VERSION = 1
+REAL_ROLE_CLIENT = 1  # o dispositivo é o cliente TCP: disca para o servidor
+REAL_DIR_TO_DEVICE, REAL_DIR_FROM_DEVICE = 0, 1
+REAL_CHUNK_MAX = 1400
+REAL_CHUNK_MIN = 900
+REAL_BURST_RATE = 0.25  # fração dos pedidos enviados em rajada (sem esperar a resposta), que junta mensagens no fluxo
+REAL_ERROR_RATE = 0.05
+REAL_HANDSHAKE = "/Session/Hello"
+REAL_SERIAL = "SIM7K2Q9X4"
+REAL_BASE_TIME_NS = 1_700_000_000_000_000_000
+REAL_BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
+# (caminho, token extra antes do tamanho: None = ausente, "" = vazio, "0" = um dígito, endereço ::ffff:, corpo da resposta min-max)
+REAL_RESOURCES = [
+    ("/Device/Info", "0", True, (60, 160)),
+    ("/Device/Status", None, False, (50, 140)),
+    ("/Config/Get", "", True, (50, 200)),
+    ("/Config/Set", "", False, (50, 120)),
+    ("/Config/All", "0", True, (1200, 2600)),
+    ("/Sensor/Read", None, True, (80, 240)),
+    ("/Sensor/List", None, False, (200, 600)),
+    ("/Sensor/History", "0", False, (3000, 5200)),
+    ("/Log/Tail", "", True, (400, 1500)),
+    ("/Log/Dump", None, True, (7000, 10200)),
+    ("/Time/Sync", "0", False, (50, 100)),
+    ("/Firmware/Version", None, False, (60, 140)),
+    ("/Network/Stats", "", True, (120, 400)),
+    ("/Network/Peers", None, True, (600, 2200)),
+    ("/Storage/Usage", "0", False, (100, 300)),
+    ("/Alarm/List", "", False, (300, 1800)),
+    ("/Alarm/Ack", None, True, (50, 90)),
+    ("/Calibration/Table", "0", True, (2500, 4500)),
+    ("/Reboot", None, False, (50, 80)),
+]
+REAL_REQUEST_ARGS = ["channel", "limit", "offset", "filter", "unit", "scope"]
+REAL_REQUEST_VALUES = ["ch0", "ch1", "ch2", "ch3", 10, 50, 100, "all", "mm", "main", "recent"]
+
+
+def real_request_body(rng, ident):
+    args = {name: rng.choice(REAL_REQUEST_VALUES) for name in rng.sample(REAL_REQUEST_ARGS, rng.randrange(1, 4))}
+    return textrpc_json({"client": "console-1", "ref": ident, "args": args})
+
+
+def real_response_body(rng, path, size_range):
+    """JSON de resposta com tamanho alvo dentro da faixa do recurso: uma lista de leituras até atingir o alvo."""
+    target = rng.randrange(size_range[0], size_range[1] + 1)
+    key = path.strip("/").lower().replace("/", "_")
+    rows = []
+    body = {"status": "ok", "resource": key, "rows": rows}
+    while len(textrpc_json(body)) < target:
+        rows.append({"i": len(rows), "v": round(rng.uniform(0, 1000), 3), "tag": "r%04d" % rng.randrange(10**4)})
+    # A última linha pode passar do teto da faixa; nesse caso sai.
+    encoded = textrpc_json(body)
+    if len(encoded) > size_range[1]:
+        rows.pop()
+        encoded = textrpc_json(body)
+    return encoded
+
+
+def real_message(role, ident, serial, endpoint, resource, body, when):
+    path, extra, _, _ = resource
+    msg = Msg()
+    sep_count = 0
+
+    def sep():
+        nonlocal sep_count
+        sep_count += 1
+        msg.raw(f"sep[{sep_count}]", TEXTRPC_SEP, "constant")
+
+    msg.raw("start", TEXTRPC_START, "constant")
+    msg.ascii("transaction_id", f"{ident:0{TEXTRPC_ID_DIGITS}d}", "counter" if role == "REQ" else "echo")
+    sep()
+    if role == "RSP":
+        msg.ascii("device_serial", serial, "string")
+        sep()
+    msg.ascii("client_endpoint", endpoint, "string" if role == "REQ" else "echo")
+    sep()
+    msg.ascii("role", role, "constant")
+    sep()
+    msg.ascii("path", path, "constant")
+    sep()
+    if extra is not None:
+        msg.ascii("extra", extra, "constant")
+        sep()
+    msg.ascii("body_length", f"{len(body):0{TEXTRPC_SIZE_DIGITS}d}", "size")
+    sep()
+    msg.ascii("body", body, "string")
+    sep()
+    msg.ascii("date", when.strftime("%d/%m/%Y"), "timestamp")
+    sep()
+    msg.ascii("time", when.strftime("%H:%M:%S"), "timestamp")
+    msg.raw("end", TEXTRPC_END, "constant")
+    return msg
+
+
+class RelayRecording:
+    """Gravação no formato do relay: blocos de leitura por (sessão, sentido) e o gabarito de cada mensagem."""
+
+    def __init__(self, name, rng):
+        self.name = name
+        self.rng = rng
+        self.records = []  # (sessão, instante em ns, sentido, bytes)
+        self.messages = []
+        self.clock_ns = REAL_BASE_TIME_NS
+        self.stream_len = {}
+
+    def _tick(self):
+        self.clock_ns += self.rng.randrange(200_000, 40_000_000)
+        return self.clock_ns
+
+    def _chunks(self, blob):
+        """Parte `blob` em blocos de leitura: cada um de até REAL_CHUNK_MAX bytes, como saíram de um `read`."""
+        out, pos = [], 0
+        while pos < len(blob):
+            size = min(len(blob) - pos, self.rng.randrange(REAL_CHUNK_MIN, REAL_CHUNK_MAX + 1))
+            out.append(blob[pos:pos + size])
+            pos += size
+        return out
+
+    def send(self, session, direction, group):
+        """Grava um grupo de mensagens enviadas em sequência, sem espera entre elas (uma só, ou uma rajada)."""
+        key = (session, direction)
+        for message_type, msg in group:
+            offset = self.stream_len.get(key, 0)
+            self.stream_len[key] = offset + len(msg.data)
+            self.messages.append({
+                "file": self.name, "session": session,
+                "direction": DIR_RESPONSE if direction == REAL_DIR_TO_DEVICE else DIR_REQUEST,
+                "type": message_type, "payload_length": len(msg.data), "stream_offset": offset, "fields": msg.fields,
+            })
+        for chunk in self._chunks(b"".join(bytes(msg.data) for _, msg in group)):
+            self.records.append((session, self._tick(), direction, chunk))
+
+    def write(self, path):
+        with open(path, "wb") as out:
+            out.write(REAL_RELAY_MAGIC + bytes([REAL_RELAY_VERSION, REAL_ROLE_CLIENT]))
+            for session, instant, direction, blob in self.records:
+                out.write(struct.pack(">QQBI", session, instant, direction, len(blob)) + blob)
+
+
+def generate_textrpc_real_file(name, sessions, requests_per_session):
+    """Uma gravação: cada sessão começa pelo handshake e pede os recursos, às vezes em rajada de 2 ou 3 pedidos."""
+    rng = random.Random(f"{SEED}-textrpc-real-{name}")
+    recording = RelayRecording(name, rng)
+    handshake = (REAL_HANDSHAKE, "0", False, (60, 120))
+    ident, seconds = 0, 0
+    for session in range(1, sessions + 1):
+        port = rng.randrange(40000, 60000)
+        client = ".".join(str(b) for b in CLIENT_IP)
+        queue = [handshake]
+        # Todo recurso aparece ao menos uma vez por rodada; o resto é sorteio, então a frequência varia.
+        order = REAL_RESOURCES[:]
+        rng.shuffle(order)
+        while len(queue) < requests_per_session:
+            queue.append(order[(len(queue) - 1) % len(order)] if len(queue) <= len(order) else rng.choice(REAL_RESOURCES))
+        while queue:
+            burst = 1 if queue[0] is handshake or rng.random() >= REAL_BURST_RATE else rng.randrange(2, 4)
+            batch, queue = queue[:burst], queue[burst:]
+            requests, responses = [], []
+            for resource in batch:
+                ident += 1
+                seconds += rng.randrange(1, 6)
+                path, _, mapped, size_range = resource
+                endpoint = f"::ffff:{client}:{port}" if mapped else f"{client}:{port}"
+                when = REAL_BASE_TIME + datetime.timedelta(seconds=seconds)
+                requests.append((path, real_message("REQ", ident, REAL_SERIAL, endpoint, resource, real_request_body(rng, ident), when)))
+                response_body = real_response_body(rng, path, size_range)
+                if path != REAL_HANDSHAKE and rng.random() < REAL_ERROR_RATE:
+                    response_body = textrpc_json({"status": "error", "reason": rng.choice(["busy", "unsupported", "bad_request"]), "retry": True})
+                when += datetime.timedelta(seconds=rng.randrange(0, 2))
+                responses.append((path, real_message("RSP", ident, REAL_SERIAL, endpoint, resource, response_body, when)))
+            recording.send(session, REAL_DIR_TO_DEVICE, requests)
+            recording.send(session, REAL_DIR_FROM_DEVICE, responses)
+    return recording
+
+
+REAL_FILES = {"single-session.cmzrelay": (1, 90), "multi-session.cmzrelay": (6, 15)}
+
+
+def generate_textrpc_real(out_root):
+    folder = out_root / "textrpc-real"
+    folder.mkdir(parents=True, exist_ok=True)
+    recordings = [generate_textrpc_real_file(name, *shape) for name, shape in REAL_FILES.items()]
+    for recording in recordings:
+        recording.write(folder / recording.name)
+        print(f"textrpc-real/{recording.name}: {len(recording.messages)} messages, {len(recording.records)} records")
+    header = {"protocol": "textrpc-real", "generator": GENERATOR, "seed": SEED, "transport": "tcp", "server_port": REAL_PORT,
+              "device_role": "client", "recordings": list(REAL_FILES), "message_count": sum(len(r.messages) for r in recordings)}
+    lines = [json.dumps(m, separators=(",", ":")) for r in recordings for m in r.messages]
+    head = json.dumps(header, separators=(",", ":"))[:-1]
+    (folder / "truth.json").write_text(head + ',"messages":[\n' + ",\n".join(lines) + "\n]}\n", encoding="utf-8")
+
+
 # ---------------------------------------------------------------- saída
 
 def write_pcap(path, frames):
@@ -589,6 +793,7 @@ def generate_all(out_root):
         write_pcap(folder / "capture.pcap", cap.frames)
         write_truth(folder / "truth.json", cap)
         print(f"{protocol}: {len(cap.messages)} messages, {len(cap.frames)} frames")
+    generate_textrpc_real(out_root)
 
 
 # ---------------------------------------------------------------- conferência
@@ -694,13 +899,78 @@ def check_all(root):
     return problems
 
 
+def read_relay(path):
+    """Lê a gravação do relay: papel e lista de (sessão, sentido, bytes)."""
+    blob = path.read_bytes()
+    if blob[:8] != REAL_RELAY_MAGIC or blob[8] != REAL_RELAY_VERSION:
+        raise ValueError(f"{path}: not a relay recording")
+    records, pos = [], 10
+    while pos < len(blob):
+        session, _, direction, size = struct.unpack(">QQBI", blob[pos:pos + 21])
+        records.append((session, direction, blob[pos + 21:pos + 21 + size]))
+        pos += 21 + size
+    return blob[9], records
+
+
+def check_textrpc_real(root):
+    problems = 0
+    truth = json.loads((root / "textrpc-real" / "truth.json").read_text(encoding="utf-8"))
+    for name in truth["recordings"]:
+        role, records = read_relay(root / "textrpc-real" / name)
+        streams, joined, split = {}, 0, 0
+        if role != REAL_ROLE_CLIENT:
+            print(f"textrpc-real/{name}: wrong device role")
+            problems += 1
+        for session, direction, blob in records:
+            if not 0 < len(blob) <= REAL_CHUNK_MAX:
+                print(f"textrpc-real/{name}: record of {len(blob)} bytes")
+                problems += 1
+            streams.setdefault((session, direction), bytearray()).extend(blob)
+        messages = [m for m in truth["messages"] if m["file"] == name]
+        # Blocos que partem uma mensagem ou juntam duas: o corpus precisa exercitar os dois casos.
+        bounds = {}
+        for message in messages:
+            key = (message["session"], REAL_DIR_TO_DEVICE if message["direction"] == DIR_RESPONSE else REAL_DIR_FROM_DEVICE)
+            bounds.setdefault(key, set()).add(message["stream_offset"] + message["payload_length"])
+        for key in streams:
+            at = 0
+            for session, direction, blob in records:
+                if (session, direction) != key:
+                    continue
+                if at + len(blob) not in bounds[key]:
+                    split += 1
+                if any(at < end < at + len(blob) for end in bounds[key]):
+                    joined += 1
+                at += len(blob)
+        for message in messages:
+            key = (message["session"], REAL_DIR_TO_DEVICE if message["direction"] == DIR_RESPONSE else REAL_DIR_FROM_DEVICE)
+            payload = bytes(streams[key][message["stream_offset"]:message["stream_offset"] + message["payload_length"]])
+            if len(payload) != message["payload_length"]:
+                print(f"textrpc-real/{name}: payload length differs at {message['stream_offset']}")
+                problems += 1
+                continue
+            for field in message["fields"]:
+                if not field_matches(payload, field):
+                    print(f"textrpc-real/{name}: field {field['name']} differs at {message['stream_offset']}")
+                    problems += 1
+            for problem in check_textrpc_framing(message, payload):
+                print(f"textrpc-real/{name}: {problem} differs at {message['stream_offset']}")
+                problems += 1
+        if not split or not joined:
+            print(f"textrpc-real/{name}: the records neither split a message nor join two")
+            problems += 1
+        print(f"textrpc-real/{name}: {len(messages)} messages checked, {split} records end inside a message, "
+              f"{joined} join two messages")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="verify the files on disk against the ground truth")
     parser.add_argument("--out", type=Path, default=CORPUS_DIR, help="output directory (default: corpus/)")
     args = parser.parse_args()
     if args.check:
-        return 1 if check_all(args.out) else 0
+        return 1 if check_all(args.out) + check_textrpc_real(args.out) else 0
     generate_all(args.out)
     return 0
 

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `corpus/textrpc-real`: a realistic variant of the `textrpc` corpus in two relay recordings (one session of 90 requests, and six sessions) with an extra token in the device response, variable-width header fields, bodies from 47 bytes to about 10 KB split across read blocks, and a per-session handshake; `corpus/scripts/generate.py` writes and checks it, and `crates/camazotz-cli/tests/textrpc_real.rs` records the v0.1.2 baseline (target assertions are ignored until the consolidation).
 - `camazotz-spec`: optional field `delimiter` for variable-width text tokens, and `MessageType::resolved` to recompute field offsets and widths for a given message.
 - `camazotz diff` listen mode for devices that dial the server (`--listen-a`, `--listen-b`, `--allow-active`; library `ListenConfig`): it opens two ports, waits for one device to dial each, sends both the same recorded requests with new transaction ids that keep counting after the recorded ones, and compares the responses by the specification, checking the echo of both devices against the request actually sent. It is an active mode: without `--allow-active` it refuses to start and opens nothing.
 
