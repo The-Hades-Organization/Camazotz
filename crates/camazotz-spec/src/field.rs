@@ -47,6 +47,10 @@ pub enum SemanticClass {
     Timestamp,
     /// Texto que muda por sessão e não tem regra: o simulador o ignora no casamento.
     Volatile,
+    /// Soma de verificação ou CRC de uma faixa da mensagem; a regra diz o algoritmo, a faixa e a posição.
+    Checksum,
+    /// Identificador de sessão: constante dentro da sessão, diferente entre sessões; a regra diz quem o atribui.
+    SessionId,
     /// Nenhum detector explicou o campo.
     Unknown,
 }
@@ -110,7 +114,84 @@ pub struct TimestampRule {
     pub format: TimestampFormat,
 }
 
-/// Regra que acompanha a classe `size`, `counter`, `echo` ou `timestamp`, para o simulador recalcular o campo.
+/// Parâmetros de um CRC no modelo de Rocksoft (largura, polinômio normal, valor inicial, reflexão de entrada e de
+/// saída, xor final). Os algoritmos comuns são nomeados só por esses parâmetros.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrcParams {
+    /// Largura em bits: 16 ou 32.
+    pub width: u8,
+    pub poly: u32,
+    pub init: u32,
+    pub reflect_in: bool,
+    pub reflect_out: bool,
+    pub xor_out: u32,
+}
+
+/// Algoritmo de um checksum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChecksumAlgorithm {
+    /// Soma dos bytes módulo 2^`bits` (8 ou 16).
+    Sum { bits: u8 },
+    /// Complemento de dois da soma dos bytes módulo 2^`bits` (8 ou 16): a soma da faixa mais o campo dá zero.
+    TwosComplementSum { bits: u8 },
+    /// XOR de todos os bytes (1 byte).
+    Xor,
+    /// CRC de 16 ou 32 bits.
+    Crc(CrcParams),
+}
+
+impl ChecksumAlgorithm {
+    /// Largura do valor, em bytes.
+    pub fn width(&self) -> usize {
+        match *self {
+            Self::Sum { bits } | Self::TwosComplementSum { bits } => usize::from(bits / 8),
+            Self::Xor => 1,
+            Self::Crc(params) => usize::from(params.width / 8),
+        }
+    }
+}
+
+/// Onde o campo de checksum fica na mensagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksumPosition {
+    /// Nos últimos bytes da mensagem, qualquer que seja o tamanho dela.
+    End,
+    /// No `offset` do campo.
+    Fixed,
+}
+
+/// Regra de um campo de checksum: o valor é o `algorithm` aplicado aos bytes de `start` até o início do campo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecksumRule {
+    pub algorithm: ChecksumAlgorithm,
+    /// Primeiro byte coberto, contado do início da mensagem (0 quando a faixa começa na mensagem; maior quando um
+    /// cabeçalho fica de fora).
+    pub start: usize,
+    pub position: ChecksumPosition,
+    /// Ordem dos bytes do valor no fio.
+    pub endianness: Endianness,
+}
+
+/// Quem atribui o identificador de sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOrigin {
+    /// O cliente escolhe o valor; o dispositivo o repete.
+    Client,
+    /// O dispositivo atribui o valor na primeira resposta; o cliente o repete depois.
+    Device,
+}
+
+/// Regra de um campo de identificador de sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionIdRule {
+    pub origin: SessionOrigin,
+}
+
+/// Regra que acompanha a classe `size`, `counter`, `echo`, `timestamp`, `checksum` ou `session_id`, para o simulador
+/// recalcular o campo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FieldRule {
@@ -118,6 +199,8 @@ pub enum FieldRule {
     Counter(CounterRule),
     Echo(EchoRule),
     Timestamp(TimestampRule),
+    Checksum(ChecksumRule),
+    SessionId(SessionIdRule),
 }
 
 /// Confiança de uma inferência, entre 0 e 1 inclusive.
@@ -168,7 +251,7 @@ pub struct Field {
     pub confidence: Confidence,
     /// Índices das mensagens da captura que sustentam a classificação.
     pub evidence: Vec<usize>,
-    /// Como recalcular o campo; só acompanha as classes `size`, `counter`, `echo` e `timestamp`.
+    /// Como recalcular o campo; só acompanha as classes `size`, `counter`, `echo`, `timestamp`, `checksum` e `session_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<FieldRule>,
     /// Largura variável: o campo vai até antes da primeira ocorrência deste byte (que pertence ao campo seguinte).

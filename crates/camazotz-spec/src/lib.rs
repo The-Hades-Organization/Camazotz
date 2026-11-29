@@ -7,6 +7,7 @@
 //! no v0.2.0, como valores novos das enumerações.
 
 mod body;
+mod checksum;
 mod error;
 mod fidelity;
 mod field;
@@ -21,11 +22,13 @@ mod states;
 pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };
+pub use checksum::encode_value;
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{
-    Confidence, CounterRule, EchoRule, Endianness, Field, FieldRule, SemanticClass, SizeRule, SizeSpan, StringEncoding,
-    TimestampFormat, TimestampRule,
+    ChecksumAlgorithm, ChecksumPosition, ChecksumRule, Confidence, CounterRule, CrcParams, EchoRule, Endianness, Field,
+    FieldRule, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding, TimestampFormat,
+    TimestampRule,
 };
 pub use json_scan::{
     JsonNode, JsonScan, MAX_DEPTH as JSON_MAX_DEPTH, MAX_NODES as JSON_MAX_NODES, item_path, key_path,

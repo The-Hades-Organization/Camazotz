@@ -4,11 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
 use camazotz_spec::{
-    Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError, StateMachine,
+    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass,
+    Spec, SpecError, StateMachine,
 };
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
+use crate::detect_checksum::ChecksumFinding;
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
 use crate::fsm::{StatesOptions, infer_states};
@@ -129,12 +131,74 @@ pub fn build_spec_with_states(
                 field.evidence = detection.messages.clone();
                 field.rule = detection.rule;
             }
+            if let Some(finding) = detected.and_then(|found| found.checksum.as_ref()) {
+                carve_checksum(&mut message.fields, finding)?;
+            }
         }
         spec.messages.push(message);
     }
     inherit_single_occurrence_classes(&mut spec, types, fields)?;
     spec.validate()?;
     Ok(spec)
+}
+
+/// Garante um campo exato para o checksum achado: os campos que a divisão em campos cruzou com o trecho dele (o CRC
+/// colado ao fim de um corpo variável, por exemplo) são cortados ou removidos, e o campo do checksum entra no lugar. A
+/// posição `End` conta do fim da mensagem de referência. Um campo cortado perde a classe, que foi inferida sobre a
+/// largura antiga.
+fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<(), SpecError> {
+    let Some(message_end) = fields.iter().map(|field| field.offset + field.width).max() else {
+        return Ok(());
+    };
+    let offset = match finding.rule.position {
+        ChecksumPosition::End => message_end.checked_sub(finding.width),
+        ChecksumPosition::Fixed => Some(finding.offset),
+    };
+    let Some(offset) = offset.filter(|offset| offset + finding.width <= message_end) else {
+        return Ok(());
+    };
+    let span_end = offset + finding.width;
+    let mut carved: Vec<Field> = Vec::with_capacity(fields.len() + 1);
+    for field in fields.drain(..) {
+        let (start, end) = (field.offset, field.offset + field.width);
+        if end <= offset || start >= span_end {
+            carved.push(field);
+            continue;
+        }
+        let stale = |mut piece: Field| {
+            piece.semantics = SemanticClass::Unknown;
+            piece.rule = None;
+            piece
+        };
+        if start < offset {
+            let mut left = stale(field.clone());
+            left.width = offset - start;
+            carved.push(left);
+        }
+        if end > span_end {
+            let mut right = stale(field);
+            right.offset = span_end;
+            right.width = end - span_end;
+            carved.push(right);
+        }
+    }
+    carved.push(Field {
+        name: String::new(),
+        offset,
+        width: finding.width,
+        endianness: finding.rule.endianness,
+        semantics: SemanticClass::Checksum,
+        confidence: Confidence::new(f64::from(finding.confidence).clamp(0.0, 1.0)).map_err(SpecError::Invalid)?,
+        evidence: finding.messages.clone(),
+        rule: Some(FieldRule::Checksum(finding.rule)),
+        delimiter: None,
+    });
+    carved.sort_by_key(|field| field.offset);
+    for (index, field) in carved.iter_mut().enumerate() {
+        field.name = format!("field_{index:02}");
+    }
+    *fields = carved;
+    Ok(())
 }
 
 /// Fator da confiança de um campo herdado ou constante de um tipo com uma mensagem só.
@@ -149,6 +213,8 @@ fn is_dynamic(class: &SemanticClass) -> bool {
             | SemanticClass::Volatile
             | SemanticClass::Size
             | SemanticClass::Counter
+            | SemanticClass::Checksum
+            | SemanticClass::SessionId
     )
 }
 

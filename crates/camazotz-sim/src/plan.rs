@@ -10,9 +10,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
-    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, Spec,
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, SemanticClass,
+    SessionOrigin, Spec,
 };
 
+use crate::checksum;
 use crate::dynamic::{
     Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic,
 };
@@ -20,6 +22,7 @@ use crate::error::SimError;
 use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
+use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::wire::Place;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
@@ -56,6 +59,15 @@ pub type PlanClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
 #[derive(Clone)]
 struct Now(PlanClock);
+
+#[derive(Clone)]
+struct SessionIds(SessionIdGenerator);
+
+impl fmt::Debug for SessionIds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SessionIds(..)")
+    }
+}
 
 impl fmt::Debug for Now {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -134,6 +146,8 @@ pub struct SessionState {
     armed_at: Option<Instant>,
     unknown_requests: u64,
     sent_unprompted: u64,
+    /// Id de sessão da conexão: o que o cliente mandou, ou o que o simulador atribuiu.
+    session_id: Option<Vec<u8>>,
 }
 
 impl SessionState {
@@ -155,6 +169,8 @@ pub struct Plan {
     exchanges: Vec<Exchange>,
     initiated: Vec<Initiated>,
     now: Now,
+    session_ids: SessionIds,
+    assigned_sessions: Arc<Sequence>,
 }
 
 impl Plan {
@@ -219,6 +235,8 @@ impl Plan {
             exchanges,
             initiated,
             now: Now(Arc::new(SystemTime::now)),
+            session_ids: SessionIds(default_generator()),
+            assigned_sessions: Arc::default(),
         };
         plan.check_framing();
         plan.check_reproduction();
@@ -228,6 +246,12 @@ impl Plan {
     /// Troca a fonte de horário dos timestamps (por padrão, o relógio do sistema).
     pub fn with_clock(mut self, clock: PlanClock) -> Self {
         self.now = Now(clock);
+        self
+    }
+
+    /// Troca o gerador dos ids de sessão que o dispositivo atribui (por padrão, determinístico pela sequência).
+    pub fn with_session_ids(mut self, generator: SessionIdGenerator) -> Self {
+        self.session_ids = SessionIds(generator);
         self
     }
 
@@ -253,6 +277,7 @@ impl Plan {
             armed_at: None,
             unknown_requests: 0,
             sent_unprompted: 0,
+            session_id: None,
         }
     }
 
@@ -309,6 +334,9 @@ impl Plan {
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        if let Some(index) = kind {
+            self.adopt_session_id(state, index, request);
+        }
         let exchange = kind.and_then(|index| self.find_exchange(index, request));
         if exchange.is_none() {
             state.unknown_requests += 1;
@@ -317,6 +345,44 @@ impl Plan {
             request_type,
             response: exchange
                 .map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request))),
+        }
+    }
+
+    /// Guarda o id de sessão que o pedido traz: o do cliente vale sempre; o atribuído pelo dispositivo só quando a
+    /// conexão ainda não tem um (o cliente o repete depois).
+    fn adopt_session_id(&self, state: &mut SessionState, kind: usize, request: &[u8]) {
+        let Some(layout) = self.spec.messages[kind].resolved(request) else {
+            return;
+        };
+        for field in &layout.fields {
+            let Some(FieldRule::SessionId(rule)) = field.rule else {
+                continue;
+            };
+            let Some(bytes) = request.get(field.offset..field.offset + field.width) else {
+                continue;
+            };
+            let replaces = rule.origin == SessionOrigin::Client || state.session_id.is_none();
+            if replaces && is_assigned(bytes) {
+                state.session_id = Some(bytes.to_vec());
+            }
+        }
+    }
+
+    /// Dá à conexão um id novo quando é o dispositivo quem atribui e ainda não há um.
+    fn assign_session_id(&self, state: &mut SessionState, rules: &[Rule]) {
+        if state.session_id.is_some() {
+            return;
+        }
+        let width = rules.iter().find_map(|rule| match *rule {
+            Rule::SessionId {
+                target,
+                origin: SessionOrigin::Device,
+                ..
+            } => Some(target.width),
+            _ => None,
+        });
+        if let Some(width) = width {
+            state.session_id = Some((self.session_ids.0)(self.assigned_sessions.next(), width));
         }
     }
 
@@ -386,25 +452,27 @@ impl Plan {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
+                let rules = self.rules_for(kind, recorded, request);
+                if let Some(rules) = &rules {
+                    self.assign_session_id(state, rules);
+                }
                 let context = Context {
                     emitted,
                     request,
+                    session_id: state.session_id.as_deref(),
                     now: (self.now.0)(),
                 };
-                let applied = self
-                    .rules_for(kind, recorded, request)
-                    .ok_or(RuleError)
-                    .and_then(|rules| {
-                        // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
-                        match &plan.json {
-                            Some(json) => {
-                                let patched = json.apply(recorded, request, emitted, context.now)?;
-                                let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
-                                assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
-                            }
-                            None => assemble(&rules, &self.spec.messages[kind], recorded, &context),
+                let applied = rules.ok_or(RuleError).and_then(|rules| {
+                    // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
+                    match &plan.json {
+                        Some(json) => {
+                            let patched = json.apply(recorded, request, emitted, context.now)?;
+                            let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
+                            assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
-                    });
+                        None => assemble(&rules, &self.spec.messages[kind], recorded, &context),
+                    }
+                });
                 match applied {
                     Ok(assembled) => {
                         let reason = self.describe_rewrites(kind, &assembled.rewrites);
@@ -521,7 +589,8 @@ impl Plan {
         }
     }
 
-    /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
+    /// A resposta gerada iguala a gravada, salvo nos timestamps (o relógio muda) e nos ids de sessão (o simulador
+    /// atribui o seu); como o checksum cobre esses bytes, ele é conferido pela regra em vez de comparado.
     fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
         match &self.types[kind].json {
             // Os caminhos dinâmicos do corpo JSON mudam de valor e de largura: compara sem eles.
@@ -534,14 +603,34 @@ impl Plan {
         let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
             return generated == recorded;
         };
-        let stamps = timestamp_places(&layout);
+        let mut tolerated = timestamp_places(&layout);
+        let mut checksums = Vec::new();
+        for field in &layout.fields {
+            match (&field.semantics, field.rule) {
+                (SemanticClass::SessionId, _) => tolerated.push(crate::dynamic::place_of(field, None)),
+                (SemanticClass::Checksum, Some(FieldRule::Checksum(rule))) => {
+                    tolerated.push(crate::dynamic::place_of(field, None));
+                    checksums.push((
+                        rule,
+                        crate::dynamic::Span {
+                            offset: field.offset,
+                            width: field.width,
+                        },
+                    ));
+                }
+                _ => {}
+            }
+        }
         generated.len() == recorded.len()
             && generated.iter().zip(recorded).enumerate().all(|(index, (a, b))| {
                 a == b
-                    || stamps
+                    || tolerated
                         .iter()
                         .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(&index)))
             })
+            && checksums
+                .iter()
+                .all(|&(rule, target)| checksum::is_valid(rule, target, generated))
     }
 
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.

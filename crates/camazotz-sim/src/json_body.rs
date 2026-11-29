@@ -271,6 +271,22 @@ pub(crate) fn shift_rules(rules: &[Rule], boundary: usize, delta: isize) -> Resu
                 field,
                 delimiter,
             }),
+            Rule::Checksum { rule, target, field } => Ok(Rule::Checksum {
+                rule,
+                target: Span {
+                    offset: moved(target.offset)?,
+                    ..target
+                },
+                field,
+            }),
+            Rule::SessionId { target, origin, field } => Ok(Rule::SessionId {
+                target: Span {
+                    offset: moved(target.offset)?,
+                    ..target
+                },
+                origin,
+                field,
+            }),
         })
         .collect()
 }

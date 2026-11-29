@@ -2,8 +2,9 @@
 
 use std::time::SystemTime;
 
-use camazotz_spec::{FieldRule, MessageType, SemanticClass, SizeSpan};
+use camazotz_spec::{ChecksumRule, FieldRule, MessageType, SemanticClass, SessionOrigin, SizeSpan};
 
+use crate::checksum::recompute;
 use crate::timestamp::StampLayout;
 use crate::wire::{NumberFormat, Place};
 
@@ -91,6 +92,18 @@ pub enum Rule {
         field: usize,
         delimiter: Option<u8>,
     },
+    /// Recalcula o checksum/CRC sobre a mensagem pronta; roda depois de todas as outras regras.
+    Checksum {
+        rule: ChecksumRule,
+        target: Span,
+        field: usize,
+    },
+    /// Escreve o id da sessão da conexão (`Context::session_id`); sem id, o campo fica como gravado.
+    SessionId {
+        target: Span,
+        origin: SessionOrigin,
+        field: usize,
+    },
 }
 
 /// O que gerou uma mudança de largura na resposta.
@@ -132,6 +145,8 @@ pub struct Context<'a> {
     pub emitted: u64,
     /// O pedido que está sendo respondido; `None` na abertura da sessão, que não responde a pedido nenhum.
     pub request: Option<&'a [u8]>,
+    /// O id da sessão da conexão, quando já há um.
+    pub session_id: Option<&'a [u8]>,
     pub now: SystemTime,
 }
 
@@ -173,6 +188,8 @@ pub fn dynamic_places(message: &MessageType, echoed: &[usize]) -> Vec<Place> {
                         | SemanticClass::Counter
                         | SemanticClass::Echo
                         | SemanticClass::Timestamp
+                        | SemanticClass::Checksum
+                        | SemanticClass::SessionId
                         | SemanticClass::Volatile
                 )
         })
@@ -210,6 +227,8 @@ pub fn derive_rules(message: &MessageType, samples: &[&[u8]], request: Option<&M
             }
             SemanticClass::Echo => rules.extend(echo_rule(field, index, request)),
             SemanticClass::Timestamp => rules.extend(timestamp_rule(field, index, first)),
+            SemanticClass::Checksum => rules.extend(checksum_rule(field, index)),
+            SemanticClass::SessionId => rules.extend(session_id_rule(field, index)),
             _ => {}
         }
     }
@@ -281,6 +300,28 @@ fn echo_rule(field: &camazotz_spec::Field, index: usize, request: Option<&Messag
         field: index,
         source_field: echo.request_field,
         delimiter: field.delimiter,
+    })
+}
+
+fn checksum_rule(field: &camazotz_spec::Field, index: usize) -> Option<Rule> {
+    let Some(FieldRule::Checksum(rule)) = field.rule else {
+        return None;
+    };
+    Some(Rule::Checksum {
+        rule,
+        target: Span::of(field),
+        field: index,
+    })
+}
+
+fn session_id_rule(field: &camazotz_spec::Field, index: usize) -> Option<Rule> {
+    let Some(FieldRule::SessionId(session)) = field.rule else {
+        return None;
+    };
+    Some(Rule::SessionId {
+        target: Span::of(field),
+        origin: session.origin,
+        field: index,
     })
 }
 
@@ -365,6 +406,16 @@ fn moved(rule: &Rule, layout: &MessageType, request: Option<&MessageType>) -> Op
             layout: stamp,
             field,
             delimiter,
+        }),
+        Rule::Checksum { rule, field, .. } => Some(Rule::Checksum {
+            rule,
+            target: span(field)?,
+            field,
+        }),
+        Rule::SessionId { origin, field, .. } => Some(Rule::SessionId {
+            target: span(field)?,
+            origin,
+            field,
         }),
     }
 }
@@ -477,7 +528,7 @@ fn replacement(rule: &Rule, context: &Context<'_>) -> Result<Option<Replacement>
             kind: RewriteKind::Timestamp,
             delimiter,
         })),
-        Rule::Size { .. } | Rule::Counter { .. } => Ok(None),
+        Rule::Size { .. } | Rule::Counter { .. } | Rule::SessionId { .. } | Rule::Checksum { .. } => Ok(None),
     }
 }
 
@@ -510,6 +561,19 @@ pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) ->
                 write_number(place, message, value)?;
             }
             Rule::Echo { .. } | Rule::Timestamp { .. } => {}
+            Rule::SessionId { target, .. } => {
+                // Sem id na conexão o campo fica como gravado; com id de outra largura, também.
+                if let Some(id) = context.session_id.filter(|id| id.len() == target.width) {
+                    write_bytes(target, message, id)?;
+                }
+            }
+            Rule::Checksum { .. } => {}
+        }
+    }
+    // O checksum cobre os bytes que as regras acima acabaram de escrever: por último.
+    for rule in rules {
+        if let Rule::Checksum { rule, target, .. } = *rule {
+            recompute(rule, target, message)?;
         }
     }
     Ok(())
@@ -555,7 +619,12 @@ pub fn assemble(
         .collect();
     let numeric: Vec<Rule> = rules
         .iter()
-        .filter(|rule| matches!(rule, Rule::Size { .. } | Rule::Counter { .. }))
+        .filter(|rule| {
+            matches!(
+                rule,
+                Rule::Size { .. } | Rule::Counter { .. } | Rule::SessionId { .. } | Rule::Checksum { .. }
+            )
+        })
         .copied()
         .collect();
     let numeric = if rewrites.is_empty() {
@@ -624,6 +693,7 @@ mod tests {
         Context {
             emitted: count,
             request: None,
+            session_id: None,
             now: std::time::UNIX_EPOCH,
         }
     }
@@ -760,6 +830,7 @@ mod tests {
         let mut bytes = b"\x01000007tail".to_vec();
         let context = Context {
             request: Some(b"\x01000042other"),
+            session_id: None,
             ..emitted(0)
         };
         apply_rules(&rules, &mut bytes, &context).unwrap();
@@ -782,6 +853,7 @@ mod tests {
         let mut bytes = b"\x01000007".to_vec();
         let context = Context {
             request: Some(b"\x01001"),
+            session_id: None,
             ..emitted(0)
         };
         assert_eq!(apply_rules(&rules, &mut bytes, &context), Err(RuleError));

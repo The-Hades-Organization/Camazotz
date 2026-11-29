@@ -11,6 +11,7 @@
 //! tempo entram no v0.2.0.
 
 mod acceptance;
+mod checksum;
 mod coverage;
 mod diff;
 mod diff_compare;
@@ -26,6 +27,7 @@ mod matcher;
 mod plan;
 mod recording;
 mod session;
+mod session_id;
 mod timestamp;
 mod wire;
 
@@ -46,3 +48,4 @@ pub use log::{Clock, SessionLog, format_utc};
 pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, Unprompted};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};
+pub use session_id::SessionIdGenerator;

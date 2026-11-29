@@ -28,10 +28,12 @@ use camazotz_capture::SessionId;
 pub(crate) use camazotz_spec::{CounterRule, FieldRule as DetectedRule, SizeRule, SizeSpan};
 use camazotz_spec::{Endianness, SemanticClass};
 
+use crate::detect_checksum::{self, ChecksumFinding};
 use crate::detect_constant;
 use crate::detect_counter;
 use crate::detect_echo;
 use crate::detect_enumeration;
+use crate::detect_session;
 use crate::detect_size;
 use crate::detect_string;
 use crate::detect_timestamp;
@@ -78,6 +80,13 @@ pub(crate) struct FieldSamples<'a> {
     /// Valores de todos os campos de mesma posição, largura e ordem dos bytes nos tipos do mesmo sentido, na ordem da
     /// captura: um contador de sessão passa por mensagens de tipos diferentes, e cada tipo só vê parte dele.
     pub family: Vec<FamilyValue>,
+    /// Valores da mesma coluna (posição, largura e ordem dos bytes) nos tipos do sentido oposto, na ordem da captura;
+    /// vazio sem família. O detector de id de sessão confere se a outra ponta repete o valor.
+    pub peer: Vec<FamilyValue>,
+    /// O campo é de um tipo para o dispositivo; `None` quando o sentido do tipo não se sabe.
+    pub to_device: Option<bool>,
+    /// Pedido pareado de cada resposta (índices de mensagem), para saber quem atribuiu o valor.
+    pub request_of: Option<&'a std::collections::BTreeMap<usize, usize>>,
     /// Campos do pedido pareado, para o detector de eco; vazio em tipos que não são resposta.
     pub request_fields: Vec<RequestField<'a>>,
 }
@@ -192,6 +201,8 @@ pub struct FieldDetection {
 pub struct TypeDetections {
     pub type_id: String,
     pub fields: Vec<FieldDetection>,
+    /// Checksum do tipo, achado sobre as mensagens inteiras; o campo exato sai na montagem da especificação.
+    pub checksum: Option<ChecksumFinding>,
 }
 
 /// O que a etapa concluiu.
@@ -249,6 +260,8 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
         SemanticClass::Echo => "echo",
         SemanticClass::Timestamp => "timestamp",
         SemanticClass::Volatile => "volatile",
+        SemanticClass::Checksum => "checksum",
+        SemanticClass::SessionId => "session_id",
         SemanticClass::Unknown => "unknown",
     }
 }
@@ -257,6 +270,7 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
 pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
     let candidates = [
         detect_timestamp::detect(samples),
+        detect_session::detect(samples),
         detect_echo::detect(samples),
         detect_volatile::detect_endpoint(samples),
         detect_constant::detect(samples),
@@ -393,6 +407,13 @@ fn samples_of<'a>(
 /// `flows` são os mesmos fluxos que alimentaram `infer_types` e `infer_fields`.
 pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysis) -> DetectionAnalysis {
     let mut result = DetectionAnalysis::default();
+    // Pedido pareado de cada resposta, em índices de mensagem.
+    let request_of: std::collections::BTreeMap<usize, usize> = types
+        .types
+        .iter()
+        .filter_map(|kind| kind.responds_to.as_ref())
+        .flat_map(|pairing| pairing.pairs.iter().map(|(request, response)| (*response, *request)))
+        .collect();
     // Valores de cada posição por sentido, para a sequência da família.
     let mut families: std::collections::BTreeMap<(bool, usize, usize, bool), Vec<FamilyValue>> = Default::default();
     let mut per_type: Vec<Vec<Vec<Sample<'_>>>> = Vec::new();
@@ -451,7 +472,22 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
+            let peer = match (direction_key, &field.length) {
+                (Some(to_device), FieldLength::Fixed) => families
+                    .get(&(
+                        !to_device,
+                        field.offset,
+                        field.width,
+                        field.endianness == Endianness::Big,
+                    ))
+                    .cloned()
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
             let input = FieldSamples {
+                peer,
+                to_device: direction_key,
+                request_of: Some(&request_of),
                 width: field.width,
                 endianness: field.endianness,
                 variable: matches!(field.length, FieldLength::Variable { .. }),
@@ -464,6 +500,13 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
         result.types.push(TypeDetections {
             type_id: kind.type_id.clone(),
             fields: detections,
+            checksum: detect_checksum::detect(
+                &kind
+                    .members
+                    .iter()
+                    .map(|message| (*message, message_bytes(flows, types, *message)))
+                    .collect::<Vec<_>>(),
+            ),
         });
     }
     result
@@ -526,6 +569,9 @@ pub(crate) mod testing {
             variable: bytes.iter().any(|field| field.len() != width),
             samples,
             family,
+            peer: Vec::new(),
+            to_device: None,
+            request_of: None,
             request_fields: Vec::new(),
         }
     }

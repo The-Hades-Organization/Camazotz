@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::{JsonClass, MessageBody};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
-use crate::field::FieldRule;
+use crate::field::{ChecksumAlgorithm, Field, FieldRule};
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
 use crate::sensitive::SensitiveMark;
@@ -162,6 +162,32 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
                 )));
             }
         }
+        if let Some(FieldRule::Checksum(rule)) = field.rule {
+            validate_checksum(id, field, &rule.algorithm)?;
+        }
+    }
+    Ok(())
+}
+
+/// O algoritmo precisa ter largura suportada e igual à do campo que ele preenche.
+fn validate_checksum(id: &str, field: &Field, algorithm: &ChecksumAlgorithm) -> Result<(), SpecError> {
+    let name = &field.name;
+    let supported = match *algorithm {
+        ChecksumAlgorithm::Sum { bits } | ChecksumAlgorithm::TwosComplementSum { bits } => matches!(bits, 8 | 16),
+        ChecksumAlgorithm::Xor => true,
+        ChecksumAlgorithm::Crc(params) => matches!(params.width, 16 | 32),
+    };
+    if !supported {
+        return Err(invalid(format!(
+            "field `{id}.{name}` has a checksum width that is not supported"
+        )));
+    }
+    if algorithm.width() != field.width {
+        return Err(invalid(format!(
+            "field `{id}.{name}` has width {} but its checksum is {} bytes wide",
+            field.width,
+            algorithm.width()
+        )));
     }
     Ok(())
 }

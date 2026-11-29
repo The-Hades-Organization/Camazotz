@@ -1,6 +1,6 @@
 # Specification format
 
-The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums, timestamps and the state machine arrive in v0.2.0 as additions.
+The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums and session ids arrived in v0.2.0 as additions; the state machine follows in the same release.
 
 ## Schema version
 
@@ -80,7 +80,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
-| `rule` | Optional, only with `size`, `counter`, `echo` or `timestamp`: how to recompute the field, see below |
+| `rule` | Optional, only with `size`, `counter`, `echo`, `timestamp`, `checksum` or `session_id`: how to recompute the field, see below |
 | `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
 
 ### Semantic classes
@@ -95,6 +95,8 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `string` | `encoding`: `ascii` or `utf8` | Text |
 | `echo` | none | Copy of a field of the paired request; the rule names which |
 | `timestamp` | none | Date or time as text; the rule gives the format |
+| `checksum` | none | Checksum or CRC over a range of the message, in the field itself; the rule gives algorithm, range and position. The simulator recomputes it after every other dynamic field |
+| `session_id` | none | Identifier constant inside a session, different between sessions, present in requests and responses; the rule says who assigns it. The simulator keeps one per connection and a request is matched ignoring it |
 | `volatile` | none | Text that changes per session and has no rule (for example an ephemeral `address:port` of the client). A simulator ignores it when matching a request |
 | `unknown` | none | No detector explained the field |
 
@@ -111,6 +113,8 @@ Text and hybrid protocols carry tokens whose width changes from message to messa
 | `size` | `span`, `scale`, `delta` | `value * scale + delta` is the length in bytes of `span`. `span` is `whole_message`, `after_field` (from the end of the field to the end of the message) or `next_field` |
 | `echo` | `request_field` | The field repeats field number `request_field` (position in the `fields` list, from 0) of the request type the message `responds_to`. A specification is rejected if the type has no `responds_to` or the position does not exist |
 | `timestamp` | `format` | Text format: `date_dmy` (`dd/mm/yyyy`), `time_hms` (`hh:mm:ss`) or `iso8601` (date and time such as `2025-03-01T12:30:45`, fraction and zone optional) |
+| `checksum` | `algorithm`, `start`, `position`, `endianness` | The field holds `algorithm` applied to the bytes from `start` (counted from the start of the message) up to the first byte of the field. `algorithm` is tagged by `type`: `sum` (`bits`: 8 or 16), `twos_complement_sum` (`bits`: 8 or 16, the sum of the range plus the field is zero), `xor` (1 byte) or `crc` with the Rocksoft parameters `width` (16 or 32), `poly`, `init`, `reflect_in`, `reflect_out`, `xor_out` (a variant is a set of parameters, never a product name; the detector tries MODBUS, CCITT-FALSE, XMODEM, X-25, KERMIT, ARC, CRC-32 IEEE and Castagnoli). `position` is `end` (the field is the last `width` bytes) or `fixed` (at the field's `offset`); `endianness` is the byte order of the value on the wire. A specification is rejected if the algorithm width differs from the field width |
+| `session_id` | `origin` | `client`: the client picks the value and the device repeats it. `device`: the device assigns it in its first response and the client repeats it afterwards |
 | `counter` | `step`, `wrap`, `shared_across_types` | `step`: usual increment per message, absent when it varies. `wrap`: value at which the counter returns to zero, absent when the capture never showed it. `shared_across_types`: the sequence runs across message types of the same direction |
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.

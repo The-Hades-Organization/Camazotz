@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - `camazotz mask` and `camazotz export --sanitize`: replace credentials, serials, MACs and IP addresses (found by rule or named in a mask file) with consistent fictitious values of the same shape and width, recomputing lengths and checksums, in captures (`pcap`/`pcapng`), relay recordings and specifications; the report lists classes and counts, never values. `infer` marks such fields in the new optional `sensitive` array of the specification, and `emit report` withholds their examples (see `docs/sanitizing.md`).
+### Added
+
+- Checksum/CRC and session id detection (`camazotz-infer`) and recomputation (`camazotz-sim`): sum of 8/16 bits, two's complement, XOR, CRC-16 and CRC-32 variants given by parameters, over the range from the start (or after a header) up to the field, at the end or at a fixed offset; a session id constant inside a session, different between sessions and repeated by the other direction, assigned by the client or by the device. New field classes `checksum` and `session_id` with rules (additive, documented in `docs/spec-format.md`). The simulator recomputes the checksum after every other dynamic field and keeps one session id per connection (the client's, or a new one when the device assigns it); `diff` checks the checksum by the rule and ignores the session id. New corpus protocol `crcframe`.
 
 ### Fixed
 

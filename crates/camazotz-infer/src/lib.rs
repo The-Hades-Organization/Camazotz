@@ -16,11 +16,13 @@ mod cluster;
 mod content;
 mod delimiter;
 mod detect;
+mod detect_checksum;
 mod detect_constant;
 mod detect_counter;
 mod detect_echo;
 mod detect_enumeration;
 mod detect_sensitive;
+mod detect_session;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;
@@ -49,6 +51,7 @@ pub use detect::{
     Alternative, Candidate, DetectionAnalysis, FieldDetection, MIN_CONSTANT_SAMPLES, TypeDetections, class_name,
     detect_fields,
 };
+pub use detect_checksum::ChecksumFinding;
 pub use detect_sensitive::{detect_sensitive, mark_sensitive};
 pub use entropy::{EntropySpan, THRESHOLD_BITS, WINDOW_BYTES, find_high_entropy, shannon_entropy};
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};

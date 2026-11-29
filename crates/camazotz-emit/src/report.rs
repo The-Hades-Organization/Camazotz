@@ -414,6 +414,8 @@ fn class_text(class: &SemanticClass) -> String {
         SemanticClass::Echo => "echo".to_string(),
         SemanticClass::Timestamp => "timestamp".to_string(),
         SemanticClass::Volatile => "volatile".to_string(),
+        SemanticClass::Checksum => "checksum".to_string(),
+        SemanticClass::SessionId => "session id".to_string(),
         SemanticClass::Unknown => "unknown".to_string(),
     }
 }
