@@ -49,6 +49,10 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 # Serve a especificação como o dispositivo, respondendo por replay (log da sessão em JSON lines)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
 
+# Igual, com identidades fictícias: um dispositivo, ou N dispositivos (portas 5020, 5021, 5022) com uma identidade cada
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
+
 # Valida: quanto da captura a especificação explica e quão longe o simulador está da referência
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
 camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]

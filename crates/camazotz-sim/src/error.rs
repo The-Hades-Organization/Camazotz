@@ -3,6 +3,8 @@ use std::io;
 
 use camazotz_spec::SpecError;
 
+use crate::identity::IdentityError;
+
 /// Falha ao montar o plano de resposta ou ao servir uma sessão.
 #[derive(Debug)]
 pub enum SimError {
@@ -14,6 +16,8 @@ pub enum SimError {
     NothingToReplay,
     /// O peer mandou mais bytes sem fechar uma mensagem do que o teto configurado.
     MessageTooLarge { limit: usize },
+    /// A identidade fictícia não se aplica à especificação e à gravação.
+    Identity(IdentityError),
     /// Falha de rede ou de escrita do log de sessão.
     Io(io::Error),
 }
@@ -30,6 +34,7 @@ impl fmt::Display for SimError {
             Self::MessageTooLarge { limit } => {
                 write!(f, "peer sent more than {limit} bytes without completing a message")
             }
+            Self::Identity(err) => write!(f, "{err}"),
             Self::Io(err) => write!(f, "i/o error: {err}"),
         }
     }
@@ -40,8 +45,15 @@ impl std::error::Error for SimError {
         match self {
             Self::Spec(err) => Some(err),
             Self::Io(err) => Some(err),
+            Self::Identity(err) => Some(err),
             Self::InvalidRecording(_) | Self::NothingToReplay | Self::MessageTooLarge { .. } => None,
         }
+    }
+}
+
+impl From<IdentityError> for SimError {
+    fn from(err: IdentityError) -> Self {
+        Self::Identity(err)
     }
 }
 

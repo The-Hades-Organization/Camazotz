@@ -19,6 +19,7 @@ use crate::dynamic::{
     Context, Rule, RuleError, WidthChange, assemble, derive_rules, relocate, timestamp_places, without_dynamic,
 };
 use crate::error::SimError;
+use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
@@ -171,6 +172,8 @@ pub struct Plan {
     now: Now,
     session_ids: SessionIds,
     assigned_sessions: Arc<Sequence>,
+    /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
+    identity: Option<Arc<IdentitySwap>>,
 }
 
 impl Plan {
@@ -237,6 +240,7 @@ impl Plan {
             now: Now(Arc::new(SystemTime::now)),
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
+            identity: None,
         };
         plan.check_framing();
         plan.check_reproduction();
@@ -253,6 +257,31 @@ impl Plan {
     pub fn with_session_ids(mut self, generator: SessionIdGenerator) -> Self {
         self.session_ids = SessionIds(generator);
         self
+    }
+
+    /// Passa a responder com `identity` no lugar do serial e do MAC gravados (campos marcados `sensitive` e as mesmas
+    /// ocorrências no resto da mensagem). Recusa a identidade que aparece na captura, a menos que `allow_captured`.
+    /// O plano devolvido tem a própria numeração de sessões atribuídas: instâncias não dividem estado.
+    pub fn with_identity(mut self, identity: &Identity, allow_captured: bool) -> Result<Self, SimError> {
+        let swap = IdentitySwap::build(&self.spec, self.recorded_messages(), identity, allow_captured)?;
+        self.identity = Some(Arc::new(swap));
+        self.assigned_sessions = Arc::default();
+        Ok(self)
+    }
+
+    /// Mensagens da gravação que o plano guarda (índice do tipo, bytes).
+    fn recorded_messages(&self) -> impl Iterator<Item = (usize, &[u8])> {
+        let exchanged = self.exchanges.iter().flat_map(|exchange| {
+            [
+                (exchange.request_type, exchange.request.as_slice()),
+                (exchange.response_type, exchange.response.as_slice()),
+            ]
+        });
+        let initiated = self
+            .initiated
+            .iter()
+            .map(|sent| (sent.message_type, sent.bytes.as_slice()));
+        exchanged.chain(initiated)
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -440,6 +469,9 @@ impl Plan {
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
+        // A identidade troca a mensagem gravada antes de tudo: corpo, eco, tamanho e checksum partem do valor novo.
+        let swapped = self.identity.as_ref().map(|swap| swap.apply(kind, recorded));
+        let recorded = swapped.as_deref().unwrap_or(recorded);
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
