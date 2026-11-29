@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::diff_compare::{Comparer, Divergence, Warning};
 use crate::diff_link::{Link, LinkError, LinkOptions, Reply, Target};
+use crate::diff_state::{StateDivergence, compare_states};
 
 /// Os dois lados da comparação e como falar com eles.
 #[derive(Debug, Clone)]
@@ -84,6 +85,10 @@ pub struct DiffReport {
     pub divergences: Vec<Divergence>,
     pub by_field: Vec<FieldDivergences>,
     pub warnings: Vec<Warning>,
+    /// Pedidos que um alvo aceitou e o outro recusou, ou em que os dois já estavam em estados diferentes da máquina
+    /// da especificação. Vazio quando ela não tem `states`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_divergences: Vec<StateDivergence>,
 }
 
 impl DiffReport {
@@ -113,16 +118,23 @@ pub fn compare_replies(spec: &Spec, reference: &[Reply], candidate: &[Reply]) ->
 /// Como [`compare_replies`], com os pedidos que geraram as respostas: o eco do candidato tem que repetir o campo do
 /// pedido da mesma posição. `requests` pode ser mais curta que as respostas.
 pub fn compare_replies_to(spec: &Spec, requests: &[Vec<u8>], reference: &[Reply], candidate: &[Reply]) -> DiffReport {
-    compare_with(Comparer::new(spec), requests, reference, candidate)
+    compare_with(spec, Comparer::new(spec), requests, reference, candidate)
 }
 
 /// Como [`compare_replies_to`], para dois dispositivos sob teste: o eco dos dois lados é conferido contra o pedido,
 /// não só o do candidato.
 pub fn compare_peer_replies(spec: &Spec, requests: &[Vec<u8>], first: &[Reply], second: &[Reply]) -> DiffReport {
-    compare_with(Comparer::new(spec).checking_reference_echo(), requests, first, second)
+    compare_with(
+        spec,
+        Comparer::new(spec).checking_reference_echo(),
+        requests,
+        first,
+        second,
+    )
 }
 
 fn compare_with(
+    spec: &Spec,
     mut comparer: Comparer<'_>,
     requests: &[Vec<u8>],
     reference: &[Reply],
@@ -164,6 +176,7 @@ fn compare_with(
         divergences,
         by_field,
         warnings: comparer.into_warnings(),
+        state_divergences: compare_states(spec, requests, reference, candidate),
     }
 }
 

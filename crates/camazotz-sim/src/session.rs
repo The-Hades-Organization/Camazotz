@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -21,8 +21,13 @@ use tokio::time::timeout;
 use camazotz_spec::ResponseFidelity;
 
 use crate::error::SimError;
+use crate::events::{EventScript, PreparedEvent, prepare};
+use crate::hooks::{Call, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
+use crate::hooks_apply::apply_edit;
 use crate::log::SessionLog;
 use crate::plan::{Frame, Plan, Response, SessionState};
+use crate::schedule::{Runtime, random_seed, session_seed};
+use crate::timing::TimingMode;
 
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,6 +45,10 @@ pub struct Options {
     pub max_message_bytes: usize,
     /// Peers UDP distintos que o servidor atende ao mesmo tempo; o excedente é ignorado e registrado.
     pub max_udp_peers: usize,
+    /// Como tratar o tempo medido na captura (atraso de resposta, ritmo, silêncio, reconexão).
+    pub timing: TimingMode,
+    /// Semente do sorteio de tempo; sem ela, uma nova a cada execução (vai para o log).
+    pub seed: Option<u64>,
 }
 
 impl Default for Options {
@@ -49,6 +58,8 @@ impl Default for Options {
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             max_udp_peers: DEFAULT_MAX_UDP_PEERS,
+            timing: TimingMode::Recorded,
+            seed: None,
         }
     }
 }
@@ -59,6 +70,9 @@ pub struct Simulator {
     plan: Arc<Plan>,
     log: Arc<SessionLog>,
     options: Options,
+    seed: u64,
+    events: Arc<Vec<PreparedEvent>>,
+    hooks: Arc<dyn Hooks>,
 }
 
 impl Simulator {
@@ -67,6 +81,57 @@ impl Simulator {
             plan: Arc::new(plan),
             log: Arc::new(log),
             options,
+            seed: options.seed.unwrap_or_else(random_seed),
+            events: Arc::new(Vec::new()),
+            hooks: Arc::new(NoHooks),
+        }
+    }
+
+    /// Instala os ganchos de comportamento (N5); sem eles o simulador segue só a especificação.
+    pub fn with_hooks(mut self, hooks: Arc<dyn Hooks>) -> Self {
+        self.hooks = hooks;
+        self
+    }
+
+    /// Acrescenta o script de eventos; falha cedo se ele não casa com a especificação.
+    pub fn with_events(mut self, script: &EventScript) -> Result<Self, SimError> {
+        self.events = Arc::new(prepare(script, &self.plan)?);
+        Ok(self)
+    }
+
+    /// A semente do sorteio de tempo desta execução.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Estado e agenda de uma sessão nova; registra a semente no log.
+    fn start_session(&self, session: u64) -> Result<(SessionState, Runtime), SimError> {
+        let seed = session_seed(self.seed, session);
+        let begin = Instant::now();
+        let runtime = Runtime::new(&self.plan, self.options.timing, seed, begin, &self.events);
+        let mut state = if runtime.drives_periodic() {
+            self.plan.new_session_scheduled()
+        } else {
+            self.plan.new_session()
+        };
+        self.plan.begin(&mut state, begin.into_std());
+        // A semente só importa (e só entra no log) quando há tempo medido ou eventos para sortear.
+        if !self.plan.timing().is_empty() || !self.events.is_empty() {
+            self.log.seed(session, self.seed, seed)?;
+        }
+        self.hooks.session_opened(SessionOpened { session });
+        Ok((state, runtime))
+    }
+
+    /// Silêncio do peer que encerra a sessão: o medido (ajustado pelo modo) ou o das opções.
+    fn idle_timeout(&self) -> Duration {
+        let mode = self.options.timing;
+        match self.plan.timing().idle_timeout {
+            Some(stats) if mode.follows_recording() => {
+                let measured = Duration::try_from_secs_f64(stats.mean_ms / 1000.0).unwrap_or(self.options.idle_timeout);
+                mode.apply(measured).max(Duration::from_millis(1))
+            }
+            _ => self.options.idle_timeout,
         }
     }
 
@@ -99,15 +164,75 @@ impl Simulator {
 
     /// Papel cliente em TCP: disca para `address` e roda uma sessão até o peer fechar ou ficar ocioso.
     pub async fn dial_tcp(&self, address: impl ToSocketAddrs) -> Result<(), SimError> {
+        self.dial_tcp_as(1, address).await
+    }
+
+    async fn dial_tcp_as(&self, session: u64, address: impl ToSocketAddrs) -> Result<(), SimError> {
         let stream = timeout(self.options.write_timeout, TcpStream::connect(address))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timed out"))??;
-        self.run_stream(1, stream).await
+        self.run_stream(session, stream).await
+    }
+
+    /// Cliente TCP que reconecta no ritmo medido (atraso entre o fim de uma sessão e a abertura da seguinte) até
+    /// `shutdown` resolver ou `max_sessions` sessões. Sem modelo de reconexão, roda uma sessão só, como `dial_tcp`.
+    pub async fn run_tcp_client<A>(
+        &self,
+        address: A,
+        shutdown: impl Future<Output = ()>,
+        max_sessions: Option<u32>,
+    ) -> Result<(), SimError>
+    where
+        A: ToSocketAddrs + Clone,
+    {
+        // A sessão 0 não existe: a semente dela sorteia só o atraso de reconexão.
+        let mut gaps = Runtime::new(
+            &self.plan,
+            self.options.timing,
+            session_seed(self.seed, 0),
+            Instant::now(),
+            &[],
+        );
+        tokio::pin!(shutdown);
+        let mut session = 0u64;
+        loop {
+            session += 1;
+            tokio::select! {
+                () = &mut shutdown => return Ok(()),
+                result = self.dial_tcp_as(session, address.clone()) => result?,
+            }
+            if max_sessions.is_some_and(|max| session >= u64::from(max)) {
+                return Ok(());
+            }
+            let Some(delay) = gaps.reconnect_delay(&self.plan) else {
+                return Ok(());
+            };
+            tokio::select! {
+                () = &mut shutdown => return Ok(()),
+                () = tokio::time::sleep(delay) => {}
+            }
+        }
     }
 
     /// Papel servidor em UDP: cada peer ganha uma sessão. Não há abertura, porque não há peer a quem mandá-la.
     pub async fn serve_udp(&self, socket: UdpSocket, shutdown: impl Future<Output = ()>) -> Result<(), SimError> {
-        let mut peers: HashMap<SocketAddr, (u64, SessionState)> = HashMap::new();
+        let mut peers: HashMap<SocketAddr, (u64, SessionState, Runtime)> = HashMap::new();
+        let result = self.udp_server_loop(&socket, &mut peers, shutdown).await;
+        // Fecha as sessões dos peers ao sair, para os hooks verem o fim de cada uma.
+        let mut open: Vec<_> = peers.into_values().collect();
+        open.sort_by_key(|(session, _, _)| *session);
+        for (session, state, _) in &open {
+            self.notify_closed(*session, state);
+        }
+        result
+    }
+
+    async fn udp_server_loop(
+        &self,
+        socket: &UdpSocket,
+        peers: &mut HashMap<SocketAddr, (u64, SessionState, Runtime)>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SimError> {
         let mut buffer = vec![0u8; self.options.max_message_bytes];
         let mut next_session = 0u64;
         tokio::pin!(shutdown);
@@ -123,13 +248,16 @@ impl Simulator {
                     continue;
                 }
                 next_session += 1;
-                peers.insert(peer, (next_session, self.plan.new_session()));
+                let (state, runtime) = self.start_session(next_session)?;
+                peers.insert(peer, (next_session, state, runtime));
             }
-            if let Some((session, state)) = peers.get_mut(&peer)
+            if let Some((session, state, runtime)) = peers.get_mut(&peer)
                 && let Some(response) = self.answer(*session, state, &buffer[..length])?
             {
+                // O servidor UDP atende os peers em série: a espera do tempo de resposta atrasa os demais.
+                sleep(runtime.response_delay(&self.plan, &response)).await;
                 self.log.sent(*session, &response)?;
-                self.send_datagram(&socket, Some(peer), &response).await?;
+                self.send_datagram(socket, Some(peer), &response).await?;
             }
         }
     }
@@ -138,11 +266,9 @@ impl Simulator {
     /// dispositivo e responde até o peer ficar ocioso.
     pub async fn dial_udp(&self, socket: UdpSocket) -> Result<(), SimError> {
         let session = 1;
-        let mut state = self.plan.new_session();
-        self.plan.begin(&mut state, Instant::now().into_std());
-        let result = self.udp_client_loop(session, &mut state, &socket).await;
-        self.log
-            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        let (mut state, mut runtime) = self.start_session(session)?;
+        let result = self.udp_client_loop(session, &mut state, &mut runtime, &socket).await;
+        self.log_summary(session, &state)?;
         result
     }
 
@@ -150,33 +276,64 @@ impl Simulator {
         &self,
         session: u64,
         state: &mut SessionState,
+        runtime: &mut Runtime,
         socket: &UdpSocket,
     ) -> Result<(), SimError> {
         let mut buffer = vec![0u8; self.options.max_message_bytes];
-        let mut idle_until = Instant::now() + self.options.idle_timeout;
+        let idle = self.idle_timeout();
+        let mut idle_until = Instant::now() + idle;
         loop {
-            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
-                self.log.sent_unprompted(session, &unprompted)?;
-                self.send_datagram(socket, None, &unprompted.response).await?;
+            for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                if self.shape_spontaneous(session, state, &mut unprompted.response)? {
+                    self.log.sent_unprompted(session, &unprompted)?;
+                    self.send_datagram(socket, None, &unprompted.response).await?;
+                }
             }
+            for mut spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
+                if self.shape_spontaneous(session, state, &mut spontaneous.response)? {
+                    self.log.sent_spontaneous(session, &spontaneous)?;
+                    self.send_datagram(socket, None, &spontaneous.response).await?;
+                }
+            }
+            let wake = self.next_wake(state, runtime);
             let received = tokio::select! {
                 received = socket.recv(&mut buffer) => received?,
-                () = sleep_until(self.next_wake(state)), if self.plan.next_initiative_at(state).is_some() => continue,
+                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => continue,
                 () = sleep_until(idle_until) => return Ok(()),
             };
-            idle_until = Instant::now() + self.options.idle_timeout;
+            idle_until = Instant::now() + idle;
             if let Some(response) = self.answer(session, state, &buffer[..received])? {
+                sleep(runtime.response_delay(&self.plan, &response)).await;
                 self.log.sent(session, &response)?;
                 self.send_datagram(socket, None, &response).await?;
             }
         }
     }
 
-    /// Quando a próxima mensagem espontânea fica devida (`now` se não há nenhuma: o ramo que usa isto fica desligado).
-    fn next_wake(&self, state: &SessionState) -> Instant {
-        self.plan
-            .next_initiative_at(state)
-            .map_or_else(Instant::now, Instant::from_std)
+    /// Resumo do fim da sessão, com o estado final e os desvios quando a spec tem máquina de estados.
+    fn log_summary(&self, session: u64, state: &SessionState) -> Result<(), SimError> {
+        self.log
+            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        if let Some(current) = state.conversation_state() {
+            self.log.state_summary(session, current, state.state_deviations())?;
+        }
+        self.notify_closed(session, state);
+        Ok(())
+    }
+
+    fn notify_closed(&self, session: u64, state: &SessionState) {
+        self.hooks.session_closed(SessionClosed {
+            session,
+            unknown_requests: state.unknown_requests(),
+            sent_unprompted: state.sent_unprompted(),
+            conversation_state: state.conversation_state(),
+        });
+    }
+
+    /// Quando a próxima mensagem espontânea (gravada, periódica ou de evento) fica devida; `None` se não há.
+    fn next_wake(&self, state: &SessionState, runtime: &Runtime) -> Option<Instant> {
+        let recorded = self.plan.next_initiative_at(state).map(Instant::from_std);
+        [recorded, runtime.next_at()].into_iter().flatten().min()
     }
 
     /// Uma sessão sobre qualquer fluxo de bytes. Termina quando o peer fecha, fica ocioso ou falha. O resumo da
@@ -185,35 +342,50 @@ impl Simulator {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let mut state = self.plan.new_session();
-        self.plan.begin(&mut state, Instant::now().into_std());
-        let result = self.stream_loop(session, &mut state, &mut stream).await;
-        self.log
-            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        let (mut state, mut runtime) = self.start_session(session)?;
+        let result = self.stream_loop(session, &mut state, &mut runtime, &mut stream).await;
+        self.log_summary(session, &state)?;
         result
     }
 
-    async fn stream_loop<S>(&self, session: u64, state: &mut SessionState, stream: &mut S) -> Result<(), SimError>
+    async fn stream_loop<S>(
+        &self,
+        session: u64,
+        state: &mut SessionState,
+        runtime: &mut Runtime,
+        stream: &mut S,
+    ) -> Result<(), SimError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let mut buffer: Vec<u8> = Vec::new();
         let mut chunk = [0u8; READ_CHUNK_BYTES];
-        let mut idle_until = Instant::now() + self.options.idle_timeout;
+        let idle = self.idle_timeout();
+        let mut idle_until = Instant::now() + idle;
         loop {
-            for unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
-                self.log.sent_unprompted(session, &unprompted)?;
-                self.write_bytes(stream, &unprompted.response).await?;
+            for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
+                if self.shape_spontaneous(session, state, &mut unprompted.response)? {
+                    self.log.sent_unprompted(session, &unprompted)?;
+                    self.write_bytes(stream, &unprompted.response).await?;
+                }
             }
+            for mut spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
+                if self.shape_spontaneous(session, state, &mut spontaneous.response)? {
+                    self.log.sent_spontaneous(session, &spontaneous)?;
+                    self.write_bytes(stream, &spontaneous.response).await?;
+                }
+            }
+            let wake = self.next_wake(state, runtime);
             let read = tokio::select! {
                 read = stream.read(&mut chunk) => read?,
-                () = sleep_until(self.next_wake(state)), if self.plan.next_initiative_at(state).is_some() => continue,
+                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => continue,
                 () = sleep_until(idle_until) => return Ok(()),
             };
-            idle_until = Instant::now() + self.options.idle_timeout;
+            idle_until = Instant::now() + idle;
             if read == 0 {
                 if !buffer.is_empty() {
-                    self.handle_stream_message(session, state, stream, &buffer).await?;
+                    self.handle_stream_message(session, state, runtime, stream, &buffer)
+                        .await?;
                 }
                 return Ok(());
             }
@@ -225,7 +397,8 @@ impl Simulator {
                     Frame::Unrecognized => buffer.len(),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
-                self.handle_stream_message(session, state, stream, &message).await?;
+                self.handle_stream_message(session, state, runtime, stream, &message)
+                    .await?;
             }
             if buffer.len() > self.options.max_message_bytes {
                 return Err(SimError::MessageTooLarge {
@@ -252,6 +425,7 @@ impl Simulator {
         &self,
         session: u64,
         state: &mut SessionState,
+        runtime: &mut Runtime,
         stream: &mut S,
         message: &[u8],
     ) -> Result<(), SimError>
@@ -259,6 +433,7 @@ impl Simulator {
         S: AsyncWrite + Unpin,
     {
         if let Some(response) = self.answer(session, state, message)? {
+            sleep(runtime.response_delay(&self.plan, &response)).await;
             self.write_stream(stream, session, &response).await?;
         }
         Ok(())
@@ -266,17 +441,128 @@ impl Simulator {
 
     /// Registra a mensagem recebida e decide a resposta.
     fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Response>, SimError> {
+        if let Some(outcome) = self.refuse_write(session, state, message)? {
+            return Ok(outcome);
+        }
         let reply = self.plan.respond(state, message);
         if reply.request_type.is_some() {
             self.plan.note_request(state, Instant::now().into_std());
         }
-        let unanswered = reply
-            .response
-            .is_none()
+        // Pedido recusado pela política `strict` não é "sem gravação": o log o registra como recusa.
+        let unanswered = (reply.response.is_none() && !reply.trace.as_ref().is_some_and(|trace| trace.refused))
             .then(|| ResponseFidelity::fallback(camazotz_spec::FallbackReason::UnknownRequest));
+        match &reply.trace {
+            Some(trace) => {
+                self.log
+                    .received_in_state(session, reply.request_type.as_deref(), message, unanswered, trace)?;
+            }
+            None => self
+                .log
+                .received(session, reply.request_type.as_deref(), message, unanswered)?,
+        }
+        let Some(mut response) = reply.response else {
+            return Ok(None);
+        };
+        let kept = self.shape_reply(session, state, message, &mut response)?;
+        Ok(kept.then_some(response))
+    }
+
+    /// Consulta `on_write` quando o pedido é uma escrita. `Some` quando o gancho a recusou: o pedido fica no log, nada
+    /// é guardado, a sessão não anda, e o conteúdo é a resposta de recusa do gancho (se ele deu uma).
+    fn refuse_write(
+        &self,
+        session: u64,
+        state: &SessionState,
+        message: &[u8],
+    ) -> Result<Option<Option<Response>>, SimError> {
+        let Some(request_type) = self
+            .plan
+            .request_type_of(message)
+            .filter(|id| self.plan.writes_data(id))
+        else {
+            return Ok(None);
+        };
+        let call = Call::new(
+            &self.plan,
+            session,
+            request_type,
+            state.conversation_state(),
+            message,
+            &[],
+        );
+        let WriteDecision::Reject(rejection) = self.hooks.on_write(&call) else {
+            return Ok(None);
+        };
         self.log
-            .received(session, reply.request_type.as_deref(), message, unanswered)?;
-        Ok(reply.response)
+            .refused_by_hook(session, Some(request_type), message, &rejection.reason)?;
+        let reply = rejection.reply.map(|(type_id, bytes)| Response {
+            type_id,
+            bytes,
+            fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
+            rewrite_reason: Some(format!("hook: on_write refused ({})", rejection.reason)),
+            state_step: None,
+        });
+        Ok(Some(reply))
+    }
+
+    /// Deixa o gancho `before_respond` editar a resposta; `false` quando ele a suprimiu.
+    fn shape_reply(
+        &self,
+        session: u64,
+        state: &SessionState,
+        request: &[u8],
+        response: &mut Response,
+    ) -> Result<bool, SimError> {
+        let call = Call::new(
+            &self.plan,
+            session,
+            &response.type_id,
+            state.conversation_state(),
+            request,
+            &response.bytes,
+        );
+        let mut edit = ReplyEdit::default();
+        self.hooks.before_respond(&call, &mut edit);
+        let type_id = response.type_id.clone();
+        self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)
+    }
+
+    /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
+    fn shape_spontaneous(&self, session: u64, state: &SessionState, response: &mut Response) -> Result<bool, SimError> {
+        let call = Call::new(
+            &self.plan,
+            session,
+            &response.type_id,
+            state.conversation_state(),
+            &[],
+            &response.bytes,
+        );
+        let mut edit = ReplyEdit::default();
+        self.hooks.on_spontaneous(&call, &mut edit);
+        let type_id = response.type_id.clone();
+        self.finish_edit(session, response, None, &edit, "on_spontaneous", &type_id)
+    }
+
+    fn finish_edit(
+        &self,
+        session: u64,
+        response: &mut Response,
+        request: Option<&[u8]>,
+        edit: &ReplyEdit,
+        origin: &str,
+        type_id: &str,
+    ) -> Result<bool, SimError> {
+        if edit.suppressed {
+            self.log
+                .hook_note(session, type_id, &format!("hook {origin} suppressed the message"))?;
+            return Ok(false);
+        }
+        if let Err(reason) = apply_edit(&self.plan, response, request, edit, origin) {
+            // Edição que não cabe na mensagem não derruba a sessão: sai o que o simulador montou, e o log diz o porquê.
+            self.log
+                .hook_note(session, type_id, &format!("hook {origin} edit not applied: {reason}"))?;
+        }
+        Ok(true)
     }
 
     async fn write_stream<S>(&self, stream: &mut S, session: u64, response: &Response) -> Result<(), SimError>

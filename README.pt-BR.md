@@ -45,9 +45,28 @@ camazotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifes
 
 # Grava a conversa entre um cliente legítimo e o dispositivo; depois infere a partir da gravação
 camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
+# Em outro terminal, marque as ações enquanto o cliente as executa; o infer pode usar só uma delas
+camazotz mark "login" -o session.rec
+camazotz infer session.rec --label login -o login.json
+
+# Captura de uma interface de rede sem eBPF (exige build com `--features live` e libpcap)
+camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
 
 # Serve a especificação como o dispositivo, respondendo por replay (log da sessão em JSON lines)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
+# Igual, recusando pedidos que a máquina de estados da conversa não permite naquele ponto (padrão: lenient, responde por replay e registra o desvio)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
+
+# Igual, no ritmo medido (padrão), o mais rápido possível ou em escala; a semente repete uma execução; mensagens do dispositivo por script
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml
+
+# Igual, com identidades fictícias: um dispositivo, ou N dispositivos (portas 5020, 5021, 5022) com uma identidade cada
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
+
+# Vê a especificação sobre uma captura e a corrige à mão (veja docs/review.md)
+camazotz view --spec spec.json capture.pcap --plain
+camazotz review --spec spec.json capture.pcap
 
 # Valida: quanto da captura a especificação explica e quão longe o simulador está da referência
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
@@ -55,9 +74,27 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Igual, para dispositivos que discam para o servidor: escuta em duas portas e um dispositivo disca em cada uma (modo ativo, exige --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# Fidelidade por nível (N0 a N4) do simulador contra uma gravação; compara com uma execução anterior
+camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline anterior.json --fail-on-regression] [--min-percent 90]
+
+# Dados com estado: guarda o que o cliente escreve em arquivos editáveis, e inspeciona ou zera
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state
+camazotz state show --state-dir ./state
+camazotz state reset --state-dir ./state
 
 # Relatório em Markdown
 camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+
+# Máquina de estados da conversa como diagrama (Mermaid ou Graphviz DOT; `infer --states-k 1..4` ajusta a fusão)
+camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
+
+# Crate de simulador independente com ganchos para o comportamento próprio do dispositivo (N5; ver docs/hooks.md)
+camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz
+# Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
+camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+# Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
+camazotz export --sanitize -o shareable.pcap capture.pcap
+camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
 ```
 
 `--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
@@ -76,4 +113,4 @@ Capture só o tráfego que você tem autorização para capturar. Em dispositivo
 
 ## Desenvolvimento
 
-Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). A documentação detalhada, em inglês, está em [`docs/`](docs).
+Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). A documentação detalhada, em inglês, está em [`docs/`](docs).

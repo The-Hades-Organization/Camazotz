@@ -11,21 +11,39 @@
 //! tempo entram no v0.2.0.
 
 mod acceptance;
+mod checksum;
 mod coverage;
+mod data_plan;
 mod diff;
 mod diff_compare;
 mod diff_link;
 mod diff_listen;
 mod diff_rules;
+mod diff_state;
 mod dynamic;
 mod error;
+mod events;
+mod fidelity;
+mod fidelity_measure;
+mod fidelity_peers;
+mod fidelity_rhythm;
 mod hex;
+mod hooks;
+mod hooks_apply;
+mod identity;
+mod instances;
+mod json_body;
 mod log;
 mod matcher;
 mod plan;
 mod recording;
+mod schedule;
 mod session;
+mod session_id;
+mod state;
+mod store;
 mod timestamp;
+mod timing;
 mod wire;
 
 pub use acceptance::{AcceptanceReport, Expectation, ScriptStep, StepFailure, evaluate_script, run_acceptance};
@@ -39,9 +57,23 @@ pub use diff::{
 };
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
 pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
-pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
+pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair, ListenedReplies};
+pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
+pub use events::EventScript;
+pub use fidelity::{Baseline, Comparison, FidelityReport, Level, Levels, Mode, RhythmNote, Score, TypeFidelity};
+pub use fidelity_measure::{DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
+pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
+pub use hooks::{Call, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
+pub use identity::{Identity, IdentityError};
+pub use instances::{Fleet, FleetConfig, InstanceInfo};
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, Unprompted};
+pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, StateStep, StateTrace, Unprompted};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};
+pub use session_id::SessionIdGenerator;
+pub use state::{DeviationKind, StatePolicy};
+pub use store::{
+    DEFAULT_DEVICE, DeviceStore, StoreError, Values, devices_in, reset as reset_store, show as show_store,
+};
+pub use timing::TimingMode;

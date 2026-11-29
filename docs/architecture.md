@@ -38,6 +38,14 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 - Responses are compared as in the normal mode (echo against the request sent, timestamp by format and tolerance, volatile ignored with a warning). Since both sides are devices under test, an echo that does not repeat the request is also reported for the reference (`reference does not repeat the request field`).
 - `--accept-timeout-ms` bounds the wait for each device; `--response-timeout-ms` bounds each response.
 
+## Identity and instances
+
+`simulate` never serves the recorded serial or MAC. The identity comes from `--serial`/`--mac`, from `--identity-file` (one object, or a list with one entry per instance), or, for what is not given, from `--identity-seed` (default 0): the same seed gives the same fictitious identity, with a locally administered MAC and a serial in the shape of the recorded one (digit for digit, letter for letter, punctuation kept).
+
+- **What is replaced.** The fields marked `sensitive` with class `serial` or `mac`, and every literal occurrence of the same values elsewhere in the message (a JSON body, for example; a MAC is also found in the usual text notations). The swap runs on the recorded message before the assembly order (JSON body, echo and widths, size, counter and session id, checksum), so sizes and checksums follow the new values. A value of another width is accepted only in a delimited field with no other occurrence of the recorded value; elsewhere the simulator refuses to start.
+- **Refusal.** A configured serial or MAC that is an identifier seen in the capture stops the simulator at start, unless `--allow-captured-identity` is given. With that flag and no identity, the recorded one is served as is. A request that carries the device identity (an addressed request) is matched as recorded: a client has to use the recorded identifier in it.
+- **Instances.** `--instances N`, or a list in the identity file, makes one process serve N devices. Each has its own copy of the plan (own identity and session numbering) and every log line carries `instance`. Server role: one port per instance, from the listen port up (`--listen 127.0.0.1:5020 --instances 3` opens 5020, 5021 and 5022). Client role: one connection per instance to the same server. `Fleet::with_setup` is the per-instance extension point (for storage). One port with the identity chosen per connection is not implemented.
+
 ## Planned dependencies
 
 Added when the feature that needs them is built, never ahead of time.

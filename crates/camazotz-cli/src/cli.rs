@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{emit, infer, relay, simulate, validate};
+use crate::commands::{capture, emit, fidelity, infer, mark, mask, relay, review, simulate, state, validate};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -22,6 +22,10 @@ pub enum Command {
     Infer(infer::InferArgs),
     /// Record a conversation between a legitimate client and a device (a recording proxy).
     Relay(relay::RelayArgs),
+    /// Mark the start of an action in the recording a running `relay` is writing.
+    Mark(mark::MarkArgs),
+    /// Capture a network interface live to a `pcapng` (needs a build with the `live` feature).
+    Capture(capture::CaptureArgs),
     /// Serve a specification as a simulated device, answering by replay.
     Simulate(simulate::SimulateArgs),
     /// Send the same requests to two targets and compare the responses field by field.
@@ -30,19 +34,40 @@ pub enum Command {
     Coverage(validate::CoverageArgs),
     /// Run a client script against a target and check that the session completes.
     Accept(validate::AcceptArgs),
+    /// Measure the simulator (levels N0 to N4) against a recording, or two real targets against each other.
+    Fidelity(fidelity::FidelityArgs),
     /// Generate outputs from a specification.
     #[command(subcommand)]
     Emit(emit::EmitCommand),
+    /// Show a specification over the messages of a capture: bytes coloured by field class and a table of the fields.
+    View(review::ViewArgs),
+    /// Review a specification over a capture in the terminal: rename, merge, split and reclassify fields.
+    Review(review::ReviewArgs),
+    /// Replace sensitive values (credentials, serials, MACs, IPs) in a capture, recording or specification.
+    Mask(mask::MaskArgs),
+    /// Inspect or clear the data a simulated device keeps between runs.
+    #[command(subcommand)]
+    State(state::StateCommand),
+    /// Export a capture in another form (currently: a sanitized `pcap`).
+    Export(mask::ExportArgs),
 }
 
 pub async fn dispatch(command: &Command) -> Result<(), CliError> {
     match command {
         Command::Infer(args) => infer::run(args),
         Command::Relay(args) => relay::run(args).await,
+        Command::Mark(args) => mark::run(args).await,
+        Command::Capture(args) => capture::run(args).await,
         Command::Simulate(args) => simulate::run(args).await,
         Command::Diff(args) => validate::diff(args).await,
         Command::Coverage(args) => validate::coverage(args),
         Command::Accept(args) => validate::accept(args).await,
+        Command::Fidelity(args) => fidelity::run(args).await,
         Command::Emit(command) => emit::run(command),
+        Command::View(args) => review::view(args),
+        Command::Review(args) => review::review(args),
+        Command::Mask(args) => mask::mask(args),
+        Command::State(command) => state::run(command),
+        Command::Export(args) => mask::export(args),
     }
 }

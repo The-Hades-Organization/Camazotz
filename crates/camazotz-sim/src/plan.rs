@@ -10,15 +10,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
-    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, ResponseFidelity, Spec,
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
+    SemanticClass, SessionOrigin, Spec,
 };
 
+use crate::checksum;
+use crate::data_plan::DataPlan;
 use crate::dynamic::{
-    Context, Rule, RuleError, apply_rules, derive_rules, relocate, timestamp_places, without_dynamic,
+    Context, Rule, RuleError, WidthChange, apply_rules, assemble, derive_rules, relocate_measured, timestamp_places,
+    without_dynamic_and,
 };
 use crate::error::SimError;
+use crate::identity::{Identity, IdentitySwap};
+use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
+use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
+use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
+use crate::store::{DeviceStore, Values};
+use crate::timing::TimingPlan;
 use crate::wire::Place;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
@@ -44,6 +54,8 @@ enum Mode {
 #[derive(Debug, Clone)]
 struct TypePlan {
     rules: Vec<Rule>,
+    /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
+    json: Option<JsonBodyPlan>,
     frame: FrameRule,
     mode: Mode,
 }
@@ -54,6 +66,15 @@ pub type PlanClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 #[derive(Clone)]
 struct Now(PlanClock);
 
+#[derive(Clone)]
+struct SessionIds(SessionIdGenerator);
+
+impl fmt::Debug for SessionIds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SessionIds(..)")
+    }
+}
+
 impl fmt::Debug for Now {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Now(..)")
@@ -63,6 +84,8 @@ impl fmt::Debug for Now {
 /// Um pedido gravado e a resposta que o dispositivo deu.
 #[derive(Debug, Clone)]
 struct Exchange {
+    /// Estado da máquina em que a gravação recebeu o pedido (o mesmo ponto da conversa), quando a spec tem `states`.
+    state: Option<String>,
     request_type: usize,
     request: Vec<u8>,
     response_type: usize,
@@ -71,14 +94,14 @@ struct Exchange {
 
 /// Mensagem que o dispositivo manda por iniciativa própria, no ponto da conversa em que a gravação a mostra.
 #[derive(Debug, Clone)]
-struct Initiated {
-    message_type: usize,
-    bytes: Vec<u8>,
+pub(crate) struct Initiated {
+    pub(crate) message_type: usize,
+    pub(crate) bytes: Vec<u8>,
     /// Quantos pedidos a gravação tinha recebido quando a mensagem saiu; ela só sai depois do mesmo número de pedidos.
-    after_requests: usize,
+    pub(crate) after_requests: usize,
     /// Tempo gravado entre a mensagem anterior da conversa e esta.
-    delay: Duration,
-    basis: InitiativeBasis,
+    pub(crate) delay: Duration,
+    pub(crate) basis: InitiativeBasis,
 }
 
 /// Mensagem enviada sem pedido, com o motivo que o log registra.
@@ -105,6 +128,35 @@ pub struct Response {
     pub type_id: String,
     pub bytes: Vec<u8>,
     pub fidelity: ResponseFidelity,
+    /// Por que a resposta saiu reescrita com largura diferente da gravada (campo, largura gravada e nova); o log
+    /// registra.
+    pub rewrite_reason: Option<String>,
+    /// Estado antes e depois desta resposta, quando a spec tem máquina de estados.
+    pub state_step: Option<StateStep>,
+}
+
+/// Estado da máquina antes e depois de uma mensagem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateStep {
+    pub before: String,
+    pub after: String,
+}
+
+/// O que a máquina de estados disse sobre um pedido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateTrace {
+    /// Estado em que o pedido chegou.
+    pub before: String,
+    /// Estado depois do pedido (igual a `before` quando o pedido não era esperado).
+    pub after: String,
+    /// Estado depois da resposta; igual a `after` quando não houve resposta ou a máquina não tem a transição dela.
+    pub after_response: String,
+    /// Por que o pedido não era esperado, quando não era.
+    pub deviation: Option<DeviationKind>,
+    /// Havia gravações candidatas com respostas diferentes e a escolha foi pelo estado.
+    pub state_dependent: bool,
+    /// A política `strict` recusou o pedido: não houve resposta.
+    pub refused: bool,
 }
 
 /// O que o simulador decidiu para uma mensagem recebida.
@@ -115,6 +167,8 @@ pub struct Reply {
     /// `None` quando não há resposta gravada para o pedido: o simulador não inventa uma, e o log registra
     /// `unknown_request`.
     pub response: Option<Response>,
+    /// Posição na máquina de estados; `None` sem máquina ou quando o pedido não casou com tipo nenhum.
+    pub trace: Option<StateTrace>,
 }
 
 /// Estado de uma sessão: quantas mensagens de cada tipo já saíram, para os contadores.
@@ -128,9 +182,23 @@ pub struct SessionState {
     armed_at: Option<Instant>,
     unknown_requests: u64,
     sent_unprompted: u64,
+    /// Id de sessão da conexão: o que o cliente mandou, ou o que o simulador atribuiu.
+    session_id: Option<Vec<u8>>,
+    /// Posição na máquina de estados da spec; `None` quando a spec não tem máquina.
+    cursor: Option<Cursor>,
 }
 
 impl SessionState {
+    /// Estado corrente da conversa, quando a spec tem máquina de estados.
+    pub fn conversation_state(&self) -> Option<&str> {
+        self.cursor.as_ref().map(Cursor::current)
+    }
+
+    /// Pedidos que a máquina de estados não esperava nesta sessão.
+    pub fn state_deviations(&self) -> u64 {
+        self.cursor.as_ref().map_or(0, Cursor::deviations)
+    }
+
     /// Pedidos que o simulador não soube responder nesta sessão (sem gravação correspondente).
     pub fn unknown_requests(&self) -> u64 {
         self.unknown_requests
@@ -149,6 +217,19 @@ pub struct Plan {
     exchanges: Vec<Exchange>,
     initiated: Vec<Initiated>,
     now: Now,
+    session_ids: SessionIds,
+    assigned_sessions: Arc<Sequence>,
+    state_policy: StatePolicy,
+    timing: TimingPlan,
+    /// Ligações escrita -> leitura da spec; `None` quando o simulador não guarda estado.
+    data: Option<DataPlan>,
+    store: Arc<DeviceStore>,
+    /// Valores que as leituras gravadas mostram: o último de cada chave semeia o estado do dispositivo e o primeiro
+    /// é o ponto de partida da conferência da reprodução.
+    initial_last: Values,
+    initial_first: Values,
+    /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
+    identity: Option<Arc<IdentitySwap>>,
 }
 
 impl Plan {
@@ -185,20 +266,52 @@ impl Plan {
                     }
                     _ => Mode::Dynamic,
                 };
-                TypePlan { rules, frame, mode }
+                let json = spec
+                    .bodies
+                    .iter()
+                    .find(|body| body.message == message.id)
+                    .and_then(|body| {
+                        let parent_body = request
+                            .and_then(|parent| spec.bodies.iter().find(|candidate| candidate.message == parent.id));
+                        JsonBodyPlan::build(body, message, samples, request.zip(parent_body))
+                    });
+                TypePlan {
+                    rules,
+                    json,
+                    frame,
+                    mode,
+                }
             })
             .collect();
 
-        let (exchanges, initiated) = pair_up(&spec, recording, &classified);
+        let states = recorded_states(&spec, &classified);
+        let (exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
         if exchanges.is_empty() && initiated.is_empty() {
             return Err(SimError::NothingToReplay);
         }
+        let timing = TimingPlan::build(&spec, &initiated);
+        let data = DataPlan::build(&spec);
+        let (initial_first, initial_last) = data
+            .as_ref()
+            .map(|data| recorded_values(data, recording, &classified))
+            .unwrap_or_default();
+        let store = DeviceStore::in_memory();
+        store.seed(&initial_last)?;
         let mut plan = Self {
             spec,
             types,
             exchanges,
             initiated,
+            timing,
             now: Now(Arc::new(SystemTime::now)),
+            session_ids: SessionIds(default_generator()),
+            assigned_sessions: Arc::default(),
+            state_policy: StatePolicy::default(),
+            data,
+            store: Arc::new(store),
+            initial_first,
+            initial_last,
+            identity: None,
         };
         plan.check_framing();
         plan.check_reproduction();
@@ -209,6 +322,55 @@ impl Plan {
     pub fn with_clock(mut self, clock: PlanClock) -> Self {
         self.now = Now(clock);
         self
+    }
+
+    /// Troca o gerador dos ids de sessão que o dispositivo atribui (por padrão, determinístico pela sequência).
+    pub fn with_session_ids(mut self, generator: SessionIdGenerator) -> Self {
+        self.session_ids = SessionIds(generator);
+        self
+    }
+
+    /// Política para pedido que a máquina de estados não espera (por padrão, `lenient`).
+    pub fn with_state_policy(mut self, policy: StatePolicy) -> Self {
+        self.state_policy = policy;
+        self
+    }
+
+    pub fn state_policy(&self) -> StatePolicy {
+        self.state_policy
+    }
+
+    /// Troca o armazenamento do estado do dispositivo (por padrão, em memória). Semeia as chaves que faltam com os
+    /// últimos valores gravados; o que o armazenamento já tem, inclusive editado à mão, é mantido.
+    pub fn with_store(mut self, store: Arc<DeviceStore>) -> Result<Self, SimError> {
+        store.seed(&self.initial_last)?;
+        self.store = store;
+        Ok(self)
+    }
+
+    /// Passa a responder com `identity` no lugar do serial e do MAC gravados (campos marcados `sensitive` e as mesmas
+    /// ocorrências no resto da mensagem). Recusa a identidade que aparece na captura, a menos que `allow_captured`.
+    /// O plano devolvido tem a própria numeração de sessões atribuídas: instâncias não dividem estado.
+    pub fn with_identity(mut self, identity: &Identity, allow_captured: bool) -> Result<Self, SimError> {
+        let swap = IdentitySwap::build(&self.spec, self.recorded_messages(), identity, allow_captured)?;
+        self.identity = Some(Arc::new(swap));
+        self.assigned_sessions = Arc::default();
+        Ok(self)
+    }
+
+    /// Mensagens da gravação que o plano guarda (índice do tipo, bytes).
+    fn recorded_messages(&self) -> impl Iterator<Item = (usize, &[u8])> {
+        let exchanged = self.exchanges.iter().flat_map(|exchange| {
+            [
+                (exchange.request_type, exchange.request.as_slice()),
+                (exchange.response_type, exchange.response.as_slice()),
+            ]
+        });
+        let initiated = self
+            .initiated
+            .iter()
+            .map(|sent| (sent.message_type, sent.bytes.as_slice()));
+        exchanged.chain(initiated)
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -225,6 +387,83 @@ impl Plan {
         &self.spec
     }
 
+    pub(crate) fn timing(&self) -> &TimingPlan {
+        &self.timing
+    }
+
+    /// `id` do tipo de pedido que `request` casa, sem mexer em sessão nenhuma (o mesmo critério de `respond`).
+    pub(crate) fn request_type_of(&self, request: &[u8]) -> Option<&str> {
+        classify(&self.spec.messages, Direction::ClientToDevice, request)
+            .filter(|&index| self.spec.messages[index].role == MessageRole::Request)
+            .map(|index| self.spec.messages[index].id.as_str())
+    }
+
+    /// O tipo de pedido é uma escrita que a spec liga a um armazenamento (N3).
+    pub(crate) fn writes_data(&self, id: &str) -> bool {
+        let (Some(data), Some(kind)) = (self.data.as_ref(), self.kind_of(id)) else {
+            return false;
+        };
+        data.writes(kind)
+    }
+
+    /// Refaz tamanho e checksum de uma resposta que um gancho editou. Contador, eco e horário ficam como o gancho
+    /// os deixou: refazê-los desfaria a edição.
+    pub(crate) fn refresh_edited(&self, id: &str, bytes: &mut [u8], request: Option<&[u8]>) -> Result<(), RuleError> {
+        let kind = self.kind_of(id).ok_or(RuleError)?;
+        let rules = self.rules_for(kind, bytes, bytes, request).ok_or(RuleError)?;
+        let numeric: Vec<Rule> = rules
+            .into_iter()
+            .filter(|rule| matches!(rule, Rule::Size { .. } | Rule::Checksum { .. }))
+            .collect();
+        let context = Context {
+            emitted: 0,
+            request,
+            session_id: None,
+            now: (self.now.0)(),
+        };
+        apply_rules(&numeric, bytes, &context)
+    }
+
+    /// Índice do tipo de mensagem com esse `id`.
+    pub(crate) fn kind_of(&self, id: &str) -> Option<usize> {
+        self.spec.messages.iter().position(|message| message.id == id)
+    }
+
+    /// Uma mensagem gravada do tipo: a primeira espontânea ou, na falta, a primeira resposta.
+    pub(crate) fn sample_of(&self, kind: usize) -> Option<&[u8]> {
+        self.initiated
+            .iter()
+            .find(|item| item.message_type == kind)
+            .map(|item| item.bytes.as_slice())
+            .or_else(|| {
+                self.exchanges
+                    .iter()
+                    .find(|exchange| exchange.response_type == kind)
+                    .map(|exchange| exchange.response.as_slice())
+            })
+    }
+
+    /// Como `new_session`, sem as mensagens espontâneas que o ritmo medido (periódicas) passa a conduzir.
+    pub(crate) fn new_session_scheduled(&self) -> SessionState {
+        let mut state = self.new_session();
+        state
+            .pending
+            .retain(|index| !self.timing.is_periodic(self.initiated[*index].message_type));
+        state
+    }
+
+    /// Mensagem sem pedido, fora da lista gravada (ritmo medido ou script de eventos).
+    pub(crate) fn spontaneous(
+        &self,
+        state: &mut SessionState,
+        kind: usize,
+        bytes: &[u8],
+        shift: Option<(usize, isize)>,
+    ) -> Response {
+        state.sent_unprompted += 1;
+        self.render_shifted(state, kind, bytes, None, shift)
+    }
+
     pub fn new_session(&self) -> SessionState {
         SessionState {
             emitted: vec![0; self.types.len()],
@@ -233,6 +472,8 @@ impl Plan {
             armed_at: None,
             unknown_requests: 0,
             sent_unprompted: 0,
+            session_id: None,
+            cursor: self.spec.states.as_ref().map(Cursor::new),
         }
     }
 
@@ -276,6 +517,7 @@ impl Plan {
             let item = &self.initiated[index];
             state.armed_at = Some(at);
             state.sent_unprompted += 1;
+            self.advance_on(state, &self.spec.messages[item.message_type].id);
             due.push(Unprompted {
                 response: self.render(state, item.message_type, &item.bytes, None),
                 basis: item.basis,
@@ -286,17 +528,150 @@ impl Plan {
 
     /// Casa a mensagem recebida com um tipo e um pedido gravado e produz a resposta gravada correspondente.
     pub fn respond(&self, state: &mut SessionState, request: &[u8]) -> Reply {
+        self.respond_checked(state, request, true)
+    }
+
+    /// `enforce` liga a consulta à máquina (desvio, recusa e avanço); desligado, só a escolha da gravação pelo estado
+    /// da sessão vale. A autoconferência do plano usa o desligado para repetir a gravação inteira.
+    fn respond_checked(&self, state: &mut SessionState, request: &[u8], enforce: bool) -> Reply {
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
-        let exchange = kind.and_then(|index| self.find_exchange(index, request));
+        let before = state.conversation_state().map(str::to_owned);
+        let mut trace = kind
+            .filter(|_| enforce)
+            .and_then(|index| self.consult(state, &self.spec.messages[index].id));
+        if trace.as_ref().is_some_and(|trace| trace.refused) {
+            return Reply {
+                request_type,
+                response: None,
+                trace,
+            };
+        }
+        if let Some(index) = kind {
+            self.adopt_session_id(state, index, request);
+        }
+        let (exchange, dependent) = match kind {
+            Some(index) => self.find_exchange(index, request, before.as_deref()),
+            None => (None, false),
+        };
         if exchange.is_none() {
             state.unknown_requests += 1;
         }
+        // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
+        let mut response = exchange.map(|exchange| {
+            let write_failure = kind.and_then(|index| self.store_write(index, request));
+            let mut response = self.render(state, exchange.response_type, &exchange.response, Some(request));
+            if write_failure.is_some() {
+                response.rewrite_reason = write_failure;
+            }
+            response
+        });
+        if let (Some(response), Some(trace)) = (response.as_mut(), trace.as_mut()) {
+            trace.state_dependent = dependent;
+            // A resposta escolhida pelo estado é N2; a que caiu para replay por falha do plano mantém o motivo.
+            if dependent && response.fidelity.fallback_reason.is_none() {
+                response.fidelity = ResponseFidelity::at(FidelityLevel::ConversationState);
+            }
+            self.advance_on(state, &response.type_id);
+            let after_response = state.conversation_state().unwrap_or_default().to_owned();
+            response.state_step = Some(StateStep {
+                before: trace.after.clone(),
+                after: after_response.clone(),
+            });
+            trace.after_response = after_response;
+        }
         Reply {
             request_type,
-            response: exchange
-                .map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request))),
+            response,
+            trace,
+        }
+    }
+
+    /// Oferece o tipo do pedido à máquina: anda quando a transição existe, registra o desvio quando não. Em `strict`
+    /// o desvio recusa o pedido. `None` quando a spec não tem máquina.
+    fn consult(&self, state: &mut SessionState, message_type: &str) -> Option<StateTrace> {
+        let machine = self.spec.states.as_ref()?;
+        let cursor = state.cursor.as_mut()?;
+        let before = cursor.current().to_owned();
+        let mut trace = StateTrace {
+            after: before.clone(),
+            after_response: before.clone(),
+            before,
+            deviation: None,
+            state_dependent: false,
+            refused: false,
+        };
+        match cursor.check(machine, message_type) {
+            Step::Valid { .. } => {
+                cursor.advance(machine, message_type);
+                trace.after = cursor.current().to_owned();
+                trace.after_response = trace.after.clone();
+            }
+            Step::Deviation(kind) => {
+                cursor.record_deviation();
+                trace.deviation = Some(kind);
+                trace.refused = self.state_policy == StatePolicy::Strict;
+            }
+        }
+        Some(trace)
+    }
+
+    /// Anda a sessão pela transição de uma mensagem do dispositivo, quando a máquina a tem no estado corrente.
+    fn advance_on(&self, state: &mut SessionState, message_type: &str) {
+        if let (Some(machine), Some(cursor)) = (self.spec.states.as_ref(), state.cursor.as_mut()) {
+            cursor.advance(machine, message_type);
+        }
+    }
+
+    /// Guarda os valores que o pedido de escrita traz; devolve o motivo para o log quando o armazenamento falha.
+    fn store_write(&self, kind: usize, request: &[u8]) -> Option<String> {
+        let data = self.data.as_ref().filter(|data| data.writes(kind))?;
+        let values = data.written(kind, request);
+        if values.is_empty() {
+            return None;
+        }
+        self.store
+            .put(values)
+            .err()
+            .map(|err| format!("state store not updated: {err}"))
+    }
+
+    /// Guarda o id de sessão que o pedido traz: o do cliente vale sempre; o atribuído pelo dispositivo só quando a
+    /// conexão ainda não tem um (o cliente o repete depois).
+    fn adopt_session_id(&self, state: &mut SessionState, kind: usize, request: &[u8]) {
+        let Some(layout) = self.spec.messages[kind].resolved(request) else {
+            return;
+        };
+        for field in &layout.fields {
+            let Some(FieldRule::SessionId(rule)) = field.rule else {
+                continue;
+            };
+            let Some(bytes) = request.get(field.offset..field.offset + field.width) else {
+                continue;
+            };
+            let replaces = rule.origin == SessionOrigin::Client || state.session_id.is_none();
+            if replaces && is_assigned(bytes) {
+                state.session_id = Some(bytes.to_vec());
+            }
+        }
+    }
+
+    /// Dá à conexão um id novo quando é o dispositivo quem atribui e ainda não há um.
+    fn assign_session_id(&self, state: &mut SessionState, rules: &[Rule]) {
+        if state.session_id.is_some() {
+            return;
+        }
+        let width = rules.iter().find_map(|rule| match *rule {
+            Rule::SessionId {
+                target,
+                origin: SessionOrigin::Device,
+                ..
+            } => Some(target.width),
+            _ => None,
+        });
+        if let Some(width) = width {
+            state.session_id = Some((self.session_ids.0)(self.assigned_sessions.next(), width));
         }
     }
 
@@ -305,21 +680,48 @@ impl Plan {
         self.frame_of(buffer).1
     }
 
-    fn find_exchange(&self, kind: usize, request: &[u8]) -> Option<&Exchange> {
-        self.exchanges
+    /// A gravação que responde ao pedido; entre várias candidatas, a do mesmo estado da conversa. O segundo valor diz
+    /// se a escolha pelo estado decidiu entre respostas diferentes.
+    fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>) -> (Option<&Exchange>, bool) {
+        let exact: Vec<&Exchange> = self
+            .exchanges
             .iter()
-            .find(|exchange| exchange.request == request)
-            .or_else(|| {
-                let ty = &self.spec.messages[kind];
-                let echoed = self.echoed_request_fields(&ty.id);
-                let wanted = without_dynamic(&ty.resolved(request)?, request, &echoed);
-                self.exchanges.iter().find(|exchange| {
+            .filter(|exchange| exchange.request == request)
+            .collect();
+        let candidates = if exact.is_empty() {
+            let ty = &self.spec.messages[kind];
+            let echoed = self.echoed_request_fields(&ty.id);
+            // Os valores que o pedido escreve no estado mudam de uma escrita para outra: não distinguem o pedido.
+            let comparable = |layout: &MessageType, bytes: &[u8]| {
+                let written = self
+                    .data
+                    .as_ref()
+                    .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
+                without_dynamic_and(layout, bytes, &echoed, &written)
+            };
+            let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
+            self.exchanges
+                .iter()
+                .filter(|exchange| {
                     exchange.request_type == kind
-                        && ty
-                            .resolved(&exchange.request)
-                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request, &echoed) == wanted)
+                        && wanted.as_ref().is_some_and(|wanted| {
+                            ty.resolved(&exchange.request)
+                                .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                        })
                 })
-            })
+                .collect()
+        } else {
+            exact
+        };
+        let preferred = state.and_then(|state| {
+            candidates
+                .iter()
+                .copied()
+                .find(|exchange| exchange.state.as_deref() == Some(state))
+        });
+        let dependent =
+            preferred.is_some_and(|chosen| candidates.iter().any(|other| other.response != chosen.response));
+        (preferred.or_else(|| candidates.first().copied()), dependent)
     }
 
     /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
@@ -338,7 +740,7 @@ impl Plan {
 
     /// As regras do tipo com os trechos refeitos para a mensagem gravada e o pedido respondido, quando algum dos dois
     /// tem campo de largura variável; `None` se o layout não comporta as regras.
-    fn rules_for(&self, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
+    fn rules_for(&self, kind: usize, recorded: &[u8], original: &[u8], request: Option<&[u8]>) -> Option<Vec<Rule>> {
         let ty = &self.spec.messages[kind];
         let parent = ty
             .responds_to
@@ -350,32 +752,90 @@ impl Plan {
         }
         let layout = ty.resolved(recorded)?;
         let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
-        relocate(&self.types[kind].rules, &layout, request_layout.as_ref(), recorded)
+        // O tamanho gravado é lido da mensagem antes da troca de identidade: uma largura nova entra no tamanho emitido.
+        let before = ty.resolved(original);
+        relocate_measured(
+            &self.types[kind].rules,
+            &layout,
+            request_layout.as_ref(),
+            recorded,
+            before.as_ref().map(|before| (before, original)),
+        )
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
+        self.render_shifted(state, kind, recorded, request, None)
+    }
+
+    /// `shift`: (fim do trecho, delta) quando `recorded` já traz o corpo reescrito com outra largura.
+    fn render_shifted(
+        &self,
+        state: &mut SessionState,
+        kind: usize,
+        recorded: &[u8],
+        request: Option<&[u8]>,
+        shift: Option<(usize, isize)>,
+    ) -> Response {
+        // A identidade troca a mensagem gravada antes de tudo: corpo, eco, tamanho e checksum partem do valor novo.
+        let original = recorded;
+        let swapped = self.identity.as_ref().map(|swap| swap.apply(kind, recorded));
+        let recorded = swapped.as_deref().unwrap_or(recorded);
         let emitted = state.emitted[kind];
         state.emitted[kind] = emitted.saturating_add(1);
         let plan = &self.types[kind];
-        let verbatim = |fidelity| (recorded.to_vec(), fidelity);
-        let (bytes, fidelity) = match plan.mode {
+        let verbatim = |fidelity| (recorded.to_vec(), fidelity, None);
+        let (bytes, fidelity, rewrite_reason) = match plan.mode {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
+            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() && !self.reads_state(kind) => {
+                verbatim(ResponseFidelity::at(FidelityLevel::Replay))
+            }
             Mode::Dynamic => {
-                let mut bytes = recorded.to_vec();
+                let (patch, store_note) = if shift.is_some() {
+                    (None, None)
+                } else {
+                    self.stored_patch(kind, recorded)
+                };
+                let base: &[u8] = patch.as_ref().map_or(recorded, |patch| &patch.bytes);
+                // Os trechos que o valor guardado (ou o deslocamento do evento) moveu valem antes do corpo JSON.
+                let rules = self
+                    .rules_for(kind, recorded, original, request)
+                    .and_then(|rules| match (&patch, shift) {
+                        (Some(patch), _) => shift_rules(&rules, patch.boundary, patch.delta).ok(),
+                        (None, Some((boundary, delta))) => shift_rules(&rules, boundary, delta).ok(),
+                        (None, None) => Some(rules),
+                    });
+                if let Some(rules) = &rules {
+                    self.assign_session_id(state, rules);
+                }
                 let context = Context {
                     emitted,
                     request,
+                    session_id: state.session_id.as_deref(),
                     now: (self.now.0)(),
                 };
-                let applied = self
-                    .rules_for(kind, recorded, request)
-                    .ok_or(RuleError)
-                    .and_then(|rules| apply_rules(&rules, &mut bytes, &context));
+                let applied = rules.ok_or(RuleError).and_then(|rules| {
+                    // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
+                    match &plan.json {
+                        Some(json) => {
+                            let patched = json.apply(base, request, emitted, context.now)?;
+                            let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
+                            assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
+                        }
+                        None => assemble(&rules, &self.spec.messages[kind], base, &context),
+                    }
+                });
                 match applied {
-                    Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
+                    Ok(assembled) => {
+                        let reason = self.describe_rewrites(kind, &assembled.rewrites).or(store_note);
+                        let level = if patch.is_some() {
+                            FidelityLevel::StatefulData
+                        } else {
+                            FidelityLevel::DynamicFields
+                        };
+                        (assembled.bytes, ResponseFidelity::at(level), reason)
+                    }
                     Err(RuleError) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
                 }
             }
@@ -384,7 +844,49 @@ impl Plan {
             type_id: self.spec.messages[kind].id.clone(),
             bytes,
             fidelity,
+            rewrite_reason,
+            state_step: None,
         }
+    }
+
+    fn reads_state(&self, kind: usize) -> bool {
+        self.data.as_ref().is_some_and(|data| data.reads(kind))
+    }
+
+    /// A mensagem gravada com os valores guardados no lugar dos gravados, e o motivo para o log quando o
+    /// armazenamento não pôde ser lido (a resposta segue com os valores gravados).
+    fn stored_patch(&self, kind: usize, recorded: &[u8]) -> (Option<Patched>, Option<String>) {
+        let Some(data) = self.data.as_ref().filter(|data| data.reads(kind)) else {
+            return (None, None);
+        };
+        match self.store.load() {
+            Ok(stored) => (data.patched(kind, recorded, &stored), None),
+            Err(err) => (
+                None,
+                Some(format!("state store unreadable, recorded values used: {err}")),
+            ),
+        }
+    }
+
+    /// O motivo que o log registra quando algum campo saiu com largura diferente da gravada.
+    fn describe_rewrites(&self, kind: usize, rewrites: &[WidthChange]) -> Option<String> {
+        if rewrites.is_empty() {
+            return None;
+        }
+        let fields = &self.spec.messages[kind].fields;
+        let parts: Vec<String> = rewrites
+            .iter()
+            .map(|change| {
+                let name = fields.get(change.field).map_or("?", |field| field.name.as_str());
+                format!(
+                    "{} {name} rewritten with {} bytes (recorded {})",
+                    change.kind.as_str(),
+                    change.rewritten,
+                    change.recorded
+                )
+            })
+            .collect();
+        Some(parts.join("; "))
     }
 
     /// Tipo casado e enquadramento do início do buffer.
@@ -461,25 +963,105 @@ impl Plan {
         }
     }
 
-    /// A resposta gerada iguala a gravada, salvo nos timestamps, que o relógio muda.
+    /// A resposta gerada iguala a gravada, salvo nos timestamps (o relógio muda) e nos ids de sessão (o simulador
+    /// atribui o seu); como o checksum cobre esses bytes, ele é conferido pela regra em vez de comparado.
     fn reproduces(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        match &self.types[kind].json {
+            // Os caminhos dinâmicos do corpo JSON mudam de valor e de largura: compara sem eles. O checksum, porém,
+            // cobre os bytes de verdade, então é conferido sobre a mensagem gerada inteira, não sobre a neutralizada.
+            Some(json) => {
+                // Os trechos que variam de propósito (timestamp, id de sessão, checksum) saem da comparação antes de
+                // neutralizar o corpo: depois dela o layout fixo da gravada já não aponta para os mesmos bytes.
+                let blank = |bytes: &[u8]| self.blanked(kind, recorded, bytes);
+                json.neutralize(&blank(generated)) == json.neutralize(&blank(recorded))
+                    && self.checksums_hold(kind, generated, recorded)
+            }
+            None => self.reproduces_flat(kind, generated, recorded),
+        }
+    }
+
+    /// `bytes` com zero nos trechos que o simulador reescreve a cada resposta, achados no layout da gravada.
+    fn blanked(&self, kind: usize, recorded: &[u8], bytes: &[u8]) -> Vec<u8> {
+        let mut blanked = bytes.to_vec();
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return blanked;
+        };
+        let mut places = timestamp_places(&layout);
+        for field in &layout.fields {
+            if matches!(field.semantics, SemanticClass::SessionId | SemanticClass::Checksum) {
+                places.push(crate::dynamic::place_of(field, None));
+            }
+        }
+        for place in places {
+            if let Some(span) = place.end().and_then(|end| blanked.get_mut(place.offset..end)) {
+                span.fill(0);
+            }
+        }
+        blanked
+    }
+
+    /// Todo checksum da mensagem gerada confere com a regra dele, nos trechos que a gravada resolve.
+    fn checksums_hold(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
+        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+            return true;
+        };
+        layout.fields.iter().all(|field| match (&field.semantics, field.rule) {
+            (SemanticClass::Checksum, Some(FieldRule::Checksum(rule))) => {
+                let span = crate::dynamic::Span {
+                    offset: field.offset,
+                    width: field.width,
+                };
+                checksum::is_valid(rule, span, generated)
+            }
+            _ => true,
+        })
+    }
+
+    fn reproduces_flat(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
         let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
             return generated == recorded;
         };
-        let stamps = timestamp_places(&layout);
+        let mut tolerated = timestamp_places(&layout);
+        let mut checksums = Vec::new();
+        for field in &layout.fields {
+            match (&field.semantics, field.rule) {
+                (SemanticClass::SessionId, _) => tolerated.push(crate::dynamic::place_of(field, None)),
+                (SemanticClass::Checksum, Some(FieldRule::Checksum(rule))) => {
+                    tolerated.push(crate::dynamic::place_of(field, None));
+                    checksums.push((
+                        rule,
+                        crate::dynamic::Span {
+                            offset: field.offset,
+                            width: field.width,
+                        },
+                    ));
+                }
+                _ => {}
+            }
+        }
         generated.len() == recorded.len()
             && generated.iter().zip(recorded).enumerate().all(|(index, (a, b))| {
                 a == b
-                    || stamps
+                    || tolerated
                         .iter()
                         .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(&index)))
             })
+            && checksums
+                .iter()
+                .all(|&(rule, target)| checksum::is_valid(rule, target, generated))
     }
 
     /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
     fn check_reproduction(&mut self) {
+        // Conferência com estado novo: parte dos primeiros valores gravados e acompanha as escritas da conversa.
+        let fresh = DeviceStore::in_memory();
+        let seeded = fresh.seed(&self.initial_first).is_ok();
+        let original = std::mem::replace(&mut self.store, Arc::new(fresh));
         let mut state = self.new_session();
         let mut failing = BTreeSet::new();
+        if !seeded {
+            failing.extend((0..self.types.len()).filter(|&kind| self.reads_state(kind)));
+        }
         for item in &self.initiated {
             let rendered = self.render(&mut state, item.message_type, &item.bytes, None);
             if !self.reproduces(item.message_type, &rendered.bytes, &item.bytes) {
@@ -487,7 +1069,14 @@ impl Plan {
             }
         }
         for exchange in &self.exchanges {
-            let reply = self.respond(&mut state, &exchange.request);
+            // A gravação pode juntar várias sessões: cada pedido volta ao estado em que foi gravado, sem recusa.
+            state.cursor = self
+                .spec
+                .states
+                .as_ref()
+                .zip(exchange.state.as_deref())
+                .map(|(machine, id)| Cursor::at(machine, id));
+            let reply = self.respond_checked(&mut state, &exchange.request, false);
             if reply
                 .response
                 .is_none_or(|response| !self.reproduces(exchange.response_type, &response.bytes, &exchange.response))
@@ -495,6 +1084,7 @@ impl Plan {
                 failing.insert(exchange.response_type);
             }
         }
+        self.store = original;
         for kind in failing {
             if self.types[kind].mode == Mode::Dynamic {
                 self.types[kind].mode = Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce));
@@ -503,12 +1093,27 @@ impl Plan {
     }
 }
 
-fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
-    if let Some(Rule::Size { place, delta, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
-        return FrameRule::SizePrefixed {
-            place: *place,
-            delta: *delta,
+/// Os primeiros e os últimos valores que as leituras gravadas mostram, por chave.
+fn recorded_values(data: &DataPlan, recording: &Recording, classified: &[Option<usize>]) -> (Values, Values) {
+    let (mut first, mut last) = (Values::new(), Values::new());
+    for (message, kind) in recording.messages().iter().zip(classified) {
+        let Some(kind) = kind.filter(|&kind| data.reads(kind)) else {
+            continue;
         };
+        for (key, value) in data.shown(kind, &message.bytes) {
+            first.entry(key.clone()).or_insert_with(|| value.clone());
+            last.insert(key, value);
+        }
+    }
+    (first, last)
+}
+
+fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
+    if let Some(Rule::Size { place, .. }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. }))
+        && let Some((first, value)) = samples.first().and_then(|first| Some((first, place.read(first)?)))
+        && let Ok(delta) = i64::try_from(first.len()).and_then(|total| Ok(total - i64::try_from(value)?))
+    {
+        return FrameRule::SizePrefixed { place: *place, delta };
     }
     match samples.split_first() {
         Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
@@ -520,7 +1125,12 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
 /// marcados com `initiative` na especificação saem sozinhos; qualquer outra mensagem do dispositivo só existe como
 /// resposta. Só a primeira mensagem do dispositivo depois de um pedido conta como resposta, e um tipo de iniciativa
 /// nunca é tomado como resposta.
-fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> (Vec<Exchange>, Vec<Initiated>) {
+fn pair_up(
+    spec: &Spec,
+    recording: &Recording,
+    classified: &[Option<usize>],
+    states: &[Option<String>],
+) -> (Vec<Exchange>, Vec<Initiated>) {
     let messages = recording.messages();
     let mut exchanges = Vec::new();
     let mut initiated = Vec::new();
@@ -566,6 +1176,7 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
                 if let Some(position) = position {
                     let (request_index, request_kind) = pending.remove(position);
                     exchanges.push(Exchange {
+                        state: states.get(request_index).cloned().flatten(),
                         request_type: request_kind,
                         request: messages[request_index].bytes.clone(),
                         response_type: kind,
@@ -592,4 +1203,26 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
         }
     }
     (exchanges, initiated)
+}
+
+/// Estado da máquina antes de cada mensagem da gravação (`None` sem máquina ou sem tipo casado). Mensagem que o estado
+/// não aceita mas o inicial aceita é tomada como nova conexão: a gravação pode juntar várias sessões.
+fn recorded_states(spec: &Spec, classified: &[Option<usize>]) -> Vec<Option<String>> {
+    let Some(machine) = &spec.states else {
+        return vec![None; classified.len()];
+    };
+    let mut current = machine.initial.as_str();
+    classified
+        .iter()
+        .map(|kind| {
+            let id = spec.messages[(*kind)?].id.as_str();
+            let from = if machine.accepts(current, id) || !machine.accepts(&machine.initial, id) {
+                current
+            } else {
+                machine.initial.as_str()
+            };
+            current = machine.next(from, id).unwrap_or(from);
+            Some(from.to_owned())
+        })
+        .collect()
 }

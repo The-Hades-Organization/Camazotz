@@ -4,8 +4,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use camazotz_capture::{DeviceRole as CaptureRole, Transport as CaptureTransport};
-use camazotz_infer::{TypeAnalysis, class_name, detect_fields, infer_fields, infer_types};
-use camazotz_spec::{DeviceRole, MessageRole, Protocol, SemanticClass, Spec, Transport};
+use camazotz_infer::{
+    OverrideWarning, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields, infer_types,
+};
+use camazotz_spec::{DeviceRole, MessageRole, Override, Protocol, SemanticClass, Spec, Transport};
 use clap::Args;
 
 use crate::dataset::Dataset;
@@ -25,6 +27,16 @@ pub struct InferArgs {
     /// Neutral name for the protocol in the specification (default: the manifest id).
     #[arg(long)]
     pub name: Option<String>,
+    /// Window of the k-tails merge that builds the conversation state machine (1 to 4; default 2).
+    #[arg(long, value_name = "K")]
+    pub states_k: Option<usize>,
+    /// Use only the traffic recorded under this action (`camazotz mark "<action>"` while `relay` records). Needs a
+    /// relay recording.
+    #[arg(long, value_name = "ACTION")]
+    pub label: Option<String>,
+    /// Manual adjustments to reapply over the fresh inference (default: those already in the `--output` file).
+    #[arg(long, value_name = "FILE")]
+    pub overrides: Option<PathBuf>,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
@@ -32,7 +44,7 @@ pub struct InferArgs {
 
 pub fn run(args: &InferArgs) -> Result<(), CliError> {
     let profile = args.target.resolve(CaptureRole::Server)?;
-    let dataset = Dataset::load(&args.capture, &profile)?;
+    let dataset = Dataset::load_labelled(&args.capture, &profile, args.label.as_deref())?;
 
     let types = infer_types(&dataset.flows, &dataset.analyses);
     let fields = infer_fields(&dataset.flows, &dataset.analyses, &types);
@@ -54,17 +66,63 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
         },
         port: profile.port.or(dataset.service_port),
     };
-    let spec = camazotz_infer::build_spec(protocol, &types, &fields, &detections)
+    let options = match args.states_k {
+        Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,
+        None => StatesOptions::default(),
+    };
+    // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
+    let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
+    let states = camazotz_infer::infer_states(&types, arrival, options);
+    let spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
+        .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
+        .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
+        .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
+    // Ajustes do humano entram antes de marcar o que é sensível, para valer sobre a inferência já montada.
+    let overrides = load_overrides(args)?;
+    let (mut spec, override_warnings) = camazotz_infer::with_overrides(spec, &overrides)
+        .map_err(|err| CliError::context("the overrides leave the specification invalid", err))?;
+    camazotz_infer::mark_sensitive(&mut spec);
+    spec.actions = dataset.actions_by_type(&types);
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 
-    print!("{}", summary(&spec, &dataset, &types, &args.output));
+    print!("{}", summary(&spec, &dataset, &types, &args.output, &override_warnings));
     Ok(())
 }
 
+/// Lê a lista de ajustes de `--overrides` ou do `--output` que já existe; sem nenhum dos dois, lista vazia.
+fn load_overrides(args: &InferArgs) -> Result<Vec<Override>, CliError> {
+    let (path, explicit) = match &args.overrides {
+        Some(path) => (path, true),
+        None if args.output.exists() => (&args.output, false),
+        None => return Ok(Vec::new()),
+    };
+    let text = std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?;
+    let hint = if explicit {
+        ""
+    } else {
+        " (the existing output is read for its `overrides`; move it away or pass --overrides FILE to ignore it)"
+    };
+    // Sonda só a seção `overrides`: o resto do arquivo pode ser de outra versão da inferência.
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        #[serde(default)]
+        overrides: Vec<Override>,
+    }
+    serde_json::from_str::<Probe>(&text)
+        .map(|probe| probe.overrides)
+        .map_err(|err| CliError::failure(format!("{}: not a readable specification: {err}{hint}", path.display())))
+}
+
 /// Resumo para o terminal: tipos, campos, confiança e avisos.
-fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) -> String {
+fn summary(
+    spec: &Spec,
+    dataset: &Dataset,
+    types: &TypeAnalysis,
+    output: &Path,
+    override_warnings: &[OverrideWarning],
+) -> String {
     let mut out = String::new();
     let protocol = &spec.protocol;
     let port = protocol
@@ -88,6 +146,9 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
             );
         }
     }
+    if !dataset.labels.actions.is_empty() {
+        writeln!(out, "Actions: {}", dataset.labels.actions.join(", ")).ok(); // escrever em String não falha
+    }
     let requests = spec.messages.iter().filter(|m| m.role == MessageRole::Request).count();
     let _ = writeln!(
         out,
@@ -95,6 +156,28 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         spec.messages.len(),
         spec.messages.len() - requests
     );
+    if let Some(data) = &spec.data {
+        let _ = writeln!(
+            out,
+            "Data links: {} ({} read/write types)",
+            data.links.len(),
+            data.access.len()
+        );
+    }
+    match &spec.states {
+        Some(machine) => {
+            let _ = writeln!(
+                out,
+                "States: {} ({} transitions, initial `{}`)",
+                machine.states.len(),
+                machine.transitions.len(),
+                machine.initial
+            );
+        }
+        None => {
+            let _ = writeln!(out, "States: none (no session with a known message type)");
+        }
+    }
     let mut total_fields = 0;
     let mut classified = 0;
     let mut lowest: Option<f64> = None;
@@ -106,9 +189,14 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
         } else {
             confidences.iter().sum::<f64>() / confidences.len() as f64
         };
+        let seen_in = spec
+            .actions
+            .iter()
+            .find(|entry| entry.message == message.id)
+            .map_or_else(String::new, |entry| format!(", actions: {}", entry.actions.join(", ")));
         let _ = writeln!(
             out,
-            "  {:<24} {} fields, mean confidence {mean:.2}",
+            "  {:<24} {} fields, mean confidence {mean:.2}{seen_in}",
             message.id,
             message.fields.len()
         );
@@ -145,6 +233,17 @@ fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) 
     let _ = writeln!(out, "Warnings: {} ({entropy} high-entropy span(s))", warnings.len());
     for warning in warnings {
         let _ = writeln!(out, "  - {warning}");
+    }
+    if !spec.overrides.is_empty() {
+        let not_matched = override_warnings.len();
+        let _ = writeln!(
+            out,
+            "Overrides: {} applied, {not_matched} not matched",
+            spec.overrides.len() - not_matched
+        );
+        for warning in override_warnings {
+            let _ = writeln!(out, "  - {warning}");
+        }
     }
     let _ = writeln!(out, "Wrote {}", output.display());
     out

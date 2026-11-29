@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use camazotz_spec::{
-    Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType, Opcode, SemanticClass, Spec,
-    StringEncoding, Transport,
+    Direction, Endianness, FallbackReason, FidelityLevel, Field, JsonClass, JsonField, MessageRole, MessageType,
+    Opcode, SemanticClass, SensitiveKind, Spec, StringEncoding, Transport,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
@@ -45,6 +45,7 @@ pub fn render_report(spec: &Spec, context: &ReportContext) -> String {
     write_title(&mut out, spec);
     write_overview(&mut out, spec, context);
     write_fidelity(&mut out, spec);
+    write_states(&mut out, spec);
     for message in &spec.messages {
         write_message(&mut out, spec, message, context);
     }
@@ -112,6 +113,32 @@ fn write_fidelity(out: &mut String, spec: &Spec) {
     out.push('\n');
 }
 
+fn write_states(out: &mut String, spec: &Spec) {
+    let Some(machine) = &spec.states else {
+        return;
+    };
+    out.push_str("## Conversation states\n\n");
+    let _ = writeln!(
+        out,
+        "{} states and {} transitions from {} session(s), k = {}, confidence {:.2}. The initial state is {}.\n",
+        machine.states.len(),
+        machine.transitions.len(),
+        machine.sessions,
+        machine.k,
+        machine.confidence.get(),
+        code(&machine.initial)
+    );
+    for note in &machine.notes {
+        let _ = writeln!(out, "- {note}");
+    }
+    if !machine.notes.is_empty() {
+        out.push('\n');
+    }
+    out.push_str("```mermaid\n");
+    out.push_str(&crate::diagram::mermaid(machine));
+    out.push_str("```\n\n");
+}
+
 fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: &ReportContext) {
     let _ = writeln!(out, "## Message type {}\n", code(&message.id));
     let _ = writeln!(out, "- Direction: {}", direction_text(message.direction));
@@ -126,8 +153,13 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
         let _ = writeln!(out, "- Fidelity: {}", level_name(fidelity.level));
     }
     out.push('\n');
-    write_field_table(out, &message.fields);
-    write_examples(out, message, context);
+    write_field_table(out, message, spec);
+    write_json_body(out, spec, message);
+    if has_sensitive_field(spec, message) {
+        out.push_str("Examples are withheld: this type has fields marked sensitive.\n\n");
+    } else {
+        write_examples(out, message, context);
+    }
 }
 
 fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
@@ -156,7 +188,22 @@ fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
     }
 }
 
-fn write_field_table(out: &mut String, fields: &[Field]) {
+fn is_sensitive(spec: &Spec, message: &MessageType, field: &Field) -> Option<SensitiveKind> {
+    spec.sensitive
+        .iter()
+        .find(|mark| mark.message == message.id && mark.field == field.name)
+        .map(|mark| mark.kind)
+}
+
+fn has_sensitive_field(spec: &Spec, message: &MessageType) -> bool {
+    message
+        .fields
+        .iter()
+        .any(|field| is_sensitive(spec, message, field).is_some())
+}
+
+fn write_field_table(out: &mut String, message: &MessageType, spec: &Spec) {
+    let fields = &message.fields;
     if fields.is_empty() {
         out.push_str("No fields were inferred for this type.\n\n");
         return;
@@ -170,11 +217,67 @@ fn write_field_table(out: &mut String, fields: &[Field]) {
             field.offset,
             field.width,
             endianness_text(field.endianness),
-            cell(&class_text(&field.semantics)),
+            cell(&match is_sensitive(spec, message, field) {
+                Some(kind) => format!("masked ({})", kind.as_str()),
+                None => class_text(&field.semantics),
+            }),
             field.confidence.get()
         );
     }
     out.push('\n');
+}
+
+/// O esquema do corpo JSON do tipo, um caminho por linha; sem corpo JSON, nada.
+fn write_json_body(out: &mut String, spec: &Spec, message: &MessageType) {
+    let Some(body) = spec.bodies.iter().find(|body| body.message == message.id) else {
+        return;
+    };
+    let field_name = message.fields.get(body.field).map_or("?", |field| field.name.as_str());
+    let _ = writeln!(out, "### JSON body in field {}\n", code(field_name));
+    out.push_str("| Path | Type | Required | Range | Class | Confidence |\n|---|---|---|---|---|---|\n");
+    for field in body.schema.json_fields() {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} | {:.2} |",
+            code(&field.path),
+            field.json_type.as_str(),
+            if field.optional { "no" } else { "yes" },
+            cell(&json_range_text(field)),
+            cell(&json_class_text(&field.semantics)),
+            field.confidence.get()
+        );
+    }
+    out.push('\n');
+}
+
+fn json_range_text(field: &JsonField) -> String {
+    match (field.range, field.length) {
+        (Some(range), _) => format!("{} to {}", range.min, range.max),
+        (None, Some(length)) => format!("length {} to {}", length.min, length.max),
+        (None, None) => "-".to_string(),
+    }
+}
+
+fn json_class_text(class: &JsonClass) -> String {
+    match class {
+        JsonClass::Constant { value } => format!("constant `{value}`"),
+        JsonClass::Enumeration { values } => {
+            let list: Vec<String> = values.iter().map(|value| format!("`{value}`")).collect();
+            format!("enumeration {{{}}}", list.join(", "))
+        }
+        JsonClass::Counter { step: Some(step) } => format!("counter (step {step})"),
+        JsonClass::Counter { step: None } => "counter".to_string(),
+        JsonClass::Timestamp { format } => format!("timestamp ({})", format.as_str()),
+        JsonClass::TimestampOffset {
+            format,
+            offset_from,
+            seconds,
+        } => format!("timestamp ({}), {seconds:+} s from `{offset_from}`", format.as_str()),
+        JsonClass::Volatile => "volatile".to_string(),
+        JsonClass::Echo { request_path } => format!("echo of {}", code(request_path)),
+        JsonClass::ListLength { of } => format!("length of {}", code(of)),
+        JsonClass::Unknown => "unknown".to_string(),
+    }
 }
 
 fn write_examples(out: &mut String, message: &MessageType, context: &ReportContext) {
@@ -316,6 +419,8 @@ fn class_text(class: &SemanticClass) -> String {
         SemanticClass::Echo => "echo".to_string(),
         SemanticClass::Timestamp => "timestamp".to_string(),
         SemanticClass::Volatile => "volatile".to_string(),
+        SemanticClass::Checksum => "checksum".to_string(),
+        SemanticClass::SessionId => "session id".to_string(),
         SemanticClass::Unknown => "unknown".to_string(),
     }
 }

@@ -14,6 +14,4 @@ workspace = true
 [dependencies]
 camazotz-capture.workspace = true
 camazotz-spec.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

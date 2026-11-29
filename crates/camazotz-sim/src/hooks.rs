@@ -1,0 +1,202 @@
+//! Ganchos de comportamento (N5): pontos em que um humano põe a regra interna do dispositivo.
+//!
+//! O simulador segue a especificação (N0–N4) e, onde um [`Hooks`] está instalado, consulta o gancho antes de responder,
+//! ao receber uma escrita, ao gerar uma mensagem espontânea e ao abrir e fechar a sessão. A implementação padrão
+//! ([`NoHooks`]) não muda nada. Uma resposta que um gancho alterou sai com o nível `behavior` e o motivo `hook: ...`
+//! no log.
+//!
+//! Os ganchos são síncronos e rápidos: rodam no laço da sessão, então um gancho lento atrasa a sessão (e, em UDP, os
+//! demais peers). Estado próprio do gancho fica atrás de `Mutex` ou átomos, porque a mesma instância atende todas as
+//! sessões.
+
+use std::fmt;
+
+use camazotz_spec::MessageType;
+
+use crate::plan::Plan;
+
+/// Quem chama o gancho: a sessão e a mensagem em questão.
+#[derive(Clone, Copy)]
+pub struct Call<'a> {
+    plan: &'a Plan,
+    /// Número da sessão, a partir de 1 (o mesmo que o log registra).
+    pub session: u64,
+    /// `id` do tipo da mensagem (o pedido, ou a mensagem espontânea).
+    pub message_type: &'a str,
+    /// Estado da conversa, quando a especificação tem máquina de estados.
+    pub conversation_state: Option<&'a str>,
+    /// O pedido recebido; vazio numa mensagem espontânea.
+    pub request: &'a [u8],
+    /// A resposta já montada pelo simulador, antes do gancho; vazia em `on_write`.
+    pub draft: &'a [u8],
+}
+
+impl fmt::Debug for Call<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call")
+            .field("session", &self.session)
+            .field("message_type", &self.message_type)
+            .field("conversation_state", &self.conversation_state)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Call<'a> {
+    pub(crate) fn new(
+        plan: &'a Plan,
+        session: u64,
+        message_type: &'a str,
+        conversation_state: Option<&'a str>,
+        request: &'a [u8],
+        draft: &'a [u8],
+    ) -> Self {
+        Self {
+            plan,
+            session,
+            message_type,
+            conversation_state,
+            request,
+            draft,
+        }
+    }
+
+    /// Bytes do campo `name` do pedido, pela especificação do tipo do pedido.
+    pub fn request_field(&self, name: &str) -> Option<&'a [u8]> {
+        let request_type = self.plan.request_type_of(self.request)?;
+        field_bytes(
+            self.plan.spec().messages.iter().find(|m| m.id == request_type)?,
+            self.request,
+            name,
+        )
+    }
+
+    /// Bytes do campo `name` da resposta montada pelo simulador (antes do gancho).
+    pub fn draft_field(&self, name: &str) -> Option<&'a [u8]> {
+        field_bytes(
+            self.plan.spec().messages.iter().find(|m| m.id == self.message_type)?,
+            self.draft,
+            name,
+        )
+    }
+}
+
+fn field_bytes<'a>(message: &MessageType, bytes: &'a [u8], name: &str) -> Option<&'a [u8]> {
+    let layout = message.resolved(bytes)?;
+    let field = layout.fields.iter().find(|field| field.name == name)?;
+    bytes.get(field.offset..field.offset.checked_add(field.width)?)
+}
+
+/// O que o gancho quer mudar na resposta. Sem nenhuma chamada, a resposta sai como o simulador a montou.
+///
+/// Campo e caminho JSON são trocados na resposta já montada; depois disso o simulador refaz tamanho e checksum. Os
+/// campos que o próprio simulador deriva (contador, eco, horário) já estão no rascunho: o gancho os vê e pode trocá-los.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplyEdit {
+    pub(crate) fields: Vec<(String, Vec<u8>)>,
+    pub(crate) json: Vec<(String, String)>,
+    pub(crate) replacement: Option<Vec<u8>>,
+    pub(crate) suppressed: bool,
+}
+
+impl ReplyEdit {
+    /// Troca o campo `name` por `value`, que tem de ter a largura do campo na resposta.
+    pub fn set_field(&mut self, name: impl Into<String>, value: impl Into<Vec<u8>>) -> &mut Self {
+        self.fields.push((name.into(), value.into()));
+        self
+    }
+
+    /// Troca o escalar do caminho JSON `path` (como na especificação, ex.: `$.data.temp`) pelo literal JSON `literal`
+    /// (`42`, `"ok"`, `true`). O tamanho e o checksum acompanham a nova largura.
+    pub fn set_json(&mut self, path: impl Into<String>, literal: impl Into<String>) -> &mut Self {
+        self.json.push((path.into(), literal.into()));
+        self
+    }
+
+    /// Substitui a resposta inteira. O gancho responde por tamanho, contador e checksum: nada é refeito.
+    pub fn replace_all(&mut self, bytes: impl Into<Vec<u8>>) -> &mut Self {
+        self.replacement = Some(bytes.into());
+        self
+    }
+
+    /// Não envia a mensagem (resposta ou espontânea). O pedido continua registrado no log.
+    pub fn suppress(&mut self) -> &mut Self {
+        self.suppressed = true;
+        self
+    }
+}
+
+/// Decisão do gancho sobre uma escrita.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteDecision {
+    /// A escrita segue o caminho normal (guarda os valores e responde).
+    Accept,
+    /// A escrita é recusada: nada é guardado e o estado da sessão não anda.
+    Reject(Rejection),
+}
+
+/// Recusa de uma escrita: o motivo vai para o log; a resposta, quando há, é a que o gancho monta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    pub reason: String,
+    /// Tipo (`id`) e bytes da resposta de recusa; `None` não responde nada.
+    pub reply: Option<(String, Vec<u8>)>,
+}
+
+impl Rejection {
+    /// Recusa sem resposta.
+    pub fn silent(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            reply: None,
+        }
+    }
+
+    /// Recusa que responde com a mensagem `message_type` montada pelo gancho.
+    pub fn with_reply(reason: impl Into<String>, message_type: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            reason: reason.into(),
+            reply: Some((message_type.into(), bytes.into())),
+        }
+    }
+}
+
+/// Abertura de sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOpened {
+    pub session: u64,
+}
+
+/// Fim de sessão, com o que o simulador contou nela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionClosed<'a> {
+    pub session: u64,
+    pub unknown_requests: u64,
+    pub sent_unprompted: u64,
+    pub conversation_state: Option<&'a str>,
+}
+
+/// Pontos de extensão do N5. Todo método tem implementação padrão que não muda o comportamento N0–N4.
+pub trait Hooks: Send + Sync {
+    /// A sessão abriu (conexão aceita ou discada; em UDP, o primeiro datagrama do peer).
+    fn session_opened(&self, _opened: SessionOpened) {}
+
+    /// A sessão fechou.
+    fn session_closed(&self, _closed: SessionClosed<'_>) {}
+
+    /// Uma escrita (tipo que a spec liga a um armazenamento) chegou; chamado antes de guardar e de responder.
+    fn on_write(&self, _call: &Call<'_>) -> WriteDecision {
+        WriteDecision::Accept
+    }
+
+    /// Antes de enviar a resposta a um pedido: `call.draft` é o que o simulador montou.
+    fn before_respond(&self, _call: &Call<'_>, _edit: &mut ReplyEdit) {}
+
+    /// Antes de enviar uma mensagem espontânea (iniciativa gravada, ritmo ou script de eventos).
+    fn on_spontaneous(&self, _call: &Call<'_>, _edit: &mut ReplyEdit) {}
+}
+
+/// Sem ganchos: o simulador se comporta como nos níveis N0–N4.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHooks;
+
+impl Hooks for NoHooks {}

@@ -1,14 +1,15 @@
 //! Log de sessão em JSON lines: toda mensagem recebida e enviada, com horário UTC, tipo casado, nível e motivo.
 
 use std::io::{self, Write};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use camazotz_spec::{FallbackReason, FidelityLevel, ResponseFidelity};
 use serde::Serialize;
 
 use crate::hex;
-use crate::plan::{Response, Unprompted};
+use crate::plan::{Response, StateTrace, Unprompted};
+use crate::schedule::Spontaneous;
 
 /// Fonte de horário injetada, para o teste não depender do relógio.
 pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
@@ -20,11 +21,18 @@ enum Event {
     Sent,
     Error,
     Summary,
+    /// Pedido que a política `strict` recusou por não ser esperado no estado.
+    Refused,
+    Seed,
+    /// Um gancho de comportamento (N5) suprimiu uma mensagem ou teve a edição rejeitada.
+    Hook,
 }
 
 #[derive(Serialize)]
 struct Entry<'a> {
     timestamp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<usize>,
     session: u64,
     event: Event,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,10 +45,43 @@ struct Entry<'a> {
     fallback_reason: Option<FallbackReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<&'a str>,
+    /// Estado da conversa antes e depois da mensagem, quando a spec tem máquina de estados.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_before: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_after: Option<&'a str>,
+    /// Por que o pedido não era esperado no estado (`unexpected_type`, `setup_incomplete`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_deviation: Option<&'static str>,
+}
+
+impl Default for Entry<'_> {
+    fn default() -> Self {
+        Self {
+            instance: None,
+            timestamp: String::new(),
+            session: 0,
+            event: Event::Error,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
+            detail: None,
+            state_before: None,
+            state_after: None,
+            state_deviation: None,
+        }
+    }
 }
 
 /// Destino único dos eventos de todas as sessões. A escrita é serializada por um mutex: cada entrada é uma linha.
 pub struct SessionLog {
+    shared: Arc<Shared>,
+    /// Instância que escreve; `None` num simulador de um dispositivo só, e o campo some do log.
+    instance: Option<usize>,
+}
+
+struct Shared {
     writer: Mutex<Box<dyn Write + Send>>,
     clock: Clock,
 }
@@ -48,8 +89,19 @@ pub struct SessionLog {
 impl SessionLog {
     pub fn new(writer: Box<dyn Write + Send>, clock: Clock) -> Self {
         Self {
-            writer: Mutex::new(writer),
-            clock,
+            shared: Arc::new(Shared {
+                writer: Mutex::new(writer),
+                clock,
+            }),
+            instance: None,
+        }
+    }
+
+    /// Outra visão do mesmo destino em que cada entrada leva o número da instância (a partir de 1).
+    pub fn for_instance(&self, instance: usize) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            instance: Some(instance),
         }
     }
 
@@ -68,6 +120,7 @@ impl SessionLog {
     ) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Received,
             message_type,
@@ -75,13 +128,116 @@ impl SessionLog {
             level: fidelity.map(|f| f.level),
             fallback_reason: fidelity.and_then(|f| f.fallback_reason),
             detail: fidelity.map(|_| "no recorded response for this request"),
+            ..Entry::default()
+        })
+    }
+
+    /// Como [`SessionLog::received`], com o estado da conversa antes e depois do pedido. Pedido que a política
+    /// `strict` recusou vira o evento `refused`, sem nível.
+    pub fn received_in_state(
+        &self,
+        session: u64,
+        message_type: Option<&str>,
+        bytes: &[u8],
+        fidelity: Option<ResponseFidelity>,
+        trace: &StateTrace,
+    ) -> io::Result<()> {
+        let refused = trace.refused;
+        let detail = if refused {
+            let reason = trace.deviation.map_or("", |kind| kind.as_str());
+            Some(format!("refused by the strict state policy: {reason}"))
+        } else {
+            fidelity.map(|_| "no recorded response for this request".to_owned())
+        };
+        self.write(Entry {
+            session,
+            event: if refused { Event::Refused } else { Event::Received },
+            message_type,
+            hex: Some(hex::encode(bytes)),
+            level: fidelity.map(|f| f.level),
+            fallback_reason: fidelity.and_then(|f| f.fallback_reason),
+            detail: detail.as_deref(),
+            state_before: Some(&trace.before),
+            state_after: Some(&trace.after),
+            state_deviation: trace.deviation.map(|kind| kind.as_str()),
+            ..Entry::default()
+        })
+    }
+
+    /// Escrita que um gancho de comportamento recusou: o pedido chegou, nada foi guardado.
+    pub fn refused_by_hook(
+        &self,
+        session: u64,
+        message_type: Option<&str>,
+        bytes: &[u8],
+        reason: &str,
+    ) -> io::Result<()> {
+        let detail = format!("write refused by hook: {reason}");
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Refused,
+            message_type,
+            hex: Some(hex::encode(bytes)),
+            detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Ocorrência de um gancho que não é uma resposta enviada (mensagem suprimida, edição não aplicada).
+    pub fn hook_note(&self, session: u64, message_type: &str, detail: &str) -> io::Result<()> {
+        self.write(Entry {
+            session,
+            instance: self.instance,
+            event: Event::Hook,
+            message_type: Some(message_type),
+            detail: Some(detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Resumo de estado do fim da sessão: onde parou e quantos pedidos a máquina não esperava.
+    pub fn state_summary(&self, session: u64, final_state: &str, deviations: u64) -> io::Result<()> {
+        let detail = format!("final_state={final_state} state_deviations={deviations}");
+        self.write(Entry {
+            session,
+            event: Event::Summary,
+            detail: Some(&detail),
+            state_after: Some(final_state),
+            ..Entry::default()
         })
     }
 
     /// Mensagem que o simulador mandou sem pedido, com a base da iniciativa registrada na spec.
     pub fn sent_unprompted(&self, session: u64, unprompted: &Unprompted) -> io::Result<()> {
         let response = &unprompted.response;
-        let detail = format!("device-initiated: {}", unprompted.basis.as_str());
+        let mut detail = format!("device-initiated: {}", unprompted.basis.as_str());
+        if let Some(reason) = &response.rewrite_reason {
+            detail.push_str("; ");
+            detail.push_str(reason);
+        }
+        self.write(Entry {
+            timestamp: String::new(),
+            instance: self.instance,
+            session,
+            event: Event::Sent,
+            message_type: Some(&response.type_id),
+            hex: Some(hex::encode(&response.bytes)),
+            level: Some(response.fidelity.level),
+            fallback_reason: response.fidelity.fallback_reason,
+            detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Mensagem sem pedido mandada pelo ritmo medido ou pelo script de eventos.
+    pub(crate) fn sent_spontaneous(&self, session: u64, spontaneous: &Spontaneous) -> io::Result<()> {
+        let response = &spontaneous.response;
+        let mut detail = spontaneous.detail.clone();
+        if let Some(reason) = &response.rewrite_reason {
+            detail.push_str("; ");
+            detail.push_str(reason);
+        }
         self.write(Entry {
             timestamp: String::new(),
             session,
@@ -91,6 +247,23 @@ impl SessionLog {
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: Some(&detail),
+            ..Entry::default()
+        })
+    }
+
+    /// Semente do sorteio de tempo: com ela a sessão se repete.
+    pub fn seed(&self, session: u64, base: u64, session_seed: u64) -> io::Result<()> {
+        let detail = format!("seed={base} session_seed={session_seed}");
+        self.write(Entry {
+            timestamp: String::new(),
+            session,
+            event: Event::Seed,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
+            detail: Some(&detail),
+            ..Entry::default()
         })
     }
 
@@ -99,6 +272,7 @@ impl SessionLog {
         let detail = format!("unknown_requests={unknown_requests} sent_unprompted={sent_unprompted}");
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Summary,
             message_type: None,
@@ -106,19 +280,24 @@ impl SessionLog {
             level: None,
             fallback_reason: None,
             detail: Some(&detail),
+            ..Entry::default()
         })
     }
 
     pub fn sent(&self, session: u64, response: &Response) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
             hex: Some(hex::encode(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
-            detail: None,
+            detail: response.rewrite_reason.as_deref(),
+            state_before: response.state_step.as_ref().map(|step| step.before.as_str()),
+            state_after: response.state_step.as_ref().map(|step| step.after.as_str()),
+            ..Entry::default()
         })
     }
 
@@ -126,6 +305,7 @@ impl SessionLog {
     pub fn error(&self, session: u64, detail: &str) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Error,
             message_type: None,
@@ -133,14 +313,19 @@ impl SessionLog {
             level: None,
             fallback_reason: None,
             detail: Some(detail),
+            ..Entry::default()
         })
     }
 
     fn write(&self, mut entry: Entry<'_>) -> io::Result<()> {
-        entry.timestamp = format_utc((self.clock)());
+        entry.timestamp = format_utc((self.shared.clock)());
         let mut line = serde_json::to_string(&entry).map_err(io::Error::from)?;
         line.push('\n');
-        let mut writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut writer = self
+            .shared
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         writer.write_all(line.as_bytes())?;
         writer.flush()
     }

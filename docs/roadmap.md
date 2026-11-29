@@ -41,7 +41,7 @@ Brought forward from v0.2.0 so that protocols made of text and a decimal length 
 
 Known limits: the field stage splits variable-length text imprecisely, so echo of a whole transaction id and the date/time fields are not always recognised on `textrpc`, and `diff` needs listen mode (`--listen-a`/`--listen-b`, see [architecture.md](architecture.md#diff-listen-mode)) for a device that dials the server.
 
-## v0.2.0: stateful simulator (N2–N4)
+## v0.2.0: stateful simulator (N2–N4), delivered 2026-11-29
 
 | Area | Feature |
 |---|---|
@@ -52,18 +52,20 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Data | Simulator storage in editable files (initial state and what was written) |
 | Events | Spontaneous messages: what the device sends unprompted, at the observed rate |
 | Events | Event scripts: inject sequences (fault, alarm, state change) from a file |
-| Capture | Labels: mark spans of a capture with the action that produced them |
+| Capture | Labels: `camazotz mark` tags the traffic of a `relay` recording with the action that produced it; `infer --label` filters (see [labels.md](labels.md)) |
 | Capture | Mask sensitive fields (credentials, serials) in captures, specifications and reports |
 | Capture | Export a sanitised capture: `pcap` with sensitive fields masked, ready to share |
-| Capture | Live capture from a network interface (without eBPF) |
+| Capture | Live capture from a network interface (without eBPF): `camazotz capture`, behind the `live` feature (libpcap) |
 | Simulator | **Own identity**: configurable fictitious serial and MAC; refuses to start with an identifier seen in a capture unless an explicit flag allows it |
 | Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
-| Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5) |
+| Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5); see [hooks.md](hooks.md) |
 | Output | State machine diagram (Graphviz/Mermaid) |
-| Output | Lua dissector for Wireshark |
+| Output | Lua dissector for Wireshark: `camazotz emit dissector` (see [dissector.md](dissector.md)) |
 | Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
 | Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
+
+Left out of v0.2.0: N5 is not inferred and not measured by `fidelity` (hooks are written by a human, see [hooks.md](hooks.md)); the crate from `emit simulator` does not carry `--identity-file` or the target profile options; timestamp offsets are linked only in JSON bodies.
 
 ## v0.3.0: coverage and hard targets
 

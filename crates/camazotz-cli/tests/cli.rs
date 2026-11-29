@@ -173,6 +173,55 @@ fn emit_report_writes_markdown() {
 }
 
 #[test]
+fn infer_prints_a_states_line_and_emit_diagram_draws_the_machine() {
+    let dir = workdir("emit-diagram");
+    let spec_path = dir.join("spec.json");
+    let output = camazotz(&["infer", as_str(&corpus("mqtt")), "-o", as_str(&spec_path)]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("States: "));
+    let spec = Spec::from_json(&std::fs::read_to_string(&spec_path).expect("read the spec")).expect("valid spec");
+    assert!(spec.states.is_some(), "the inferred spec has states");
+
+    let mermaid = camazotz(&["emit", "diagram", "--spec", as_str(&spec_path)]);
+    assert!(mermaid.status.success(), "{}", String::from_utf8_lossy(&mermaid.stderr));
+    assert!(String::from_utf8_lossy(&mermaid.stdout).starts_with("flowchart LR"));
+
+    let dot = dir.join("conversation.dot");
+    let output = camazotz(&[
+        "emit",
+        "diagram",
+        "--spec",
+        as_str(&spec_path),
+        "--format",
+        "dot",
+        "-o",
+        as_str(&dot),
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        std::fs::read_to_string(dot)
+            .expect("read the diagram")
+            .starts_with("digraph")
+    );
+}
+
+#[test]
+fn infer_with_a_states_k_out_of_range_fails() {
+    let dir = workdir("states-k");
+    let spec = dir.join("spec.json");
+    let output = camazotz(&[
+        "infer",
+        as_str(&corpus("modbus")),
+        "--states-k",
+        "9",
+        "-o",
+        as_str(&spec),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--states-k"));
+}
+
+#[test]
 fn coverage_of_the_spec_over_its_own_capture_explains_most_messages() {
     let dir = workdir("coverage");
     let spec = infer("modbus", &dir);

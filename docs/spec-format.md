@@ -1,6 +1,6 @@
 # Specification format
 
-The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums, timestamps and the state machine arrive in v0.2.0 as additions.
+The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums and session ids arrived in v0.2.0 as additions; the state machine follows in the same release.
 
 ## Schema version
 
@@ -80,7 +80,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
 | `confidence` | Number from 0 to 1 inclusive |
 | `evidence` | Indexes of the capture messages that support the classification |
-| `rule` | Optional, only with `size`, `counter`, `echo` or `timestamp`: how to recompute the field, see below |
+| `rule` | Optional, only with `size`, `counter`, `echo`, `timestamp`, `checksum` or `session_id`: how to recompute the field, see below |
 | `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
 
 ### Semantic classes
@@ -95,6 +95,8 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `string` | `encoding`: `ascii` or `utf8` | Text |
 | `echo` | none | Copy of a field of the paired request; the rule names which |
 | `timestamp` | none | Date or time as text; the rule gives the format |
+| `checksum` | none | Checksum or CRC over a range of the message, in the field itself; the rule gives algorithm, range and position. The simulator recomputes it after every other dynamic field |
+| `session_id` | none | Identifier constant inside a session, different between sessions, present in requests and responses; the rule says who assigns it. The simulator keeps one per connection and a request is matched ignoring it |
 | `volatile` | none | Text that changes per session and has no rule (for example an ephemeral `address:port` of the client). A simulator ignores it when matching a request |
 | `unknown` | none | No detector explained the field |
 
@@ -111,9 +113,85 @@ Text and hybrid protocols carry tokens whose width changes from message to messa
 | `size` | `span`, `scale`, `delta` | `value * scale + delta` is the length in bytes of `span`. `span` is `whole_message`, `after_field` (from the end of the field to the end of the message) or `next_field` |
 | `echo` | `request_field` | The field repeats field number `request_field` (position in the `fields` list, from 0) of the request type the message `responds_to`. A specification is rejected if the type has no `responds_to` or the position does not exist |
 | `timestamp` | `format` | Text format: `date_dmy` (`dd/mm/yyyy`), `time_hms` (`hh:mm:ss`) or `iso8601` (date and time such as `2025-03-01T12:30:45`, fraction and zone optional) |
+| `checksum` | `algorithm`, `start`, `position`, `endianness` | The field holds `algorithm` applied to the bytes from `start` (counted from the start of the message) up to the first byte of the field. `algorithm` is tagged by `type`: `sum` (`bits`: 8 or 16), `twos_complement_sum` (`bits`: 8 or 16, the sum of the range plus the field is zero), `xor` (1 byte) or `crc` with the Rocksoft parameters `width` (16 or 32), `poly`, `init`, `reflect_in`, `reflect_out`, `xor_out` (a variant is a set of parameters, never a product name; the detector tries MODBUS, CCITT-FALSE, XMODEM, X-25, KERMIT, ARC, CRC-32 IEEE and Castagnoli). `position` is `end` (the field is the last `width` bytes) or `fixed` (at the field's `offset`); `endianness` is the byte order of the value on the wire. A specification is rejected if the algorithm width differs from the field width |
+| `session_id` | `origin` | `client`: the client picks the value and the device repeats it. `device`: the device assigns it in its first response and the client repeats it afterwards |
 | `counter` | `step`, `wrap`, `shared_across_types` | `step`: usual increment per message, absent when it varies. `wrap`: value at which the counter returns to zero, absent when the capture never showed it. `shared_across_types`: the sequence runs across message types of the same direction |
 
 Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
+
+## Timing
+
+Optional `timing` section, measured from the capture timestamps (absent when the source has none, for example a plain list of messages).
+
+| Key | Content |
+|---|---|
+| `types[]` | Per message type: `message` (type `id`), `interval` (gap between consecutive messages of the type in one session: keepalive, polling; needs at least two gaps) and `response_time` (request to this response) |
+| `idle_timeout` | Silence between the last message of a session and its close; only measured when the source reports closes (a capture does not) |
+| `reconnect_delay` | End of a session to the start of the next one from the same device (the device that dials again) |
+
+Each measure is `samples`, `mean_ms`, `stddev_ms`, `min_ms` and `max_ms`. A specification without `timing` loads as before.
+
+## States
+
+Optional `states` section: the conversation as a deterministic automaton, learned by k-tails over the sessions of the capture.
+
+| Key | Meaning |
+|---|---|
+| `initial` | `id` of the state every session starts in (`s0`) |
+| `k` | Length of the tails compared when states are merged |
+| `sessions` | Sessions that support the automaton |
+| `confidence` | 0–1; grows with the number of sessions, drops when the order between directions was rebuilt instead of observed |
+| `states` | `{id, tags?, ends?}`; ids follow a breadth-first search from `s0`; `tags`: `handshake`, `loop`, `end`; `ends`: sessions that ended there |
+| `transitions` | `{from, to, message_type, direction, count, evidence, tags?}`; `message_type` is a message `id`; `tags`: `handshake`, `loop`, `authentication`, `closing` |
+| `notes` | Caveats of the inference (few sessions, rebuilt order, truncated session) |
+
+```json
+"states": {
+  "initial": "s0", "k": 2, "sessions": 3, "confidence": 0.55,
+  "states": [{ "id": "s0" }, { "id": "s1", "tags": ["loop"] }, { "id": "s2", "tags": ["end"], "ends": 3 }],
+  "transitions": [
+    { "from": "s0", "to": "s1", "message_type": "hello", "direction": "client_to_device",
+      "count": 3, "evidence": [0, 7, 15], "tags": ["handshake"] }
+  ]
+}
+```
+
+## Sensitive fields
+
+Optional top-level array `sensitive`, absent when empty. Each entry marks a field whose values must not leave the machine:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `field` | string | `name` of a field of that type |
+| `kind` | `credential`, `serial`, `mac`, `ip`, `custom` | Class of the value; decides the shape of its pseudonym and the label in reports |
+
+`infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
+
+## Actions
+
+Optional top-level array `actions`, absent when the recording has no action marks. Each entry says in which actions of the operator a message type appeared:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `actions` | array of strings | Names given to `camazotz mark`, without repeats, in the order they appeared in the recording |
+
+It only records where a type came from; the simulator does not read it. `infer --label <action>` builds the specification from one action, so every entry then lists that action alone. See [labels.md](labels.md).
+
+## Overrides
+
+Optional top-level array `overrides`, absent when nobody adjusted the inference. Each entry is a change a person made to a field, saved by `camazotz review` and reapplied by `camazotz infer` over a fresh inference, so a reanalysis keeps the work. A field is named by a stable key, never by its generated name, which changes between inferences.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `message` | string | `id` of the message type |
+| `by` | `offset`, `token`, `json_path` | How the field is found: `offset` (the field that starts at byte `offset` of the reference message), `token` (position `index` in the field list of a delimited text type) or `json_path` (`path` of a JSON body field) |
+| `op` | `rename`, `set_class`, `resize`, `merge`, `split`, `set_json_class` | The change |
+
+Operation keys: `rename` takes `name` (unique in the type); `set_class` takes `semantics` and, for classes that have one, `rule`; `resize` takes `width` (moves the border with the next field); `merge` joins the field with the next; `split` takes `at` (bytes kept in the first part); `set_json_class` takes `semantics`. Resize, merge and split work on fixed-width fields only. Overrides apply in list order, each over the layout the previous one left. A reclassified field gets confidence 1.
+
+An override that matches nothing in the new inference (the type or field is gone) is reported as a warning and stays in the list. Validation checks only the shape of each entry.
 
 ## Fidelity record
 
@@ -121,6 +199,69 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 |---|---|
 | `level` | `replay`, `dynamic_fields`, `conversation_state`, `stateful_data`, `timing_and_events`, `behavior` (N0–N5 in [fidelity.md](fidelity.md)) |
 | `fallback_reason` | Optional, only with `level: replay`: `unknown_request`, `plan_did_not_reproduce`, `unlinked_write` |
+
+## JSON bodies
+
+A text or hybrid message may carry a JSON body: the field holds an object or a list, framed by its length field or by balanced braces. The optional top-level array `bodies` describes it by JSON path instead of leaving it an opaque block. A specification without `bodies` loads and behaves as before.
+
+```json
+"bodies": [
+  {
+    "message": "time-sync-response",
+    "field": 4,
+    "kind": "json",
+    "fields": [
+      { "path": "$.epoch", "json_type": "integer", "range": { "min": 1700000000, "max": 1700000090 },
+        "class": "timestamp", "format": "epoch_seconds", "confidence": 0.95, "evidence": [3, 9] },
+      { "path": "$.args.channel", "json_type": "string", "optional": true,
+        "class": "echo", "request_path": "$.args.channel", "confidence": 0.9, "evidence": [4] }
+    ]
+  }
+]
+```
+
+| Key | Meaning |
+|---|---|
+| `message` | `id` of the message type. |
+| `field` | Index, in the type's `fields`, of the field that holds the body. The body starts at that field's offset and ends where the braces balance. |
+| `kind` | `json`. |
+| `fields[].path` | Stable identifier of the value (see below). |
+| `fields[].json_type` | `null`, `bool`, `integer`, `number`, `string`, `array`, `object` or `mixed`. |
+| `fields[].optional` | Present only when the path is absent from part of the messages of the type. |
+| `fields[].range`, `length` | Numeric range of a number, or length range of a string, list or object. |
+| `fields[].class` | `constant` (`value`), `enumeration` (`values`), `counter` (`step`), `timestamp` (`format`: `epoch_seconds`, `epoch_milliseconds`, `date_dmy`, `time_hms`, `iso8601`), `timestamp_offset` (`format`, `offset_from`: another `timestamp` path of the same body, `seconds`: this instant minus that one), `volatile`, `echo` (`request_path`, a path in the paired request body), `list_length` (`of`) or `unknown`. |
+| `fields[].confidence`, `evidence` | As in a message field. |
+
+**Paths.** `$` is the root, `.key` descends into an object, `["key"]` is used when the key is not a plain identifier, and `[]` descends into the items of a list without an index, because lists vary in length. Examples: `$.args.channel`, `$["odd key"]`, `$.rows[].v`. A path is the stable identifier of a body field: the data waves (`data-rw`) read and write the body by it, so a path is never renamed once published.
+
+**Constant offset between timestamps.** When two timestamp paths of a body keep a fixed difference in every recorded message (for example a local time that is a UTC time minus a fixed shift), inference marks the later one `timestamp_offset` with the earlier one as `offset_from` and the difference in whole `seconds` (at least two messages with both paths, non-zero, constant; `epoch_seconds`, `epoch_milliseconds` and `iso8601` only). The simulator then writes the instant of the base path plus `seconds` instead of generating "now" for both. Limit: only inside a JSON body; timestamp fields of a binary or text header are not linked yet.
+
+**Simulator.** For `timestamp`, `counter` and `echo` paths the simulator rewrites only the span of the value in the recorded body: the current time in the recorded format and unit (epoch seconds with the recorded decimals, milliseconds, ISO 8601 with the recorded separator, fraction and `Z` or `+00:00`, `dd/mm/yyyy`, `hh:mm:ss`), the counter advanced by its step per emitted message, and the request value copied verbatim. Key order, spacing and space padding of strings stay as recorded, and the size field of the message is recomputed on the new body by the existing size rule. Other classes (`constant`, `enumeration`, `list_length`, `volatile`) come out as recorded. A body whose dynamic path no longer has the type of its class falls back to replay with `plan_did_not_reproduce`.
+
+## Data
+
+Optional `data` section: which message types read or write the device's data, and which written field shows up in which read. It is what lets the simulator reach N3 (stateful data). Omitted when `infer` finds no link.
+
+```json
+"data": {
+  "access": [{ "message": "set", "kind": "write", "confidence": 0.9, "evidence": [0, 2] }],
+  "links": [{
+    "write": { "message": "set", "target": "json", "path": "$.setpoint" },
+    "read":  { "message": "val", "target": "json", "path": "$.setpoint" },
+    "confidence": 0.9,
+    "evidence": [0, 3]
+  }]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `access[].message`, `kind` | A message `id` and `write` (a request whose fields change what a later read returns) or `read` (a request or response that shows stored values). |
+| `access[].confidence`, `evidence` | Confidence 0–1 and the capture message indices behind the classification. |
+| `links[].write`, `links[].read` | The two ends of a link: a message `id` plus `target`: `json` with a `path` (see [JSON bodies](#json-bodies)) or `field` with the `index` of the field in the type's `fields`. |
+| `links[].confidence`, `evidence` | As in `access`; the evidence is the write and the later read that shows its value. |
+
+**Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `camazotz state show|reset --state-dir DIR` prints or clears the files.
 
 ## Validation
 
@@ -130,5 +271,8 @@ Hex strings use lowercase digits on output; uppercase is accepted on input. An o
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
+- a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
 - a field has width 0 or an `offset + width` that overflows;
+- a `states` section has a duplicate state `id`, an `initial` that does not exist, a transition to or from an unknown state, a `message_type` that is not a message `id` or whose `direction` differs from the type's, or two transitions for the same state and type;
+- `actions` names a message `id` that does not exist, names the same message twice, or has an empty list or an empty action name;
 - `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.

@@ -8,6 +8,11 @@ publish.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+# Captura ao vivo (`camazotz capture`): exige a libpcap no build.
+live = ["camazotz-capture/live"]
+
 [lints]
 workspace = true
 
@@ -25,6 +30,7 @@ camazotz-infer.workspace = true
 camazotz-spec.workspace = true
 camazotz-sim.workspace = true
 camazotz-emit.workspace = true
+camazotz-review.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

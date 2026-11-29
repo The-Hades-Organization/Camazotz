@@ -2,11 +2,18 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::actions::MessageActions;
+use crate::body::{JsonClass, MessageBody};
+use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
-use crate::field::FieldRule;
+use crate::field::{ChecksumAlgorithm, Field, FieldRule};
 use crate::message::{Direction, MessageRole, MessageType};
+use crate::overrides::{Override, OverrideAction};
 use crate::protocol::Protocol;
+use crate::sensitive::SensitiveMark;
+use crate::states::StateMachine;
+use crate::timing::TimingModel;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -18,6 +25,30 @@ pub struct Spec {
     pub schema_version: u32,
     pub protocol: Protocol,
     pub messages: Vec<MessageType>,
+    /// Máquina de estados da conversa; ausente em especificações sem ela (o simulador responde então tipo a tipo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub states: Option<StateMachine>,
+    /// Corpos estruturados dos tipos (hoje JSON por caminho); ausente quando nenhum tipo traz corpo estruturado.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<MessageBody>,
+    /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive: Vec<SensitiveMark>,
+    /// Modelo de tempo (intervalos, tempo de resposta, silêncio antes do fechamento, reconexão); ausente quando a
+    /// captura não tem horários.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TimingModel>,
+    /// Dados com estado (N3): leituras, escritas e a ligação entre o campo escrito e o lido; ausente quando a captura
+    /// não mostra escrita que mude uma leitura posterior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataModel>,
+    /// Ações do operador em que cada tipo apareceu (só em gravações do `relay` com marcas); ausente quando não há.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<MessageActions>,
+    /// Ajustes do humano (renomear, juntar, dividir, reclassificar campos) que o `infer` reaplica na reanálise; ausente
+    /// quando ninguém corrigiu a inferência.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<Override>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -34,6 +65,13 @@ impl Spec {
             schema_version: SCHEMA_VERSION,
             protocol,
             messages: Vec::new(),
+            states: None,
+            bodies: Vec::new(),
+            sensitive: Vec::new(),
+            timing: None,
+            data: None,
+            actions: Vec::new(),
+            overrides: Vec::new(),
         }
     }
 
@@ -74,8 +112,73 @@ impl Spec {
         for message in &self.messages {
             validate_message(message, &ids, &self.messages)?;
         }
+        if let Some(states) = &self.states {
+            states.validate(&self.messages)?;
+        }
+        validate_bodies(&self.bodies, &self.messages)?;
+        for mark in &self.sensitive {
+            let known = self
+                .messages
+                .iter()
+                .find(|message| message.id == mark.message)
+                .is_some_and(|message| message.fields.iter().any(|field| field.name == mark.field));
+            if !known {
+                return Err(invalid(format!(
+                    "sensitive mark names `{}.{}`, which is not a field of the specification",
+                    mark.message, mark.field
+                )));
+            }
+        }
+        if let Some(timing) = &self.timing {
+            timing.validate(|id| ids.contains(id))?;
+        }
+        if let Some(data) = &self.data {
+            validate_data(data, &self.messages, &self.bodies)?;
+        }
+        validate_actions(&self.actions, &ids)?;
+        validate_overrides(&self.overrides)?;
         Ok(())
     }
+}
+
+fn validate_actions(actions: &[MessageActions], ids: &HashSet<&str>) -> Result<(), SpecError> {
+    let mut seen = HashSet::new();
+    for entry in actions {
+        if !ids.contains(entry.message.as_str()) {
+            return Err(invalid(format!(
+                "actions name `{}`, which is not a message type of the specification",
+                entry.message
+            )));
+        }
+        if !seen.insert(entry.message.as_str()) {
+            return Err(invalid(format!("actions repeat the message type `{}`", entry.message)));
+        }
+        if entry.actions.is_empty() || entry.actions.iter().any(String::is_empty) {
+            return Err(invalid(format!(
+                "actions of `{}` must be non-empty names",
+                entry.message
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Um ajuste pode apontar um tipo ou campo que a reanálise já não produz (o `infer` avisa), então só a forma é conferida.
+fn validate_overrides(overrides: &[Override]) -> Result<(), SpecError> {
+    for (index, entry) in overrides.iter().enumerate() {
+        let malformed = match &entry.action {
+            OverrideAction::Rename { name } => name.is_empty(),
+            OverrideAction::Resize { width } => *width == 0,
+            OverrideAction::Split { at } => *at == 0,
+            OverrideAction::SetClass { .. } | OverrideAction::Merge | OverrideAction::SetJsonClass { .. } => false,
+        };
+        if entry.message.is_empty() || malformed {
+            return Err(invalid(format!(
+                "override {index} is malformed (empty name, type or zero width)"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn invalid(reason: String) -> SpecError {
@@ -129,6 +232,131 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
                     echo.request_field
                 )));
             }
+        }
+        if let Some(FieldRule::Checksum(rule)) = field.rule {
+            validate_checksum(id, field, &rule.algorithm)?;
+        }
+    }
+    Ok(())
+}
+
+/// O algoritmo precisa ter largura suportada e igual à do campo que ele preenche.
+fn validate_checksum(id: &str, field: &Field, algorithm: &ChecksumAlgorithm) -> Result<(), SpecError> {
+    let name = &field.name;
+    let supported = match *algorithm {
+        ChecksumAlgorithm::Sum { bits } | ChecksumAlgorithm::TwosComplementSum { bits } => matches!(bits, 8 | 16),
+        ChecksumAlgorithm::Xor => true,
+        ChecksumAlgorithm::Crc(params) => matches!(params.width, 16 | 32),
+    };
+    if !supported {
+        return Err(invalid(format!(
+            "field `{id}.{name}` has a checksum width that is not supported"
+        )));
+    }
+    if algorithm.width() != field.width {
+        return Err(invalid(format!(
+            "field `{id}.{name}` has width {} but its checksum is {} bytes wide",
+            field.width,
+            algorithm.width()
+        )));
+    }
+    Ok(())
+}
+
+/// Confere que cada corpo aponta para um campo que existe e que os caminhos e referências dele se leem.
+fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(), SpecError> {
+    let mut seen = HashSet::new();
+    for body in bodies {
+        let id = &body.message;
+        let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
+            return Err(invalid(format!("body of unknown message type `{id}`")));
+        };
+        if body.field >= message.fields.len() {
+            return Err(invalid(format!(
+                "body of `{id}` points at field {} that does not exist",
+                body.field
+            )));
+        }
+        if !seen.insert((id.as_str(), body.field)) {
+            return Err(invalid(format!("`{id}` has two bodies in field {}", body.field)));
+        }
+        let mut paths = HashSet::new();
+        for field in body.schema.json_fields() {
+            if !(field.path == "$" || field.path.starts_with("$.") || field.path.starts_with("$[")) {
+                return Err(invalid(format!(
+                    "body of `{id}` has the malformed path `{}`",
+                    field.path
+                )));
+            }
+            if !paths.insert(field.path.as_str()) {
+                return Err(invalid(format!("body of `{id}` lists the path `{}` twice", field.path)));
+            }
+            if let JsonClass::TimestampOffset { offset_from, .. } = &field.semantics {
+                let base = body
+                    .schema
+                    .json_fields()
+                    .iter()
+                    .find(|other| &other.path == offset_from);
+                if !matches!(base.map(|other| &other.semantics), Some(JsonClass::Timestamp { .. })) {
+                    return Err(invalid(format!(
+                        "body path `{id}` `{}` is offset from `{offset_from}`, which is not a timestamp path of the same body",
+                        field.path
+                    )));
+                }
+            }
+            if let JsonClass::Echo { request_path } = &field.semantics
+                && (message.responds_to.is_none() || request_path.is_empty())
+            {
+                return Err(invalid(format!(
+                    "body path `{id}` `{}` echoes a request but `{id}` answers none",
+                    field.path
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Cada referência de `data` aponta para um tipo, campo ou caminho que existe; a escrita é pedido e a leitura, resposta.
+fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBody]) -> Result<(), SpecError> {
+    let check = |reference: &DataRef, role: MessageRole| -> Result<(), SpecError> {
+        let id = &reference.message;
+        let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
+            return Err(invalid(format!("data section names unknown message type `{id}`")));
+        };
+        if message.role != role {
+            return Err(invalid(format!("data section uses `{id}` with the wrong role")));
+        }
+        match &reference.target {
+            DataTarget::Field { index } if *index >= message.fields.len() => Err(invalid(format!(
+                "data section points at field {index} of `{id}`, which does not exist"
+            ))),
+            DataTarget::Json { path } => {
+                let known = bodies
+                    .iter()
+                    .filter(|body| &body.message == id)
+                    .any(|body| body.schema.json_fields().iter().any(|field| &field.path == path));
+                if known {
+                    Ok(())
+                } else {
+                    Err(invalid(format!(
+                        "data section points at path `{path}` of `{id}`, which is not in its body"
+                    )))
+                }
+            }
+            DataTarget::Field { .. } => Ok(()),
+        }
+    };
+    for link in &data.links {
+        check(&link.write, MessageRole::Request)?;
+        check(&link.read, MessageRole::Response)?;
+    }
+    for access in &data.access {
+        if !messages.iter().any(|message| message.id == access.message) {
+            return Err(invalid(format!(
+                "data section classifies unknown message type `{}`",
+                access.message
+            )));
         }
     }
     Ok(())

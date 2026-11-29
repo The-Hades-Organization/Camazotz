@@ -3,13 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
-use camazotz_spec::{Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError};
+use camazotz_spec::{
+    ChecksumPosition, Confidence, Field, FieldRule, Initiative, InitiativeBasis, MessageRole, Override, Protocol,
+    SemanticClass, Spec, SpecError, StateMachine,
+};
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
+use crate::detect_checksum::ChecksumFinding;
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
+use crate::fsm::{StatesOptions, infer_states};
+use crate::json_fields::infer_json_bodies;
 use crate::message_types::{InferredType, TypeAnalysis, infer_types};
+use crate::overrides::OverrideWarning;
+use crate::timing::{SessionClose, infer_timing};
 
 /// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
 const MIN_UNSOLICITED_OCCURRENCES: usize = 2;
@@ -79,6 +87,9 @@ fn initiative_of(
 /// semântica, a confiança e as mensagens de evidência. Campo que nenhum detector explicou fica `unknown`, com a
 /// confiança da divisão em campos. A confiança de um campo classificado é a menor entre a da classe e a da divisão.
 ///
+/// A máquina de estados sai das sessões com a ordem entre os sentidos reconstruída por alternância; quem tem a ordem
+/// de chegada da captura usa [`build_spec_with_states`].
+///
 /// Devolve erro se o resultado não passa na validação da especificação, para nunca entregar um arquivo que não se lê
 /// de volta.
 pub fn build_spec(
@@ -87,7 +98,20 @@ pub fn build_spec(
     fields: &FieldAnalysis,
     detections: &DetectionAnalysis,
 ) -> Result<Spec, SpecError> {
+    let states = infer_states(types, None, StatesOptions::default());
+    build_spec_with_states(protocol, types, fields, detections, states)
+}
+
+/// Como [`build_spec`], com a máquina de estados já inferida (ou `None` para a especificação sair sem a seção).
+pub fn build_spec_with_states(
+    protocol: Protocol,
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+    detections: &DetectionAnalysis,
+    states: Option<StateMachine>,
+) -> Result<Spec, SpecError> {
     let mut spec = Spec::new(protocol);
+    spec.states = states;
     let initiatives = initiatives(types);
     for kind in &types.types {
         let mut message = kind.to_message_type();
@@ -109,12 +133,74 @@ pub fn build_spec(
                 field.evidence = detection.messages.clone();
                 field.rule = detection.rule;
             }
+            if let Some(finding) = detected.and_then(|found| found.checksum.as_ref()) {
+                carve_checksum(&mut message.fields, finding)?;
+            }
         }
         spec.messages.push(message);
     }
     inherit_single_occurrence_classes(&mut spec, types, fields)?;
     spec.validate()?;
     Ok(spec)
+}
+
+/// Garante um campo exato para o checksum achado: os campos que a divisão em campos cruzou com o trecho dele (o CRC
+/// colado ao fim de um corpo variável, por exemplo) são cortados ou removidos, e o campo do checksum entra no lugar. A
+/// posição `End` conta do fim da mensagem de referência. Um campo cortado perde a classe, que foi inferida sobre a
+/// largura antiga.
+fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<(), SpecError> {
+    let Some(message_end) = fields.iter().map(|field| field.offset + field.width).max() else {
+        return Ok(());
+    };
+    let offset = match finding.rule.position {
+        ChecksumPosition::End => message_end.checked_sub(finding.width),
+        ChecksumPosition::Fixed => Some(finding.offset),
+    };
+    let Some(offset) = offset.filter(|offset| offset + finding.width <= message_end) else {
+        return Ok(());
+    };
+    let span_end = offset + finding.width;
+    let mut carved: Vec<Field> = Vec::with_capacity(fields.len() + 1);
+    for field in fields.drain(..) {
+        let (start, end) = (field.offset, field.offset + field.width);
+        if end <= offset || start >= span_end {
+            carved.push(field);
+            continue;
+        }
+        let stale = |mut piece: Field| {
+            piece.semantics = SemanticClass::Unknown;
+            piece.rule = None;
+            piece
+        };
+        if start < offset {
+            let mut left = stale(field.clone());
+            left.width = offset - start;
+            carved.push(left);
+        }
+        if end > span_end {
+            let mut right = stale(field);
+            right.offset = span_end;
+            right.width = end - span_end;
+            carved.push(right);
+        }
+    }
+    carved.push(Field {
+        name: String::new(),
+        offset,
+        width: finding.width,
+        endianness: finding.rule.endianness,
+        semantics: SemanticClass::Checksum,
+        confidence: Confidence::new(f64::from(finding.confidence).clamp(0.0, 1.0)).map_err(SpecError::Invalid)?,
+        evidence: finding.messages.clone(),
+        rule: Some(FieldRule::Checksum(finding.rule)),
+        delimiter: None,
+    });
+    carved.sort_by_key(|field| field.offset);
+    for (index, field) in carved.iter_mut().enumerate() {
+        field.name = format!("field_{index:02}");
+    }
+    *fields = carved;
+    Ok(())
 }
 
 /// Fator da confiança de um campo herdado ou constante de um tipo com uma mensagem só.
@@ -129,6 +215,8 @@ fn is_dynamic(class: &SemanticClass) -> bool {
             | SemanticClass::Volatile
             | SemanticClass::Size
             | SemanticClass::Counter
+            | SemanticClass::Checksum
+            | SemanticClass::SessionId
     )
 }
 
@@ -218,11 +306,46 @@ fn inherit_single_occurrence_classes(
     Ok(())
 }
 
+/// Acrescenta à especificação os corpos JSON dos tipos de mensagem (esquema por caminho). Spec sem corpo JSON sai igual.
+pub fn with_json_bodies(
+    mut spec: Spec,
+    flows: &[Flow],
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+) -> Result<Spec, SpecError> {
+    spec.bodies = infer_json_bodies(flows, types, fields);
+    spec.validate()?;
+    Ok(spec)
+}
+
+/// Acrescenta o modelo de tempo medido dos instantes das mensagens (`times_ns` por índice de mensagem). Sem horários,
+/// ou sem nada que meça, a especificação sai igual.
+pub fn with_timing(
+    mut spec: Spec,
+    types: &TypeAnalysis,
+    times_ns: &[Option<u64>],
+    closes: &[SessionClose],
+) -> Result<Spec, SpecError> {
+    spec.timing = infer_timing(types, times_ns, closes);
+    spec.validate()?;
+    Ok(spec)
+}
+
+/// Reaplica à especificação inferida os ajustes do humano de uma análise anterior (`Spec::overrides`). Devolve os
+/// avisos dos ajustes que já não casam com nada; eles ficam na lista. Sem ajustes a especificação sai igual.
+pub fn with_overrides(mut spec: Spec, overrides: &[Override]) -> Result<(Spec, Vec<OverrideWarning>), SpecError> {
+    let warnings = crate::overrides::apply_overrides(&mut spec, overrides);
+    spec.validate()?;
+    Ok((spec, warnings))
+}
+
 /// O encadeamento inteiro sobre os fluxos de uma captura: enquadramento, tipos, campos, detectores e montagem.
 pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError> {
     let analyses = analyze(flows);
     let types = infer_types(flows, &analyses);
     let fields = infer_fields(flows, &analyses, &types);
     let detections = detect_fields(flows, &types, &fields);
-    build_spec(protocol, &types, &fields, &detections)
+    let spec = build_spec(protocol, &types, &fields, &detections)?;
+    let spec = with_json_bodies(spec, flows, &types, &fields)?;
+    crate::data::with_data(spec, flows, &types, None)
 }

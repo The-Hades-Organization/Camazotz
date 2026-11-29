@@ -70,6 +70,8 @@ pub struct Comparer<'a> {
     warned: HashSet<Warning>,
     /// Os dois lados são dispositivos sob teste: o eco da referência também tem de repetir o pedido.
     check_reference_echo: bool,
+    /// A referência é uma gravação antiga e o simulador escreve a hora de agora: o timestamp não se compara.
+    skip_timestamps: bool,
 }
 
 impl<'a> Comparer<'a> {
@@ -81,11 +83,18 @@ impl<'a> Comparer<'a> {
             warnings: Vec::new(),
             warned: HashSet::new(),
             check_reference_echo: false,
+            skip_timestamps: false,
         }
     }
 
     pub fn checking_reference_echo(mut self) -> Self {
         self.check_reference_echo = true;
+        self
+    }
+
+    /// Não confere timestamps contra a referência (a gravação tem a hora da época; o simulador, a de agora).
+    pub fn skipping_timestamps(mut self) -> Self {
+        self.skip_timestamps = true;
         self
     }
 
@@ -274,7 +283,7 @@ impl<'a> Comparer<'a> {
                         );
                     }
                 }
-                SemanticClass::Size => {
+                SemanticClass::Size | SemanticClass::Checksum => {
                     let on_reference = check_field(id, field, reference, &mut self.reference_counters);
                     let on_candidate = check_field(id, candidate_field, candidate, &mut self.candidate_counters);
                     if on_reference.is_some() {
@@ -321,6 +330,9 @@ impl<'a> Comparer<'a> {
                         );
                     }
                 }
+                SemanticClass::Timestamp if self.skip_timestamps => {
+                    pending_warnings.push((field.name.clone(), "timestamp not compared with the recording"));
+                }
                 SemanticClass::Timestamp => {
                     let left = field_bytes(reference, field);
                     let right = field_bytes(candidate, candidate_field);
@@ -343,6 +355,9 @@ impl<'a> Comparer<'a> {
                 }
                 SemanticClass::Volatile => {
                     pending_warnings.push((field.name.clone(), "volatile field ignored"));
+                }
+                SemanticClass::SessionId => {
+                    pending_warnings.push((field.name.clone(), "session id ignored"));
                 }
                 class => {
                     if matches!(class, SemanticClass::Unknown) {

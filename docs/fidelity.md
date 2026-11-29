@@ -13,7 +13,18 @@ A generated simulator is judged by one question: does the legitimate client beha
 | **N4 Timing and spontaneous events** | Honour intervals and timeouts; send messages nobody asked for | The client marks the device offline for lack of keepalive |
 | **N5 Behaviour** | React to new input like the original, through human-written hooks | Plausible values that do not follow the device's rules |
 
-N5 is never inferred. `emit simulator` generates the hooks (Rust traits); a human writes what goes in them.
+N5 is never inferred. `emit simulator` generates the hooks (Rust traits); a human writes what goes in them ([hooks.md](hooks.md)). A reply a hook changed is logged at level `behavior`.
+
+## Conversation state (N2)
+
+The simulator keeps a current state per session, taken from the `states` section of the spec, and starts at the initial state. Each request is checked against the transitions of that state:
+
+- A valid transition answers and advances the state.
+- A request type the spec does not expect in that state is a deviation. The policy, set with `simulate --state-policy`, decides what happens: `lenient` (default) answers by replay, keeps the state and logs the deviation; `strict` does not answer and logs the refusal.
+- When the spec marks handshake or authentication states, `strict` refuses loop messages (`setup_incomplete`) until the session has passed through them. A new connection starts again at the initial state.
+- When several recorded responses fit a request, the one recorded in the same state wins. If the state decided between different responses, the response is tagged N2.
+
+The session log records the state before and after each message and, at the end, a summary of deviations. `diff` (normal and listening modes) reports state divergences: a message one target accepted and the other refused.
 
 ## Every response says where it came from
 
@@ -31,3 +42,28 @@ A response plan (for example, "this read returns the stored value of that field"
 | **Coverage** | Share of the messages in a fresh capture that the specification explains. |
 
 Responses are compared field by field: a dynamic field is checked by its rule (a counter grows, a CRC matches) instead of being ignored. See [decisions.md](decisions.md).
+
+## Measuring fidelity
+
+`camazotz fidelity --spec spec.json capture.pcap` scores the simulator against the recorded conversation and prints a
+Markdown table per level and per message type (`--json` for the machine-readable report). It runs in process: it
+drives the same plan the simulator serves, with no socket, because only the plan knows the matched type, the
+conversation state and the level of each response. The network path stays covered by `diff` and `accept`.
+
+| Level | What counts as a pass |
+|---|---|
+| N0 | The response has the same bytes as the recorded one. A recalculated dynamic field changes bytes without breaking the response, so N0 is not part of `--min-percent`. |
+| N1 | Identical, or equivalent by the field-by-field comparison. |
+| N2 | The request raised no state deviation. Applies only when the specification has a state machine. |
+| N3 | A read after a write shows the same values as the recorded read. Applies only when the specification links writes to reads. |
+| N4 | The unprompted messages of each type keep the recorded count and average interval within the tolerance (`--timing-tolerance`, default 25%), in virtual time seeded by `--seed`. Applies only when the recording has timestamps. |
+
+A level that does not apply is reported as not measured, with the reason, instead of counting as 100%.
+
+`--min-percent` applies to the lowest of N1 to N4 that were measured. `--baseline previous.json` compares with an
+earlier `--json` report and lists the levels that went up or down; with `--fail-on-regression` a drop exits with code 3.
+
+To measure two real targets against each other, pass `--a`/`--b` (dialing) or `--listen-a`/`--listen-b --allow-active`
+(devices that dial the server) with the capture whose requests are sent. This measures N0 to N2 between the targets;
+N3 and N4 need the plan and are reported as not measured. Use it to measure the reference simulator itself against the
+physical device.

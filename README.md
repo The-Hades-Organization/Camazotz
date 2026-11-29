@@ -66,9 +66,28 @@ camazotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifes
 
 # Record a conversation between a legitimate client and a device, then infer from the recording
 camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
+# From another terminal, label the actions as the client performs them; infer can then use one of them
+camazotz mark "login" -o session.rec
+camazotz infer session.rec --label login -o login.json
+
+# Capture from a network interface without eBPF (needs a build with `--features live` and libpcap)
+camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
 
 # Serve the specification as the device, answering by replay (session log in JSON lines)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
+# Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
+
+# Same, at the measured rhythm (default), as fast as possible, or scaled; the seed repeats a run; scripted device messages
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml
+
+# Same, with fictitious identities: one device, or N devices (ports 5020, 5021, 5022) with an identity each
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
+
+# Look at the spec over a capture, and correct it by hand (see docs/review.md)
+camazotz view --spec spec.json capture.pcap --plain
+camazotz review --spec spec.json capture.pcap
 
 # Validate: how much of a capture the spec explains, and how far a simulator is from the reference
 camazotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
@@ -76,9 +95,27 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Same, for devices that dial the server: listen on two ports, one device dials each (active mode, needs --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# Fidelity per level (N0 to N4) of the simulator against a recording; compare with an earlier run
+camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline previous.json --fail-on-regression] [--min-percent 90]
+
+# Stateful data: keep what the client writes in editable files, and inspect or clear them
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state
+camazotz state show --state-dir ./state
+camazotz state reset --state-dir ./state
 
 # Report in Markdown
 camazotz emit report --spec spec.json --capture capture.pcap -o report.md
+
+# Conversation state machine as a diagram (Mermaid or Graphviz DOT; `infer --states-k 1..4` tunes the merge)
+camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
+
+# Standalone simulator crate with hooks for the device's own behaviour (N5; see docs/hooks.md)
+camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /path/to/camazotz
+# Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
+camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+# Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
+camazotz export --sanitize -o shareable.pcap capture.pcap
+camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
 ```
 
 `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
@@ -106,6 +143,7 @@ Test targets (reference simulators, captures, results) live outside the reposito
 - [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0, v0.2.0, v0.3.0).
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
+- [docs/sanitizing.md](docs/sanitizing.md): masking sensitive values in captures and specifications.
 - [docs/targets.md](docs/targets.md): test targets, target manifest and validation routine.
 - [docs/decisions.md](docs/decisions.md): decisions taken and open questions.
 - [docs/literature.md](docs/literature.md): research and related tools.
