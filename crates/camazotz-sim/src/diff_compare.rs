@@ -70,6 +70,8 @@ pub struct Comparer<'a> {
     warned: HashSet<Warning>,
     /// Os dois lados são dispositivos sob teste: o eco da referência também tem de repetir o pedido.
     check_reference_echo: bool,
+    /// A referência é uma gravação antiga e o simulador escreve a hora de agora: o timestamp não se compara.
+    skip_timestamps: bool,
 }
 
 impl<'a> Comparer<'a> {
@@ -81,11 +83,18 @@ impl<'a> Comparer<'a> {
             warnings: Vec::new(),
             warned: HashSet::new(),
             check_reference_echo: false,
+            skip_timestamps: false,
         }
     }
 
     pub fn checking_reference_echo(mut self) -> Self {
         self.check_reference_echo = true;
+        self
+    }
+
+    /// Não confere timestamps contra a referência (a gravação tem a hora da época; o simulador, a de agora).
+    pub fn skipping_timestamps(mut self) -> Self {
+        self.skip_timestamps = true;
         self
     }
 
@@ -320,6 +329,9 @@ impl<'a> Comparer<'a> {
                             Some("does not repeat the request field".to_string()),
                         );
                     }
+                }
+                SemanticClass::Timestamp if self.skip_timestamps => {
+                    pending_warnings.push((field.name.clone(), "timestamp not compared with the recording"));
                 }
                 SemanticClass::Timestamp => {
                     let left = field_bytes(reference, field);

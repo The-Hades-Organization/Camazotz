@@ -118,7 +118,7 @@ fn parse_percent(text: &str) -> Result<f64, String> {
     }
 }
 
-fn capture_role(spec: &Spec) -> CaptureRole {
+pub(crate) fn capture_role(spec: &Spec) -> CaptureRole {
     match spec.protocol.device_role {
         DeviceRole::Server => CaptureRole::Server,
         DeviceRole::Client => CaptureRole::Client,
@@ -126,7 +126,7 @@ fn capture_role(spec: &Spec) -> CaptureRole {
 }
 
 /// Como as respostas do dispositivo terminam no fluxo, segundo a análise da captura.
-fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
+pub(crate) fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
     let decision = dataset
         .framing(Direction::FromDevice)
         .ok_or_else(|| CliError::failure("the capture has no device responses to learn the framing from"))?;
@@ -169,13 +169,13 @@ fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, CliError> {
     }
 }
 
-fn link_options(framing: ResponseFraming, output: &ReportArgs) -> LinkOptions {
+pub(crate) fn link_options(framing: ResponseFraming, output: &ReportArgs) -> LinkOptions {
     let mut options = LinkOptions::new(framing);
     options.response_timeout = Duration::from_millis(output.response_timeout_ms);
     options
 }
 
-fn check_percent(what: &str, percent: Option<f64>, minimum: Option<f64>) -> Result<(), CliError> {
+pub(crate) fn check_percent(what: &str, percent: Option<f64>, minimum: Option<f64>) -> Result<(), CliError> {
     let Some(minimum) = minimum else { return Ok(()) };
     match percent {
         Some(value) if value >= minimum => Ok(()),
