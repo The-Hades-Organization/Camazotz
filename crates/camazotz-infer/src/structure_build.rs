@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{
-    Confidence, Endianness, Field, NodeClass, Occurs, SemanticClass, Spec, SpecError, Structure, StructureNode,
-    StructureShape, ValueLengthRange,
+    Confidence, Endianness, Field, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure, StructureNode,
+    StructureShape, TagForm, ValueLengthRange,
 };
 
 use crate::detect_records::Records;
@@ -109,6 +109,7 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         merge_fields(&mut message_type.fields, item);
         if candidate.validate().is_ok() {
             spec = candidate;
+            name_by_outer_tag(&mut spec, item, &kind.id);
         }
     }
     for (type_index, kind) in types.types.iter().enumerate() {
@@ -353,4 +354,68 @@ fn record_fields(records: &Records, evidence: &[usize]) -> Vec<Field> {
             field
         })
         .collect()
+}
+
+/// Um tipo cuja estrutura abre a mensagem e que não tem opcode, chave nem constante não tem como ser reconhecido pelo
+/// simulador: a tag externa (um byte) passa a ser o opcode, desde que nenhum outro tipo da mesma direção e papel a
+/// use (senão a tag não separa os tipos e o tipo fica como está).
+fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str) {
+    let Some(first) = spec.messages.iter().find(|message| message.id == id) else {
+        return;
+    };
+    if item.start_offset != 0 || !is_unsigned(first) {
+        return;
+    }
+    let Some(StructureShape::Tlv {
+        tag: TagForm::Fixed { width: 1, .. },
+        nodes,
+        ..
+    }) = spec
+        .structures
+        .iter()
+        .find(|structure| structure.message == id)
+        .map(|structure| structure.shape.clone())
+    else {
+        return;
+    };
+    let Some(tag) = nodes
+        .iter()
+        .find(|node| node.constructed && node.path.matches('/').count() == 1)
+        .and_then(|node| u8::from_str_radix(node.path.trim_start_matches('/'), 16).ok())
+    else {
+        return;
+    };
+    let (direction, role) = (first.direction, first.role);
+    // Outro tipo da mesma direção e papel sem assinatura própria dividiria a tag com este: ela não os separa.
+    let taken = spec.messages.iter().any(|other| {
+        other.id != id
+            && other.direction == direction
+            && other.role == role
+            && (is_unsigned(other)
+                || other.opcode.is_some_and(|opcode| {
+                    opcode.offset == 0 && opcode.mask.is_none() && opcode.value == u64::from(tag)
+                }))
+    });
+    if taken {
+        return;
+    }
+    if let Some(message) = spec.messages.iter_mut().find(|message| message.id == id) {
+        message.opcode = Some(Opcode {
+            offset: 0,
+            width: 1,
+            endianness: Endianness::Big,
+            mask: None,
+            value: u64::from(tag),
+        });
+    }
+}
+
+/// O tipo não tem opcode, chave textual nem campo constante: o simulador não o reconhece.
+fn is_unsigned(message: &camazotz_spec::MessageType) -> bool {
+    message.opcode.is_none()
+        && message.type_key.is_none()
+        && !message
+            .fields
+            .iter()
+            .any(|field| matches!(field.semantics, SemanticClass::Constant { .. }))
 }
