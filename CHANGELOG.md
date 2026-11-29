@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- The simulator no longer misses a recorded request over line padding: when every recorded text request ends in a line
+  feed and most start with a space or tab, the received request is aligned to that padding before it is matched.
+- The simulator answers with the recorded exchange whose request is most similar to the received one (words compared,
+  at least 60% in common) when no exchange has the same header, instead of staying silent on a value that changes by
+  itself, such as a nonce or a timestamp.
+
 ## [0.2.2] - 2026-11-29
 
 ### Added

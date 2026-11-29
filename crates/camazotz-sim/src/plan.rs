@@ -1484,7 +1484,7 @@ fn derive_line_padding(spec: &Spec, recording: &Recording, classified: &[Option<
     if requests.iter().any(|request| request.last() != Some(&b'\n')) {
         return None;
     }
-    [b' ', b'\t'].into_iter().find(|pad| {
+    b" \t".iter().copied().find(|pad| {
         let padded = requests.iter().filter(|request| request.first() == Some(pad)).count();
         padded >= MIN_PADDED_REQUESTS && padded * 2 > requests.len()
     })

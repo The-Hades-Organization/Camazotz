@@ -72,9 +72,9 @@ fn plan() -> Plan {
         port: None,
     });
     spec.messages = vec![
-        request_type("get-a", &GET_A[..]),
+        request_type("get-a", GET_A),
         response_type("answer-a", "get-a", ANSWER_A),
-        request_type("get-b", &GET_B[..]),
+        request_type("get-b", GET_B),
         response_type("answer-b", "get-b", ANSWER_B),
     ];
     let line = |direction, bytes: Vec<u8>| RecordedMessage { direction, bytes };
