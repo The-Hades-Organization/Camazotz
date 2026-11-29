@@ -327,7 +327,7 @@ The optional `framing` object says how the messages of a direction are separated
 
 **Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
 
-**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, and builds the response with the right `length_header` when the body changes. The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, (`from_device` only records what inference found). The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
 
 Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
 

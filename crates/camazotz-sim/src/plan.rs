@@ -300,6 +300,7 @@ impl Plan {
                 // fluxo (um quadro binário, por exemplo) segue pela regra derivada dos próprios exemplos.
                 if request_header_block
                     && message.direction == Direction::ClientToDevice
+                    && !samples.is_empty()
                     && samples.iter().all(|sample| {
                         crate::framing::header_block_frame(sample, request_length_header.as_deref())
                             == Frame::Complete(sample.len())

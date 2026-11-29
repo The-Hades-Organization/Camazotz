@@ -24,6 +24,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The simulator classifies a request by its whole opcode byte when the type's opcode is masked and the byte is one of the values the opcode field lists (the QoS levels of an `mqtt` publication), so no request is left without a type for its flag bits; field detection keeps the masked opcode. A masked request type gains an optional `answered_opcodes` (additive; see `docs/spec-format.md`): `infer` writes the whole-opcode values that get a response when others do not, and the simulator stays silent on the rest (a QoS 0 publication gets no PUBACK). `mqtt` N1 goes from 50.0% to 76.0%; the PUBACK identifier (not an echo of the request) and a publication answered by the broker's forwarded publication stay as known limits.
 - Fidelity on the corpus: N1 for `dns` 79.3% to 100%, `mqtt` 50.0% to 76.0%, `xorlen` 0% to 100%; the floors are back in the end-to-end tests. Limit: `bannerbin` still has no request/response pair (its replies are tagged as device initiative).
 - In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
+- A request type with no recorded sample is no longer framed as a header block because the stream declares that framing.
+- `camazotz --help` lists `fidelity` among the commands that can exit `4`.
 
 ### Known limits
 
