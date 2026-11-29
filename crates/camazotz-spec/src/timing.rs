@@ -17,6 +17,12 @@ pub struct DurationStats {
     pub max_ms: f64,
 }
 
+/// Arredonda para o microssegundo: o JSON volta idêntico (um decimal longo pode não reler no mesmo `f64`) e a
+/// captura não mede com mais precisão que isso.
+fn round_us(ms: f64) -> f64 {
+    (ms * 1000.0).round() / 1000.0
+}
+
 impl DurationStats {
     /// Estatística de um conjunto de medidas em ms; `None` sem medidas ou com valor não finito ou negativo.
     pub fn from_samples(samples: &[f64]) -> Option<Self> {
@@ -28,10 +34,10 @@ impl DurationStats {
         let variance = samples.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / count;
         Some(Self {
             samples: u32::try_from(samples.len()).unwrap_or(u32::MAX),
-            mean_ms: mean,
-            stddev_ms: variance.sqrt(),
-            min_ms: samples.iter().copied().fold(f64::INFINITY, f64::min),
-            max_ms: samples.iter().copied().fold(0.0, f64::max),
+            mean_ms: round_us(mean),
+            stddev_ms: round_us(variance.sqrt()),
+            min_ms: round_us(samples.iter().copied().fold(f64::INFINITY, f64::min)),
+            max_ms: round_us(samples.iter().copied().fold(0.0, f64::max)),
         })
     }
 
