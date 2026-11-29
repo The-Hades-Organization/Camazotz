@@ -233,12 +233,9 @@ pub async fn spawn_udp_server(behavior: Behavior) -> Target {
 }
 
 pub fn tcp_options() -> LinkOptions {
-    let mut options = LinkOptions::new(ResponseFraming::LengthPrefix {
-        offset: 2,
-        width: 1,
-        endianness: Endianness::Big,
-        adjust: 0,
-    });
+    // Tamanho fixo (todas as respostas têm 6 bytes): o enquadramento não pode depender do campo de tamanho, que os
+    // servidores divergentes corrompem de propósito; senão o passo seguinte dessincroniza.
+    let mut options = LinkOptions::new(ResponseFraming::FixedSize { size: 6 });
     options.response_timeout = Duration::from_millis(300);
     options
 }
