@@ -236,7 +236,9 @@ impl Dataset {
             .collect();
         let recording = Recording::new(messages).map_err(|err| CliError::failure(err.to_string()))?;
         match self.recorded_delays() {
-            Some(delays) => recording.with_delays(delays).map_err(|err| CliError::failure(err.to_string())),
+            Some(delays) => recording
+                .with_delays(delays)
+                .map_err(|err| CliError::failure(err.to_string())),
             None => Ok(recording),
         }
     }
@@ -254,7 +256,9 @@ impl Dataset {
             .map(|(at, session)| {
                 let Some(at) = *at else { return Duration::ZERO };
                 let previous = last.insert(*session, at);
-                previous.map_or(Duration::ZERO, |previous| Duration::from_nanos(at.saturating_sub(previous)))
+                previous.map_or(Duration::ZERO, |previous| {
+                    Duration::from_nanos(at.saturating_sub(previous))
+                })
             })
             .collect();
         Some(delays)
@@ -328,17 +332,16 @@ impl Arrivals {
 }
 
 fn nanos(timestamp: camazotz_capture::Timestamp) -> u64 {
-    timestamp.seconds.saturating_mul(1_000_000_000).saturating_add(u64::from(timestamp.nanos))
+    timestamp
+        .seconds
+        .saturating_mul(1_000_000_000)
+        .saturating_add(u64::from(timestamp.nanos))
 }
 
 /// Instante e sessão de uma mensagem da linha do tempo.
 type Timed = (Option<u64>, u64);
 
-fn timeline(
-    flows: &[Flow],
-    analyses: &[FlowAnalysis],
-    arrivals: &Arrivals,
-) -> (Vec<Observed>, Vec<usize>, Vec<Timed>) {
+fn timeline(flows: &[Flow], analyses: &[FlowAnalysis], arrivals: &Arrivals) -> (Vec<Observed>, Vec<usize>, Vec<Timed>) {
     // (sequência, fluxo, início, faixa, índice na ordem fluxo por fluxo)
     let mut entries: Vec<(usize, usize, usize, Range<usize>, usize)> = Vec::new();
     let mut flow_order = 0;

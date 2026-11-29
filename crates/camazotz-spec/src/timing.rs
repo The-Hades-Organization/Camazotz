@@ -41,7 +41,12 @@ impl DurationStats {
             .all(|value| value.is_finite() && *value >= 0.0);
         // Folga de arredondamento: a média de valores iguais pode sair um ulp fora de [min, max].
         let slack = 1e-6 * self.max_ms.max(1.0);
-        if self.samples == 0 || !finite || self.min_ms > self.max_ms || self.mean_ms < self.min_ms - slack || self.mean_ms > self.max_ms + slack {
+        if self.samples == 0
+            || !finite
+            || self.min_ms > self.max_ms
+            || self.mean_ms < self.min_ms - slack
+            || self.mean_ms > self.max_ms + slack
+        {
             return Err(SpecError::Invalid(format!("timing: invalid statistics for {what}")));
         }
         Ok(())
@@ -99,7 +104,10 @@ impl TimingModel {
                 }
             }
         }
-        for (label, stats) in [("idle timeout", &self.idle_timeout), ("reconnect delay", &self.reconnect_delay)] {
+        for (label, stats) in [
+            ("idle timeout", &self.idle_timeout),
+            ("reconnect delay", &self.reconnect_delay),
+        ] {
             if let Some(stats) = stats {
                 stats.validate(label)?;
             }

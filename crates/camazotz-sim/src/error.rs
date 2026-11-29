@@ -43,7 +43,10 @@ impl std::error::Error for SimError {
         match self {
             Self::Spec(err) => Some(err),
             Self::Io(err) => Some(err),
-            Self::InvalidRecording(_) | Self::NothingToReplay | Self::MessageTooLarge { .. } | Self::InvalidEvents(_) => None,
+            Self::InvalidRecording(_)
+            | Self::NothingToReplay
+            | Self::MessageTooLarge { .. }
+            | Self::InvalidEvents(_) => None,
         }
     }
 }

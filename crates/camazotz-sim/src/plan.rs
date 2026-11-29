@@ -22,8 +22,8 @@ use crate::error::SimError;
 use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
-use crate::timing::TimingPlan;
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
+use crate::timing::TimingPlan;
 use crate::wire::Place;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).

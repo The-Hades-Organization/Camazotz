@@ -156,7 +156,9 @@ impl TimingPlan {
 }
 
 fn from_ms(ms: f64) -> Duration {
-    Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(MAX_DELAY).min(MAX_DELAY)
+    Duration::try_from_secs_f64(ms / 1000.0)
+        .unwrap_or(MAX_DELAY)
+        .min(MAX_DELAY)
 }
 
 /// Sorteia uma duração da distribuição medida: normal em torno da média, dentro de `[min, max]`. Sem desvio, a média.
@@ -187,7 +189,16 @@ mod tests {
 
     #[test]
     fn rejects_a_bad_mode() {
-        for bad in ["", "fast", "scaled:", "scaled:abc", "scaled:0", "scaled:-1", "scaled:inf", "scaled:NaN"] {
+        for bad in [
+            "",
+            "fast",
+            "scaled:",
+            "scaled:abc",
+            "scaled:0",
+            "scaled:-1",
+            "scaled:inf",
+            "scaled:NaN",
+        ] {
             assert!(TimingMode::parse(bad).is_err(), "{bad}");
         }
     }
@@ -202,17 +213,32 @@ mod tests {
 
     #[test]
     fn sampling_stays_within_the_observed_range() {
-        let stats = DurationStats { samples: 10, mean_ms: 100.0, stddev_ms: 50.0, min_ms: 80.0, max_ms: 130.0 };
+        let stats = DurationStats {
+            samples: 10,
+            mean_ms: 100.0,
+            stddev_ms: 50.0,
+            min_ms: 80.0,
+            max_ms: 130.0,
+        };
         let mut rng = Rng::new(7);
         for _ in 0..200 {
             let value = sample(&stats, &mut rng);
-            assert!(value >= Duration::from_millis(80) && value <= Duration::from_millis(130), "{value:?}");
+            assert!(
+                value >= Duration::from_millis(80) && value <= Duration::from_millis(130),
+                "{value:?}"
+            );
         }
     }
 
     #[test]
     fn a_zero_deviation_gives_the_mean() {
-        let stats = DurationStats { samples: 3, mean_ms: 250.0, stddev_ms: 0.0, min_ms: 250.0, max_ms: 250.0 };
+        let stats = DurationStats {
+            samples: 3,
+            mean_ms: 250.0,
+            stddev_ms: 0.0,
+            min_ms: 250.0,
+            max_ms: 250.0,
+        };
         assert_eq!(sample(&stats, &mut Rng::new(1)), Duration::from_millis(250));
     }
 }

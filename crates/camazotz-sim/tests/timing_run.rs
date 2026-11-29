@@ -173,16 +173,29 @@ async fn dial(simulator: Simulator) -> (TcpStream, tokio::task::JoinHandle<Resul
     (peer, dialing)
 }
 
-
 fn stats(mean_ms: f64) -> DurationStats {
-    DurationStats { samples: 10, mean_ms, stddev_ms: 0.0, min_ms: mean_ms, max_ms: mean_ms }
+    DurationStats {
+        samples: 10,
+        mean_ms,
+        stddev_ms: 0.0,
+        min_ms: mean_ms,
+        max_ms: mean_ms,
+    }
 }
 
 fn model(heartbeat_ms: f64, ack_ms: f64) -> TimingModel {
     TimingModel {
         types: vec![
-            TypeTiming { message: "heartbeat".to_owned(), interval: Some(stats(heartbeat_ms)), response_time: None },
-            TypeTiming { message: "ack-response".to_owned(), interval: None, response_time: Some(stats(ack_ms)) },
+            TypeTiming {
+                message: "heartbeat".to_owned(),
+                interval: Some(stats(heartbeat_ms)),
+                response_time: None,
+            },
+            TypeTiming {
+                message: "ack-response".to_owned(),
+                interval: None,
+                response_time: Some(stats(ack_ms)),
+            },
         ],
         idle_timeout: None,
         reconnect_delay: None,
@@ -200,7 +213,11 @@ fn recording() -> Recording {
 }
 
 fn options(timing: TimingMode, seed: Option<u64>) -> Options {
-    Options { timing, seed, ..Options::default() }
+    Options {
+        timing,
+        seed,
+        ..Options::default()
+    }
 }
 
 #[tokio::test]
@@ -221,7 +238,10 @@ async fn a_periodic_message_goes_out_at_the_measured_rhythm() {
     // O primeiro pode sair já (recorded no início da conversa); os seguintes a cada ~100 ms.
     for pair in arrivals.windows(2).skip(1) {
         let gap = pair[1] - pair[0];
-        assert!(gap >= Duration::from_millis(80) && gap <= Duration::from_millis(250), "{gap:?}");
+        assert!(
+            gap >= Duration::from_millis(80) && gap <= Duration::from_millis(250),
+            "{gap:?}"
+        );
     }
     assert!(arrivals[3] >= Duration::from_millis(180), "{arrivals:?}");
 }
@@ -264,7 +284,10 @@ async fn seed_entry(seed: Option<u64>) -> String {
     drop(peer);
     timeout(WAIT, dialing).await.unwrap().unwrap().unwrap();
     let entries = log.entries();
-    let entry = entries.iter().find(|entry| entry["event"] == "seed").expect("seed entry");
+    let entry = entries
+        .iter()
+        .find(|entry| entry["event"] == "seed")
+        .expect("seed entry");
     entry["detail"].as_str().unwrap().to_owned()
 }
 
@@ -282,7 +305,11 @@ async fn the_seed_is_logged_and_repeats_the_run() {
 async fn a_scripted_event_injects_a_message_with_the_replaced_field() {
     let plan = Plan::build(spec(model(100.0, 0.0)), &recording()).unwrap();
     let (simulator, log) = simulator(plan, options(TimingMode::Recorded, Some(1)));
-    let script = EventScript::parse("[[events]]\nat = \"150ms\"\nmessage = \"heartbeat\"\nfields = { value = 9 }\n", false).unwrap();
+    let script = EventScript::parse(
+        "[[events]]\nat = \"150ms\"\nmessage = \"heartbeat\"\nfields = { value = 9 }\n",
+        false,
+    )
+    .unwrap();
     let simulator = simulator.with_events(&script).unwrap();
     let (mut peer, dialing) = dial(simulator).await;
 
@@ -290,7 +317,11 @@ async fn a_scripted_event_injects_a_message_with_the_replaced_field() {
     assert_eq!(read_exactly(&mut peer, HEARTBEAT.len()).await, [0x91, 0x09]);
     drop(peer);
     timeout(WAIT, dialing).await.unwrap().unwrap().unwrap();
-    assert!(log.entries().iter().any(|entry| entry["detail"].as_str().is_some_and(|d| d.contains("scripted event"))));
+    assert!(
+        log.entries()
+            .iter()
+            .any(|entry| entry["detail"].as_str().is_some_and(|d| d.contains("scripted event")))
+    );
 }
 
 #[tokio::test]

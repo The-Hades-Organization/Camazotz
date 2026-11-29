@@ -328,7 +328,8 @@ impl Simulator {
             idle_until = Instant::now() + idle;
             if read == 0 {
                 if !buffer.is_empty() {
-                    self.handle_stream_message(session, state, runtime, stream, &buffer).await?;
+                    self.handle_stream_message(session, state, runtime, stream, &buffer)
+                        .await?;
                 }
                 return Ok(());
             }
@@ -340,7 +341,8 @@ impl Simulator {
                     Frame::Unrecognized => buffer.len(),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
-                self.handle_stream_message(session, state, runtime, stream, &message).await?;
+                self.handle_stream_message(session, state, runtime, stream, &message)
+                    .await?;
             }
             if buffer.len() > self.options.max_message_bytes {
                 return Err(SimError::MessageTooLarge {

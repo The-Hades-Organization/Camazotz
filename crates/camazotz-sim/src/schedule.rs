@@ -165,7 +165,10 @@ impl Runtime {
         if !self.mode.follows_recording() {
             return Duration::ZERO;
         }
-        let Some(stats) = plan.kind_of(&response.type_id).and_then(|kind| plan.timing().response.get(&kind)) else {
+        let Some(stats) = plan
+            .kind_of(&response.type_id)
+            .and_then(|kind| plan.timing().response.get(&kind))
+        else {
             return Duration::ZERO;
         };
         self.mode.apply(sample(stats, &mut self.rng))

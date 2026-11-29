@@ -72,7 +72,12 @@ pub fn infer_timing(types: &TypeAnalysis, times_ns: &[Option<u64>], closes: &[Se
             span.1 = span.1.max(at);
         }
     }
-    let close_of = |session: SessionId| closes.iter().find(|close| close.session == session).map(|close| close.at_ns);
+    let close_of = |session: SessionId| {
+        closes
+            .iter()
+            .find(|close| close.session == session)
+            .map(|close| close.at_ns)
+    };
     let silences: Vec<f64> = spans
         .iter()
         .filter_map(|(session, (_, last))| ms_between(*last, close_of(*session)?))

@@ -79,7 +79,11 @@ fn given_timed_messages_then_the_periodic_type_gets_its_interval_and_responses_t
     assert!(interval.stddev_ms < 1.0, "{interval:?}");
     assert_eq!(interval.samples, BEATS as u32 - 1);
 
-    let response = timing.types.iter().find_map(|t| t.response_time).expect("tempo de resposta");
+    let response = timing
+        .types
+        .iter()
+        .find_map(|t| t.response_time)
+        .expect("tempo de resposta");
     assert!((response.mean_ms - 30.0).abs() < 1.0, "{response:?}");
 }
 

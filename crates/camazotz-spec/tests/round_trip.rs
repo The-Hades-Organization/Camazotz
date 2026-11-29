@@ -408,7 +408,11 @@ fn given_a_timing_model_when_round_tripped_then_it_is_identical_and_unknown_type
     let mut spec = sample();
     let id = spec.messages[0].id.clone();
     spec.timing = Some(TimingModel {
-        types: vec![TypeTiming { message: id, interval: Some(stats), response_time: None }],
+        types: vec![TypeTiming {
+            message: id,
+            interval: Some(stats),
+            response_time: None,
+        }],
         idle_timeout: None,
         reconnect_delay: Some(stats),
     });

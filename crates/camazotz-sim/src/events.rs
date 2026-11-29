@@ -120,11 +120,17 @@ pub(crate) fn prepare(script: &EventScript, plan: &Plan) -> Result<Vec<PreparedE
             .ok_or_else(|| bad(index, format!("unknown message type `{}`", step.message)))?;
         let message = &spec.messages[kind];
         if message.direction != Direction::DeviceToClient {
-            return Err(bad(index, format!("`{}` is not a device-to-client message", step.message)));
+            return Err(bad(
+                index,
+                format!("`{}` is not a device-to-client message", step.message),
+            ));
         }
-        let sample = plan
-            .sample_of(kind)
-            .ok_or_else(|| bad(index, format!("no recorded message of type `{}` to start from", step.message)))?;
+        let sample = plan.sample_of(kind).ok_or_else(|| {
+            bad(
+                index,
+                format!("no recorded message of type `{}` to start from", step.message),
+            )
+        })?;
         let layout = message
             .resolved(sample)
             .ok_or_else(|| bad(index, "the recorded message does not fit the type layout"))?;
@@ -142,7 +148,10 @@ pub(crate) fn prepare(script: &EventScript, plan: &Plan) -> Result<Vec<PreparedE
                 FieldValue::Number(number) => {
                     let fits = field.width >= 8 || *number < 1u64 << (8 * field.width);
                     if !fits {
-                        return Err(bad(index, format!("field `{name}` does not hold {number} in {} bytes", field.width)));
+                        return Err(bad(
+                            index,
+                            format!("field `{name}` does not hold {number} in {} bytes", field.width),
+                        ));
                     }
                     encode_value(*number, field.width, field.endianness)
                 }
@@ -150,7 +159,11 @@ pub(crate) fn prepare(script: &EventScript, plan: &Plan) -> Result<Vec<PreparedE
                     if text.len() != field.width {
                         return Err(bad(
                             index,
-                            format!("field `{name}` is {} bytes wide, the text has {}", field.width, text.len()),
+                            format!(
+                                "field `{name}` is {} bytes wide, the text has {}",
+                                field.width,
+                                text.len()
+                            ),
                         ));
                     }
                     text.clone().into_bytes()
@@ -179,7 +192,9 @@ pub(crate) fn prepare(script: &EventScript, plan: &Plan) -> Result<Vec<PreparedE
                     .iter()
                     .find(|node| &node.path == path)
                     .ok_or_else(|| bad(index, format!("unknown JSON path `{path}`")))?;
-                let text = serde_json::to_string(value).map_err(|err| bad(index, err))?.into_bytes();
+                let text = serde_json::to_string(value)
+                    .map_err(|err| bad(index, err))?
+                    .into_bytes();
                 let range = scan.start + node.span.start..scan.start + node.span.end;
                 delta += isize::try_from(text.len()).unwrap_or(0) - isize::try_from(range.len()).unwrap_or(0);
                 edits.push((range, text));
