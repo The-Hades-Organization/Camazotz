@@ -17,6 +17,14 @@ pub use pcap_decode::Transport;
 pub use pcap_filter::Filter;
 pub use stream::{Content, DEFAULT_MAX_BUFFERED_BYTES, Message, Messages, Options, SessionId, SessionInfo, Stats};
 
+mod relay;
+
+pub use relay::recording;
+pub use relay::{
+    Clock, MAX_PAYLOAD, Record, RecordingError, RecordingReader, RecordingWriter, Relay, RelayConfig, RelayError,
+    RelayReport, system_clock,
+};
+
 /// Direção de uma mensagem em relação ao dispositivo observado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

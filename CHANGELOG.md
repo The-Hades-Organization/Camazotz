@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `relay` in `camazotz-capture`: TCP proxy between the legitimate client and the device for both device roles, recording every block of bytes with session, UTC timestamp and direction in a documented binary format and forwarding it unaltered.
 - `camazotz-capture` reads `pcap` and `pcapng` (memory-mapped, lazy iterators), filters by IP, port and transport protocol, reassembles TCP streams (order, retransmission, flagged holes) and groups UDP sessions, labelling each message with timestamp, session and direction.
 - Specification model in `camazotz-spec`: message types, fields with semantic class, confidence and evidence, per-response fidelity record, JSON with a schema version. Format in `docs/spec-format.md`.
 - Public corpus under `corpus/`: synthetic DNS, MQTT and Modbus/TCP captures with per-message ground truth and a generator that runs offline.
