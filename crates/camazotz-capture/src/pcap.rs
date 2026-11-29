@@ -59,6 +59,17 @@ impl LinkType {
     const LINUX_SLL: u32 = 113;
     const LINUX_SLL2: u32 = 276;
 
+    /// Código LINKTYPE do formato, o inverso de `from_code`.
+    pub(crate) fn code(self) -> u32 {
+        match self {
+            Self::Ethernet => Self::ETHERNET,
+            Self::RawIp => Self::RAW_IP,
+            Self::LinuxSll => Self::LINUX_SLL,
+            Self::LinuxSll2 => Self::LINUX_SLL2,
+            Self::Other(code) => code,
+        }
+    }
+
     pub(crate) fn from_code(code: u32) -> Self {
         match code {
             Self::ETHERNET => Self::Ethernet,

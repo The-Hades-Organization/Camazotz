@@ -8,6 +8,7 @@ use crate::fidelity::FidelityLevel;
 use crate::field::FieldRule;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
+use crate::sensitive::SensitiveMark;
 use crate::states::StateMachine;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
@@ -26,6 +27,9 @@ pub struct Spec {
     /// Corpos estruturados dos tipos (hoje JSON por caminho); ausente quando nenhum tipo traz corpo estruturado.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<MessageBody>,
+    /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive: Vec<SensitiveMark>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -44,6 +48,7 @@ impl Spec {
             messages: Vec::new(),
             states: None,
             bodies: Vec::new(),
+            sensitive: Vec::new(),
         }
     }
 
@@ -88,6 +93,19 @@ impl Spec {
             states.validate(&self.messages)?;
         }
         validate_bodies(&self.bodies, &self.messages)?;
+        for mark in &self.sensitive {
+            let known = self
+                .messages
+                .iter()
+                .find(|message| message.id == mark.message)
+                .is_some_and(|message| message.fields.iter().any(|field| field.name == mark.field));
+            if !known {
+                return Err(invalid(format!(
+                    "sensitive mark names `{}.{}`, which is not a field of the specification",
+                    mark.message, mark.field
+                )));
+            }
+        }
         Ok(())
     }
 }

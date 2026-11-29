@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - JSON bodies as fields by path. `camazotz-infer` unions the JSON objects of each message type into a schema (path, JSON type, required or optional, value range, enumeration) and classifies each path as constant, enumeration, counter, timestamp (epoch in seconds or milliseconds, ISO 8601, `dd/mm/yyyy`, `hh:mm:ss`), volatile, echo of the paired request body or list length. The specification gains the optional top-level `bodies` (additive; documented in `docs/spec-format.md`, with the path syntax as the stable field identifier for `data-rw`). The simulator rewrites the timestamp, counter and echo paths of the recorded body in place, keeping key order and spacing, and the size field follows the new body; `emit report` gets a "JSON body" table per type. The `textrpc` time resource carries an epoch and an ISO timestamp in its response body.
+### Added
+
+- `camazotz mask` and `camazotz export --sanitize`: replace credentials, serials, MACs and IP addresses (found by rule or named in a mask file) with consistent fictitious values of the same shape and width, recomputing lengths and checksums, in captures (`pcap`/`pcapng`), relay recordings and specifications; the report lists classes and counts, never values. `infer` marks such fields in the new optional `sensitive` array of the specification, and `emit report` withholds their examples (see `docs/sanitizing.md`).
 
 ### Fixed
 

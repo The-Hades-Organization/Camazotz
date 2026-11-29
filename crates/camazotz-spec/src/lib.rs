@@ -14,6 +14,7 @@ mod hex;
 mod json_scan;
 mod message;
 mod protocol;
+mod sensitive;
 mod spec;
 mod states;
 
@@ -34,5 +35,6 @@ pub use message::{
     Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,
 };
 pub use protocol::{DeviceRole, Protocol, Transport};
+pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};

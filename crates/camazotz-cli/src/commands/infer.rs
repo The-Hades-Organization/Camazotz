@@ -64,9 +64,10 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
     let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
     let states = camazotz_infer::infer_states(&types, arrival, options);
-    let spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
+    let mut spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
+    camazotz_infer::mark_sensitive(&mut spec);
     let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 

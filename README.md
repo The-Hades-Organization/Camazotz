@@ -82,6 +82,9 @@ camazotz emit report --spec spec.json --capture capture.pcap -o report.md
 
 # Conversation state machine as a diagram (Mermaid or Graphviz DOT; `infer --states-k 1..4` tunes the merge)
 camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
+# Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
+camazotz export --sanitize -o shareable.pcap capture.pcap
+camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
 ```
 
 `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
@@ -109,6 +112,7 @@ Test targets (reference simulators, captures, results) live outside the reposito
 - [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0, v0.2.0, v0.3.0).
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
+- [docs/sanitizing.md](docs/sanitizing.md): masking sensitive values in captures and specifications.
 - [docs/targets.md](docs/targets.md): test targets, target manifest and validation routine.
 - [docs/decisions.md](docs/decisions.md): decisions taken and open questions.
 - [docs/literature.md](docs/literature.md): research and related tools.
