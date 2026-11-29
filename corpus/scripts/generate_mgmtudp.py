@@ -65,7 +65,7 @@ class Device:
 
     @staticmethod
     def _value(rng):
-        return bytes(rng.randrange(0x100) for _ in range(rng.randrange(*VALUE_SIZE)))
+        return b"v" + bytes(rng.randrange(0x100) for _ in range(rng.randrange(*VALUE_SIZE)))
 
     def next_row(self, table, row):
         later = [r for r in sorted(self.tables[table]) if r > row]

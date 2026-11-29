@@ -13,6 +13,8 @@ Response: `[request_id:4][opcode:1][status:1][value_length:2][value]`. The opcod
 - `SET` stores the value and echoes it. A later `GET` of the same row returns that value, which is the link N3 measures.
 - `GETNEXT` returns the next row index (2 bytes) followed by that row's value.
 
+Values are the byte `v` followed by random bytes (4 to 11 of them). Printable-only values make the high nibble of a value byte look like a type to the opcode detector.
+
 ## Capture
 
 Two clients with source ports 41001 and 41002 talk to the device; 202 datagrams, one UDP flow per client.
