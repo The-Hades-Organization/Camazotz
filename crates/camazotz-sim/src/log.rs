@@ -1,7 +1,7 @@
 //! Log de sessão em JSON lines: toda mensagem recebida e enviada, com horário UTC, tipo casado, nível e motivo.
 
 use std::io::{self, Write};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use camazotz_spec::{FallbackReason, FidelityLevel, ResponseFidelity};
@@ -29,6 +29,8 @@ enum Event {
 #[derive(Serialize)]
 struct Entry<'a> {
     timestamp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<usize>,
     session: u64,
     event: Event,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,6 +56,7 @@ struct Entry<'a> {
 impl Default for Entry<'_> {
     fn default() -> Self {
         Self {
+            instance: None,
             timestamp: String::new(),
             session: 0,
             event: Event::Error,
@@ -71,6 +74,12 @@ impl Default for Entry<'_> {
 
 /// Destino único dos eventos de todas as sessões. A escrita é serializada por um mutex: cada entrada é uma linha.
 pub struct SessionLog {
+    shared: Arc<Shared>,
+    /// Instância que escreve; `None` num simulador de um dispositivo só, e o campo some do log.
+    instance: Option<usize>,
+}
+
+struct Shared {
     writer: Mutex<Box<dyn Write + Send>>,
     clock: Clock,
 }
@@ -78,8 +87,19 @@ pub struct SessionLog {
 impl SessionLog {
     pub fn new(writer: Box<dyn Write + Send>, clock: Clock) -> Self {
         Self {
-            writer: Mutex::new(writer),
-            clock,
+            shared: Arc::new(Shared {
+                writer: Mutex::new(writer),
+                clock,
+            }),
+            instance: None,
+        }
+    }
+
+    /// Outra visão do mesmo destino em que cada entrada leva o número da instância (a partir de 1).
+    pub fn for_instance(&self, instance: usize) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            instance: Some(instance),
         }
     }
 
@@ -98,6 +118,7 @@ impl SessionLog {
     ) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Received,
             message_type,
@@ -163,6 +184,7 @@ impl SessionLog {
         }
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
@@ -216,6 +238,7 @@ impl SessionLog {
         let detail = format!("unknown_requests={unknown_requests} sent_unprompted={sent_unprompted}");
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Summary,
             message_type: None,
@@ -230,6 +253,7 @@ impl SessionLog {
     pub fn sent(&self, session: u64, response: &Response) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
@@ -247,6 +271,7 @@ impl SessionLog {
     pub fn error(&self, session: u64, detail: &str) -> io::Result<()> {
         self.write(Entry {
             timestamp: String::new(),
+            instance: self.instance,
             session,
             event: Event::Error,
             message_type: None,
@@ -259,10 +284,14 @@ impl SessionLog {
     }
 
     fn write(&self, mut entry: Entry<'_>) -> io::Result<()> {
-        entry.timestamp = format_utc((self.clock)());
+        entry.timestamp = format_utc((self.shared.clock)());
         let mut line = serde_json::to_string(&entry).map_err(io::Error::from)?;
         line.push('\n');
-        let mut writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut writer = self
+            .shared
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         writer.write_all(line.as_bytes())?;
         writer.flush()
     }
