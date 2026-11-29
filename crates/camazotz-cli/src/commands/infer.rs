@@ -1,0 +1,151 @@
+//! `camazotz infer`: da captura à especificação em JSON.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use camazotz_capture::{DeviceRole as CaptureRole, Transport as CaptureTransport};
+use camazotz_infer::{TypeAnalysis, class_name, detect_fields, infer_fields, infer_types};
+use camazotz_spec::{DeviceRole, MessageRole, Protocol, SemanticClass, Spec, Transport};
+use clap::Args;
+
+use crate::dataset::Dataset;
+use crate::describe;
+use crate::error::CliError;
+use crate::profile::TargetArgs;
+
+/// Nome do protocolo quando nem `--name` nem o manifesto dão um.
+const DEFAULT_PROTOCOL_NAME: &str = "unnamed";
+
+#[derive(Debug, Args)]
+pub struct InferArgs {
+    /// Capture to read (`pcap` or `pcapng`), or a relay recording.
+    pub capture: PathBuf,
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// Neutral name for the protocol in the specification (default: the manifest id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Where to write the specification (JSON).
+    #[arg(short, long, value_name = "FILE")]
+    pub output: PathBuf,
+}
+
+pub fn run(args: &InferArgs) -> Result<(), CliError> {
+    let profile = args.target.resolve(CaptureRole::Server)?;
+    let dataset = Dataset::load(&args.capture, &profile)?;
+
+    let types = infer_types(&dataset.flows, &dataset.analyses);
+    let fields = infer_fields(&dataset.flows, &dataset.analyses, &types);
+    let detections = detect_fields(&dataset.flows, &types, &fields);
+    let transport = match profile.transport.or_else(|| dataset.transport()) {
+        Some(CaptureTransport::Udp) => Transport::Udp,
+        Some(CaptureTransport::Tcp) | None => Transport::Tcp,
+    };
+    let protocol = Protocol {
+        name: args
+            .name
+            .clone()
+            .or(profile.name.clone())
+            .unwrap_or_else(|| DEFAULT_PROTOCOL_NAME.to_string()),
+        transport,
+        device_role: match dataset.role {
+            CaptureRole::Server => DeviceRole::Server,
+            CaptureRole::Client => DeviceRole::Client,
+        },
+        port: profile.port.or(dataset.service_port),
+    };
+    let spec = camazotz_infer::build_spec(protocol, &types, &fields, &detections)
+        .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
+    let json = spec.to_json().map_err(|err| CliError::failure(err.to_string()))?;
+    std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
+
+    print!("{}", summary(&spec, &dataset, &types, &args.output));
+    Ok(())
+}
+
+/// Resumo para o terminal: tipos, campos, confiança e avisos.
+fn summary(spec: &Spec, dataset: &Dataset, types: &TypeAnalysis, output: &Path) -> String {
+    let mut out = String::new();
+    let protocol = &spec.protocol;
+    let port = protocol
+        .port
+        .map_or_else(|| "unknown port".to_string(), |port| format!("port {port}"));
+    let _ = writeln!(
+        out,
+        "Specification for `{}` ({:?} {port}, device role {:?})",
+        protocol.name, protocol.transport, protocol.device_role
+    );
+    for (label, direction) in [
+        ("client to device", camazotz_capture::Direction::ToDevice),
+        ("device to client", camazotz_capture::Direction::FromDevice),
+    ] {
+        if let Some(decision) = dataset.framing(direction) {
+            let _ = writeln!(
+                out,
+                "Framing ({label}): {} (confidence {:.2})",
+                describe::framing(&decision.framing),
+                decision.confidence
+            );
+        }
+    }
+    let requests = spec.messages.iter().filter(|m| m.role == MessageRole::Request).count();
+    let _ = writeln!(
+        out,
+        "Message types: {} ({requests} requests, {} responses)",
+        spec.messages.len(),
+        spec.messages.len() - requests
+    );
+    let mut total_fields = 0;
+    let mut classified = 0;
+    let mut lowest: Option<f64> = None;
+    let mut classes: Vec<(&'static str, usize)> = Vec::new();
+    for message in &spec.messages {
+        let confidences: Vec<f64> = message.fields.iter().map(|field| field.confidence.get()).collect();
+        let mean = if confidences.is_empty() {
+            0.0
+        } else {
+            confidences.iter().sum::<f64>() / confidences.len() as f64
+        };
+        let _ = writeln!(
+            out,
+            "  {:<24} {} fields, mean confidence {mean:.2}",
+            message.id,
+            message.fields.len()
+        );
+        for field in &message.fields {
+            total_fields += 1;
+            lowest = Some(lowest.map_or(field.confidence.get(), |low| low.min(field.confidence.get())));
+            if field.semantics != SemanticClass::Unknown {
+                classified += 1;
+            }
+            let name = class_name(&field.semantics);
+            match classes.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, count)) => *count += 1,
+                None => classes.push((name, 1)),
+            }
+        }
+    }
+    let by_class: Vec<String> = classes.iter().map(|(name, count)| format!("{name} {count}")).collect();
+    let _ = writeln!(
+        out,
+        "Fields: {total_fields} ({classified} classified; {}); lowest confidence {}",
+        by_class.join(", "),
+        lowest.map_or_else(|| "n/a".to_string(), |low| format!("{low:.2}"))
+    );
+    let mut warnings: Vec<&str> = types.warnings.iter().map(String::as_str).collect();
+    for analysis in &dataset.analyses {
+        warnings.extend(analysis.warnings.iter().map(String::as_str));
+    }
+    warnings.dedup();
+    let entropy = dataset
+        .analyses
+        .iter()
+        .map(|analysis| analysis.high_entropy.len())
+        .sum::<usize>();
+    let _ = writeln!(out, "Warnings: {} ({entropy} high-entropy span(s))", warnings.len());
+    for warning in warnings {
+        let _ = writeln!(out, "  - {warning}");
+    }
+    let _ = writeln!(out, "Wrote {}", output.display());
+    out
+}

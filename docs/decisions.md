@@ -16,6 +16,7 @@
 | 2026-11-28 | Specification format: JSON (`serde_json`) | Unambiguous, easy to validate and to read from other tools |
 | 2026-11-28 | `relay`, `simulate` and `diff` run on `tokio` | Many connections, many instances (v0.2.0) and keepalive/timeout timers (N4) |
 | 2026-11-28 | `diff` compares field by field: dynamic fields are checked by their rule (a counter grows, a CRC matches) instead of being ignored | Catches a simulator that sends a wrong counter or CRC, which byte equality with dynamic fields masked would hide |
+| 2026-11-28 | Provisional: when a request matches a known type but no recorded request has that content, the simulator sends nothing and logs `unknown_request` | Does not invent a response and `diff` shows the gap; the maintainer may switch to answering with the first recorded response of the type, through an additive `FallbackReason` value |
 
 ## Open questions
 

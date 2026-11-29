@@ -1,0 +1,48 @@
+//! Definição da linha de comando e despacho dos subcomandos.
+
+use clap::{Parser, Subcommand};
+
+use crate::commands::{emit, infer, relay, simulate, validate};
+use crate::error::CliError;
+
+/// Protocol reverse engineering from traffic, and simulators from the result.
+///
+/// Exit codes: 0 success; 1 failure (unreadable or invalid input, network, output); 2 invalid usage; 3 the command ran
+/// but the result did not pass (`accept` session incomplete, or a result below `--min-percent`).
+#[derive(Debug, Parser)]
+#[command(name = "camazotz", version, about, verbatim_doc_comment)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Infer a specification from a capture.
+    Infer(infer::InferArgs),
+    /// Record a conversation between a legitimate client and a device (a recording proxy).
+    Relay(relay::RelayArgs),
+    /// Serve a specification as a simulated device, answering by replay.
+    Simulate(simulate::SimulateArgs),
+    /// Send the same requests to two targets and compare the responses field by field.
+    Diff(validate::DiffArgs),
+    /// Measure how many messages of a capture the specification explains.
+    Coverage(validate::CoverageArgs),
+    /// Run a client script against a target and check that the session completes.
+    Accept(validate::AcceptArgs),
+    /// Generate outputs from a specification.
+    #[command(subcommand)]
+    Emit(emit::EmitCommand),
+}
+
+pub async fn dispatch(command: &Command) -> Result<(), CliError> {
+    match command {
+        Command::Infer(args) => infer::run(args),
+        Command::Relay(args) => relay::run(args).await,
+        Command::Simulate(args) => simulate::run(args).await,
+        Command::Diff(args) => validate::diff(args).await,
+        Command::Coverage(args) => validate::coverage(args),
+        Command::Accept(args) => validate::accept(args).await,
+        Command::Emit(command) => emit::run(command),
+    }
+}

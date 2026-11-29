@@ -25,5 +25,8 @@ camazotz-infer.workspace = true
 camazotz-spec.workspace = true
 camazotz-sim.workspace = true
 camazotz-emit.workspace = true
+clap.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 toml.workspace = true

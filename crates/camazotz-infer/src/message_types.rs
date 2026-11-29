@@ -130,7 +130,7 @@ impl TypeAnalysis {
 }
 
 /// Faixa de bytes do campo de tamanho do enquadramento: ele explica o tamanho por construção, não é um tipo.
-fn framing_field(framing: &Framing) -> Range<usize> {
+pub(crate) fn framing_field(framing: &Framing) -> Range<usize> {
     match framing {
         Framing::LengthPrefix(prefix) => match prefix.encoding {
             LengthEncoding::Fixed { width, .. } => prefix.offset..prefix.offset + usize::from(width),

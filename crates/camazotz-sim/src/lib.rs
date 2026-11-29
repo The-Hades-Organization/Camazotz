@@ -2,4 +2,39 @@
 //! (`camazotz diff`). Cada resposta do simulador registra o nível de fidelidade que a produziu e, quando cai para
 //! replay, o motivo.
 //!
-//! Ainda sem implementação: ver `docs/roadmap.md`.
+//! Validação: [`run_diff`] compara dois alvos campo a campo, [`measure_coverage`] mede quanto da captura a
+//! especificação explica e [`run_acceptance`] confere se o script de um cliente completa a sessão.
+//!
+//! Esta versão traz o simulador por replay (N0–N1): lê a especificação e a gravação, casa cada mensagem recebida com
+//! um tipo e um pedido gravado e responde com a resposta gravada, recalculando tamanhos e contadores. Estado e
+//! tempo entram no v0.2.0.
+
+mod acceptance;
+mod coverage;
+mod diff;
+mod diff_compare;
+mod diff_link;
+mod diff_rules;
+mod dynamic;
+mod error;
+mod hex;
+mod log;
+mod matcher;
+mod plan;
+mod recording;
+mod session;
+mod wire;
+
+pub use acceptance::{AcceptanceReport, Expectation, ScriptStep, StepFailure, evaluate_script, run_acceptance};
+pub use coverage::{
+    CapturedMessage, CoverageReport, FieldViolation, TypeCoverage, UnexplainedMessage, UnexplainedReason,
+    measure_coverage,
+};
+pub use diff::{DiffConfig, DiffError, DiffReport, FieldDivergences, compare_replies, run_diff};
+pub use diff_compare::{Divergence, DivergenceKind, Warning};
+pub use diff_link::{Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
+pub use error::SimError;
+pub use log::{Clock, SessionLog, format_utc};
+pub use plan::{Frame, Plan, Reply as PlanReply, Response, SessionState};
+pub use recording::{RecordedMessage, Recording};
+pub use session::{Options, Simulator};

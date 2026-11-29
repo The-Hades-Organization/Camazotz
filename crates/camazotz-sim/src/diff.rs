@@ -1,0 +1,153 @@
+//! `diff`: envia a mesma sequência de pedidos a dois alvos e compara as respostas campo a campo segundo a
+//! especificação. Só fala com os alvos que o chamador declara em [`DiffConfig`].
+
+use std::collections::BTreeMap;
+
+use camazotz_spec::{DeviceRole, Spec};
+use serde::Serialize;
+
+use crate::diff_compare::{Comparer, Divergence, Warning};
+use crate::diff_link::{Link, LinkError, LinkOptions, Reply, Target};
+
+/// Os dois lados da comparação e como falar com eles.
+#[derive(Debug, Clone)]
+pub struct DiffConfig {
+    /// O lado de referência: o dispositivo real, ou o simulador quando a referência é o que se mede.
+    pub reference: Target,
+    pub candidate: Target,
+    pub options: LinkOptions,
+}
+
+#[derive(Debug)]
+pub enum DiffError {
+    /// Esta versão só age como cliente do alvo; dispositivo que disca para fora fica para depois.
+    UnsupportedDeviceRole,
+    Reference(LinkError),
+    Candidate(LinkError),
+    Serialize(serde_json::Error),
+}
+
+impl std::fmt::Display for DiffError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedDeviceRole => {
+                write!(
+                    f,
+                    "this command supports only devices that accept connections (server role)"
+                )
+            }
+            Self::Reference(error) => write!(f, "reference target: {error}"),
+            Self::Candidate(error) => write!(f, "candidate target: {error}"),
+            Self::Serialize(error) => write!(f, "could not serialize the report: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for DiffError {}
+
+/// Quantas vezes um campo divergiu, para ler o relatório por campo e não por pedido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FieldDivergences {
+    pub message_type: Option<String>,
+    pub field: String,
+    pub count: usize,
+}
+
+/// Resultado do `diff`, serializável em JSON.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DiffReport {
+    /// Pedidos enviados.
+    pub total: usize,
+    /// Pedidos cuja resposta é equivalente nos dois lados.
+    pub equivalent: usize,
+    /// Porcentagem de respostas equivalentes; ausente quando não houve pedido.
+    pub equivalent_percent: Option<f64>,
+    pub divergences: Vec<Divergence>,
+    pub by_field: Vec<FieldDivergences>,
+    pub warnings: Vec<Warning>,
+}
+
+impl DiffReport {
+    pub fn to_json(&self) -> Result<String, DiffError> {
+        serde_json::to_string_pretty(self).map_err(DiffError::Serialize)
+    }
+}
+
+/// Porcentagem de `part` em `total`; `None` quando não há o que medir.
+pub(crate) fn percent(part: usize, total: usize) -> Option<f64> {
+    (total > 0).then(|| part as f64 * 100.0 / total as f64)
+}
+
+pub(crate) fn reply_bytes(reply: &Reply) -> Option<&[u8]> {
+    match reply {
+        Reply::Message(bytes) => Some(bytes),
+        Reply::Silent | Reply::Closed => None,
+    }
+}
+
+/// Compara duas sequências de respostas já coletadas (uma por pedido). Pura: é o que o teste exercita sem rede.
+pub fn compare_replies(spec: &Spec, reference: &[Reply], candidate: &[Reply]) -> DiffReport {
+    let mut comparer = Comparer::new(spec);
+    let total = reference.len().max(candidate.len());
+    let mut divergences = Vec::new();
+    let mut equivalent = 0;
+    for exchange in 0..total {
+        let comparison = comparer.compare(
+            exchange,
+            reference.get(exchange).and_then(reply_bytes),
+            candidate.get(exchange).and_then(reply_bytes),
+        );
+        if comparison.divergences.is_empty() {
+            equivalent += 1;
+        }
+        divergences.extend(comparison.divergences);
+    }
+    let mut counts: BTreeMap<(Option<String>, String), usize> = BTreeMap::new();
+    for divergence in &divergences {
+        *counts
+            .entry((divergence.message_type.clone(), divergence.field.clone()))
+            .or_default() += 1;
+    }
+    let by_field = counts
+        .into_iter()
+        .map(|((message_type, field), count)| FieldDivergences {
+            message_type,
+            field,
+            count,
+        })
+        .collect();
+    DiffReport {
+        total,
+        equivalent,
+        equivalent_percent: percent(equivalent, total),
+        divergences,
+        by_field,
+        warnings: comparer.into_warnings(),
+    }
+}
+
+async fn collect_replies(mut link: Link, requests: &[Vec<u8>]) -> Vec<Reply> {
+    let mut replies = Vec::with_capacity(requests.len());
+    for request in requests {
+        replies.push(link.exchange(request).await);
+    }
+    replies
+}
+
+/// Envia `requests`, na ordem, aos dois alvos ao mesmo tempo (uma conexão por alvo) e compara as respostas.
+pub async fn run_diff(spec: &Spec, requests: &[Vec<u8>], config: &DiffConfig) -> Result<DiffReport, DiffError> {
+    if spec.protocol.device_role != DeviceRole::Server {
+        return Err(DiffError::UnsupportedDeviceRole);
+    }
+    let (reference, candidate) = tokio::join!(
+        Link::connect(config.reference, config.options.clone()),
+        Link::connect(config.candidate, config.options.clone()),
+    );
+    let reference = reference.map_err(DiffError::Reference)?;
+    let candidate = candidate.map_err(DiffError::Candidate)?;
+    let (reference, candidate) = tokio::join!(
+        collect_replies(reference, requests),
+        collect_replies(candidate, requests),
+    );
+    Ok(compare_replies(spec, &reference, &candidate))
+}
