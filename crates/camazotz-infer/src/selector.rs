@@ -29,6 +29,9 @@ const MIN_PURITY: f64 = 0.9;
 /// Teto da assinatura mais comum no tipo inteiro: acima disso a resposta quase não varia e não há o que selecionar.
 const MAX_BASELINE: f64 = 0.8;
 
+/// Tamanho mínimo de um valor da resposta para valer como cópia de um campo do pedido (1 byte coincide à toa).
+const MIN_COPY_LEN: usize = 2;
+
 /// Teto de trocas examinadas por tipo (a captura vem de fora).
 const MAX_EXCHANGES: usize = 20_000;
 
@@ -135,7 +138,11 @@ impl<'a> Group<'a> {
                 ) else {
                     continue;
                 };
-                replies.push((*request_index, bytes, signature_parts(response, response_body, reply)));
+                replies.push((
+                    *request_index,
+                    bytes,
+                    signature_parts(response, response_body, reply, &request_values(group.request, bytes)),
+                ));
             }
             let noisy = noisy_parts(&replies);
             for (request, bytes, parts) in replies {
@@ -336,7 +343,12 @@ fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, index: usize) -> O
 /// As partes da assinatura da resposta, por posição de campo: os bytes dos campos que não mudam sozinhos e, do corpo
 /// JSON, só a forma (caminho e tipo). Leituras repetidas de um recurso variam o valor e mantêm a forma. Campo derivado
 /// por regra (eco do pedido, tamanho, soma) não descreve o recurso: varia com o pedido ou com a mensagem.
-fn signature_parts(response: &MessageType, body: Option<&MessageBody>, bytes: &[u8]) -> Vec<(usize, Vec<u8>)> {
+fn signature_parts(
+    response: &MessageType,
+    body: Option<&MessageBody>,
+    bytes: &[u8],
+    request_values: &[Vec<u8>],
+) -> Vec<(usize, Vec<u8>)> {
     let mut parts = Vec::new();
     for (position, field) in response.fields.iter().enumerate() {
         let echoed = matches!(field.semantics, SemanticClass::Echo) || field.rule.is_some();
@@ -350,10 +362,23 @@ fn signature_parts(response: &MessageType, body: Option<&MessageBody>, bytes: &[
         if body.is_some_and(|body| body.field == position) {
             parts.push((position, json_shape(bytes.get(span.start..).unwrap_or_default())));
         } else {
-            parts.push((position, bytes.get(span).unwrap_or_default().to_vec()));
+            let value = bytes.get(span).unwrap_or_default().to_vec();
+            // Valor igual a um campo do pedido é cópia dele (eco ainda sem regra): não descreve o recurso.
+            if value.len() >= MIN_COPY_LEN && request_values.contains(&value) {
+                continue;
+            }
+            parts.push((position, value));
         }
     }
     parts
+}
+
+/// Os valores dos campos do pedido, para reconhecer na resposta o que foi copiado dele.
+fn request_values(request: &MessageType, bytes: &[u8]) -> Vec<Vec<u8>> {
+    (0..request.fields.len())
+        .filter_map(|position| request.field_span(bytes, position))
+        .filter_map(|span| bytes.get(span).map(<[u8]>::to_vec))
+        .collect()
 }
 
 /// Posições de campo que quase nunca repetem valor entre as respostas (horário em texto, identificador de sessão): um
@@ -490,5 +515,20 @@ mod tests {
         let values = values(&["a", "b", "a", "b"]);
         let exchanges = exchanges(&["A", "B", "A", "B"]);
         assert!(evaluate(&values, &exchanges).is_none());
+    }
+
+    #[test]
+    fn given_a_field_that_changes_on_every_reply_when_looking_for_noise_then_it_is_marked() {
+        let reply = |clock: u8, kind: u8| -> (usize, &'static [u8], Vec<(usize, Vec<u8>)>) {
+            (0, &[], vec![(0, vec![clock]), (1, vec![kind])])
+        };
+        let replies: Vec<_> = (0..8).map(|at| reply(at, at % 2)).collect();
+        assert_eq!(noisy_parts(&replies), BTreeSet::from([0]));
+    }
+
+    #[test]
+    fn given_too_few_replies_when_looking_for_noise_then_nothing_is_marked() {
+        let replies = vec![(0, &[][..], vec![(0, vec![1])]), (1, &[][..], vec![(0, vec![2])])];
+        assert!(noisy_parts(&replies).is_empty());
     }
 }

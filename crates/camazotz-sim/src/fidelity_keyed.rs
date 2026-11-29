@@ -68,8 +68,8 @@ pub(crate) fn measure_request_keyed(
         };
         let simulated = reply.response.as_ref().map(|response| response.bytes.as_slice());
         let comparison = comparer.compare(index, Some(&exchange.request), Some(recorded), simulated);
-        let right = simulated == Some(recorded)
-            || (simulated.is_some() && only_counter_bodies(spec, &comparison.divergences));
+        let right =
+            simulated == Some(recorded) || (simulated.is_some() && only_counter_bodies(spec, &comparison.divergences));
         let name = reply.request_type.unwrap_or_else(|| UNMATCHED_TYPE.to_string());
         let (applicable, passed) = by_type.entry(name).or_default();
         *applicable += 1;
@@ -140,7 +140,11 @@ fn equal_without(left: &[u8], right: &[u8], paths: &[&str]) -> bool {
 }
 
 fn remove_path(value: &mut serde_json::Value, path: &str) {
-    let mut keys: Vec<&str> = path.trim_start_matches('$').split('.').filter(|key| !key.is_empty()).collect();
+    let mut keys: Vec<&str> = path
+        .trim_start_matches('$')
+        .split('.')
+        .filter(|key| !key.is_empty())
+        .collect();
     let Some(last) = keys.pop() else { return };
     let mut node = value;
     for key in keys {
@@ -333,5 +337,26 @@ mod tests {
     #[test]
     fn given_two_exchanges_when_shuffling_then_they_always_swap() {
         assert_eq!(shuffled_order(2, 123), vec![1, 0]);
+    }
+
+    #[test]
+    fn given_bodies_that_differ_only_in_a_counter_when_comparing_then_they_are_equal() {
+        let left = br#"{"state":"busy","uptime":1024}"#;
+        let right = br#"{"state":"busy","uptime":1041}"#;
+        assert!(equal_without(left, right, &["$.uptime"]));
+    }
+
+    #[test]
+    fn given_bodies_that_differ_in_another_path_when_comparing_then_they_are_different() {
+        let left = br#"{"state":"busy","uptime":1024}"#;
+        let right = br#"{"state":"idle","uptime":1024}"#;
+        assert!(!equal_without(left, right, &["$.uptime"]));
+    }
+
+    #[test]
+    fn given_hex_text_when_decoding_then_the_bytes_come_back_and_bad_text_is_refused() {
+        assert_eq!(from_hex("7b7d"), Some(b"{}".to_vec()));
+        assert_eq!(from_hex("7b7"), None);
+        assert_eq!(from_hex("zz"), None);
     }
 }
