@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use camazotz_spec::{
-    Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType, Opcode, SemanticClass, Spec,
-    StringEncoding, Transport,
+    Direction, Endianness, FallbackReason, FidelityLevel, Field, MessageRole, MessageType, Opcode, SemanticClass,
+    SensitiveKind, Spec, StringEncoding, Transport,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
