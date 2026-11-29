@@ -9,6 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+camazotz-spec.workspace = true
+regex.workspace = true
 tokio.workspace = true
 memmap2.workspace = true
 

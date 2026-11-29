@@ -5,6 +5,10 @@
 //! `Capture::messages` entrega mensagens com instante, sessão e [`Direction`]. O `relay` ainda não existe: ver
 //! `docs/roadmap.md` (v0.1.0, área Captura).
 
+mod mask;
+mod mask_detect;
+mod mask_json;
+mod mask_rules;
 mod pcap;
 mod pcap_decode;
 mod pcap_filter;
@@ -12,6 +16,9 @@ mod pcapng;
 mod stream;
 mod stream_tcp;
 
+pub use mask::{KindCount, MIN_LITERAL_LEN, MaskReport, Masker, SensitiveKind, random_seed};
+pub use mask_json::{JsonPath, JsonPathError};
+pub use mask_rules::{FieldRef, MaskRules, MaskRulesError};
 pub use pcap::{Capture, CaptureError, LinkType, Packet, Packets, Timestamp};
 pub use pcap_decode::Transport;
 pub use pcap_filter::Filter;

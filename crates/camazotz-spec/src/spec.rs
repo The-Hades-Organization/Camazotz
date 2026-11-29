@@ -7,6 +7,7 @@ use crate::fidelity::FidelityLevel;
 use crate::field::FieldRule;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::protocol::Protocol;
+use crate::sensitive::SensitiveMark;
 
 /// Versão do esquema do arquivo. Mudança incompatível sobe o número; acrescentar campo opcional ou variante não sobe.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -18,6 +19,9 @@ pub struct Spec {
     pub schema_version: u32,
     pub protocol: Protocol,
     pub messages: Vec<MessageType>,
+    /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive: Vec<SensitiveMark>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -34,6 +38,7 @@ impl Spec {
             schema_version: SCHEMA_VERSION,
             protocol,
             messages: Vec::new(),
+            sensitive: Vec::new(),
         }
     }
 
@@ -73,6 +78,19 @@ impl Spec {
         }
         for message in &self.messages {
             validate_message(message, &ids, &self.messages)?;
+        }
+        for mark in &self.sensitive {
+            let known = self
+                .messages
+                .iter()
+                .find(|message| message.id == mark.message)
+                .is_some_and(|message| message.fields.iter().any(|field| field.name == mark.field));
+            if !known {
+                return Err(invalid(format!(
+                    "sensitive mark names `{}.{}`, which is not a field of the specification",
+                    mark.message, mark.field
+                )));
+            }
         }
         Ok(())
     }

@@ -30,6 +30,7 @@ clap = { version = "4", features = ["derive"] }
 
 tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
 memmap2 = "0.9"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
