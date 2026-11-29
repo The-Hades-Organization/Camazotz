@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Nested structures: the optional `structures` section of the specification describes a field made of tag-length-value blocks (tags of 1, 2 or 4 bytes or base 128; lengths fixed or in the short/long form) or of a count-prefixed table of fixed-width records, by node path and class. `infer` detects both, the message type of a single-block message no longer comes from its length byte, `emit report` prints the block tree, `view` and `review` colour tag and length bytes as `size` and each leaf by its class, and the simulator rebuilds the field with every enclosing length re-encoded, so an echoed id of a width never recorded gets a well-formed response. New corpus protocol `nesttlv` (generator `corpus/scripts/generate_nesttlv.py`). Limits: a records table is replayed as recorded and a data link to a TLV path is not applied yet. See `docs/spec-format.md`.
+
 ## [0.2.2] - 2026-11-29
 
 ### Added
