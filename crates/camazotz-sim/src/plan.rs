@@ -1,0 +1,395 @@
+//! Plano de resposta: a especificação mais a gravação, reduzidos ao que o simulador precisa para responder.
+//!
+//! O plano só vale se reproduzir as próprias gravações (`docs/fidelity.md`). Ao carregar, ele repete a conversa
+//! gravada contra si mesmo; o tipo de resposta que não sai idêntico perde os campos dinâmicos e passa a ser repetido
+//! como gravado, com o motivo `plan_did_not_reproduce`.
+
+use std::collections::BTreeSet;
+
+use camazotz_spec::{Direction, FallbackReason, FidelityLevel, MessageRole, ResponseFidelity, Spec};
+
+use crate::dynamic::{Rule, apply_rules, derive_rules, dynamic_places, equal_outside};
+use crate::error::SimError;
+use crate::matcher::{classify, signature_len};
+use crate::recording::Recording;
+use crate::wire::Place;
+
+/// Como o tipo se enquadra em um fluxo de bytes (TCP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameRule {
+    /// Um campo de tamanho diz quanto falta: total = valor + `delta`.
+    SizePrefixed { place: Place, delta: i64 },
+    /// Todas as mensagens gravadas do tipo têm o mesmo tamanho.
+    Fixed(usize),
+    /// Sem regra: o que chegou até agora é uma mensagem só.
+    Unframed,
+}
+
+/// O que o simulador faz com as respostas de um tipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Aplica as regras dos campos dinâmicos.
+    Dynamic,
+    /// Repete como gravado, com o motivo quando há.
+    Verbatim(Option<FallbackReason>),
+}
+
+#[derive(Debug, Clone)]
+struct TypePlan {
+    rules: Vec<Rule>,
+    /// Campos que variam de um pedido para outro e não contam ao casar com o pedido gravado.
+    request_places: Vec<Place>,
+    frame: FrameRule,
+    mode: Mode,
+}
+
+/// Um pedido gravado e a resposta que o dispositivo deu.
+#[derive(Debug, Clone)]
+struct Exchange {
+    request_type: usize,
+    request: Vec<u8>,
+    response_type: usize,
+    response: Vec<u8>,
+}
+
+/// Mensagem que o dispositivo manda sozinho ao abrir a sessão, antes de qualquer pedido.
+#[derive(Debug, Clone)]
+struct Greeting {
+    message_type: usize,
+    bytes: Vec<u8>,
+}
+
+/// Resultado de procurar o fim de uma mensagem no início de um buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    /// Faltam bytes para saber ou para completar a mensagem.
+    Incomplete,
+    /// A mensagem ocupa os primeiros `n` bytes (sempre `n > 0`).
+    Complete(usize),
+    /// Nenhum tipo conhecido reconhece o início do buffer.
+    Unrecognized,
+}
+
+/// Uma resposta pronta para enviar, com o nível que a produziu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub type_id: String,
+    pub bytes: Vec<u8>,
+    pub fidelity: ResponseFidelity,
+}
+
+/// O que o simulador decidiu para uma mensagem recebida.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// Tipo de pedido casado, quando houve.
+    pub request_type: Option<String>,
+    /// `None` quando não há resposta gravada para o pedido: o simulador não inventa uma, e o log registra
+    /// `unknown_request`.
+    pub response: Option<Response>,
+}
+
+/// Estado de uma sessão: quantas mensagens de cada tipo já saíram, para os contadores.
+#[derive(Debug, Clone)]
+pub struct SessionState {
+    emitted: Vec<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Plan {
+    spec: Spec,
+    types: Vec<TypePlan>,
+    exchanges: Vec<Exchange>,
+    greetings: Vec<Greeting>,
+}
+
+impl Plan {
+    /// Monta e confere o plano. Falha quando a especificação não valida ou a gravação não tem o que repetir.
+    pub fn build(spec: Spec, recording: &Recording) -> Result<Self, SimError> {
+        spec.validate()?;
+        let classified: Vec<Option<usize>> = recording
+            .messages()
+            .iter()
+            .map(|message| classify(&spec.messages, message.direction, &message.bytes))
+            .collect();
+
+        let mut samples: Vec<Vec<&[u8]>> = vec![Vec::new(); spec.messages.len()];
+        for (message, kind) in recording.messages().iter().zip(&classified) {
+            if let Some(index) = kind {
+                samples[*index].push(&message.bytes);
+            }
+        }
+
+        let types: Vec<TypePlan> = spec
+            .messages
+            .iter()
+            .zip(&samples)
+            .map(|(message, samples)| {
+                let rules = derive_rules(message, samples);
+                let frame = derive_frame(&rules, samples);
+                let mode = match message.fidelity {
+                    Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
+                        Mode::Verbatim(fidelity.fallback_reason)
+                    }
+                    _ => Mode::Dynamic,
+                };
+                TypePlan {
+                    rules,
+                    request_places: dynamic_places(message),
+                    frame,
+                    mode,
+                }
+            })
+            .collect();
+
+        let (exchanges, greetings) = pair_up(&spec, recording, &classified);
+        if exchanges.is_empty() && greetings.is_empty() {
+            return Err(SimError::NothingToReplay);
+        }
+        let mut plan = Self {
+            spec,
+            types,
+            exchanges,
+            greetings,
+        };
+        plan.check_framing();
+        plan.check_reproduction();
+        Ok(plan)
+    }
+
+    /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
+    pub fn unreproduced_types(&self) -> Vec<&str> {
+        self.types
+            .iter()
+            .zip(&self.spec.messages)
+            .filter(|(plan, _)| plan.mode == Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce)))
+            .map(|(_, message)| message.id.as_str())
+            .collect()
+    }
+
+    pub fn spec(&self) -> &Spec {
+        &self.spec
+    }
+
+    pub fn new_session(&self) -> SessionState {
+        SessionState {
+            emitted: vec![0; self.types.len()],
+        }
+    }
+
+    /// Mensagens que o dispositivo manda ao abrir a sessão, na ordem gravada.
+    pub fn opening(&self, state: &mut SessionState) -> Vec<Response> {
+        self.greetings
+            .iter()
+            .map(|greeting| self.render(state, greeting.message_type, &greeting.bytes))
+            .collect()
+    }
+
+    /// Casa a mensagem recebida com um tipo e um pedido gravado e produz a resposta gravada correspondente.
+    pub fn respond(&self, state: &mut SessionState, request: &[u8]) -> Reply {
+        let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
+            .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
+        let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        let exchange = kind.and_then(|index| self.find_exchange(index, request));
+        Reply {
+            request_type,
+            response: exchange.map(|exchange| self.render(state, exchange.response_type, &exchange.response)),
+        }
+    }
+
+    /// Procura o fim da próxima mensagem de pedido no início de `buffer`.
+    pub fn next_frame(&self, buffer: &[u8]) -> Frame {
+        self.frame_of(buffer).1
+    }
+
+    fn find_exchange(&self, kind: usize, request: &[u8]) -> Option<&Exchange> {
+        self.exchanges
+            .iter()
+            .find(|exchange| exchange.request == request)
+            .or_else(|| {
+                let places = &self.types[kind].request_places;
+                self.exchanges
+                    .iter()
+                    .find(|exchange| exchange.request_type == kind && equal_outside(places, &exchange.request, request))
+            })
+    }
+
+    fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8]) -> Response {
+        let emitted = state.emitted[kind];
+        state.emitted[kind] = emitted.saturating_add(1);
+        let plan = &self.types[kind];
+        let verbatim = |fidelity| (recorded.to_vec(), fidelity);
+        let (bytes, fidelity) = match plan.mode {
+            Mode::Verbatim(reason) => {
+                verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
+            }
+            Mode::Dynamic if plan.rules.is_empty() => verbatim(ResponseFidelity::at(FidelityLevel::Replay)),
+            Mode::Dynamic => {
+                let mut bytes = recorded.to_vec();
+                match apply_rules(&plan.rules, &mut bytes, emitted) {
+                    Ok(()) => (bytes, ResponseFidelity::at(FidelityLevel::DynamicFields)),
+                    Err(_) => verbatim(ResponseFidelity::fallback(FallbackReason::PlanDidNotReproduce)),
+                }
+            }
+        };
+        Response {
+            type_id: self.spec.messages[kind].id.clone(),
+            bytes,
+            fidelity,
+        }
+    }
+
+    /// Tipo casado e enquadramento do início do buffer.
+    fn frame_of(&self, buffer: &[u8]) -> (Option<usize>, Frame) {
+        if buffer.is_empty() {
+            return (None, Frame::Incomplete);
+        }
+        let matched = classify(&self.spec.messages, Direction::ClientToDevice, buffer)
+            .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
+        if let Some(kind) = matched {
+            return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
+        }
+        // Ainda podem vir bytes que completem a assinatura de algum tipo de pedido.
+        let longest = self
+            .spec
+            .messages
+            .iter()
+            .filter(|message| message.direction == Direction::ClientToDevice && message.role == MessageRole::Request)
+            .map(signature_len)
+            .max()
+            .unwrap_or(0);
+        let frame = if buffer.len() < longest {
+            Frame::Incomplete
+        } else {
+            Frame::Unrecognized
+        };
+        (None, frame)
+    }
+
+    fn frame_by_rule(&self, rule: FrameRule, buffer: &[u8]) -> Frame {
+        match rule {
+            FrameRule::Unframed => Frame::Complete(buffer.len()),
+            FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
+            FrameRule::Fixed(_) => Frame::Incomplete,
+            FrameRule::SizePrefixed { place, delta } => {
+                let Some(value) = place.read(buffer) else {
+                    return if place.end().is_some_and(|end| buffer.len() < end) {
+                        Frame::Incomplete
+                    } else {
+                        Frame::Unrecognized
+                    };
+                };
+                let total = i64::try_from(value)
+                    .ok()
+                    .and_then(|value| value.checked_add(delta))
+                    .and_then(|total| usize::try_from(total).ok());
+                match total {
+                    Some(total) if total > 0 && place.end().is_some_and(|end| total >= end) => {
+                        if buffer.len() >= total {
+                            Frame::Complete(total)
+                        } else {
+                            Frame::Incomplete
+                        }
+                    }
+                    _ => Frame::Unrecognized,
+                }
+            }
+        }
+    }
+
+    /// Tipo cujo enquadramento não devolve cada pedido gravado inteiro cai para "sem regra".
+    fn check_framing(&mut self) {
+        let broken: BTreeSet<usize> = self
+            .exchanges
+            .iter()
+            .filter(|exchange| {
+                self.frame_of(&exchange.request)
+                    != (Some(exchange.request_type), Frame::Complete(exchange.request.len()))
+            })
+            .map(|exchange| exchange.request_type)
+            .collect();
+        for kind in broken {
+            self.types[kind].frame = FrameRule::Unframed;
+        }
+    }
+
+    /// Repete a conversa gravada contra o plano e rebaixa a replay o tipo de resposta que sai diferente.
+    fn check_reproduction(&mut self) {
+        let mut state = self.new_session();
+        let mut failing = BTreeSet::new();
+        for greeting in &self.greetings {
+            if self.render(&mut state, greeting.message_type, &greeting.bytes).bytes != greeting.bytes {
+                failing.insert(greeting.message_type);
+            }
+        }
+        for exchange in &self.exchanges {
+            let reply = self.respond(&mut state, &exchange.request);
+            if reply
+                .response
+                .is_none_or(|response| response.bytes != exchange.response)
+            {
+                failing.insert(exchange.response_type);
+            }
+        }
+        for kind in failing {
+            if self.types[kind].mode == Mode::Dynamic {
+                self.types[kind].mode = Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce));
+            }
+        }
+    }
+}
+
+fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
+    if let Some(Rule::Size { place, delta }) = rules.iter().find(|rule| matches!(rule, Rule::Size { .. })) {
+        return FrameRule::SizePrefixed {
+            place: *place,
+            delta: *delta,
+        };
+    }
+    match samples.split_first() {
+        Some((first, rest)) if rest.iter().all(|sample| sample.len() == first.len()) => FrameRule::Fixed(first.len()),
+        _ => FrameRule::Unframed,
+    }
+}
+
+/// Separa a gravação em pares pedido/resposta e na abertura (mensagens do dispositivo antes do primeiro pedido).
+/// Só a primeira mensagem do dispositivo depois de um pedido conta como resposta; mensagens espontâneas no meio da
+/// sessão são do N4 e ficam de fora.
+fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> (Vec<Exchange>, Vec<Greeting>) {
+    let messages = recording.messages();
+    let mut exchanges = Vec::new();
+    let mut greetings = Vec::new();
+    let mut seen_request = false;
+    for (index, (message, kind)) in messages.iter().zip(classified).enumerate() {
+        let Some(kind) = *kind else { continue };
+        let ty = &spec.messages[kind];
+        match (message.direction, ty.role) {
+            (Direction::DeviceToClient, _) if !seen_request => greetings.push(Greeting {
+                message_type: kind,
+                bytes: message.bytes.clone(),
+            }),
+            (Direction::ClientToDevice, MessageRole::Request) => {
+                seen_request = true;
+                let answer = messages
+                    .get(index + 1)
+                    .zip(classified.get(index + 1).copied().flatten());
+                if let Some((reply, reply_kind)) = answer
+                    && reply.direction == Direction::DeviceToClient
+                    && spec.messages[reply_kind].role == MessageRole::Response
+                    && spec.messages[reply_kind]
+                        .responds_to
+                        .as_ref()
+                        .is_none_or(|target| *target == ty.id)
+                {
+                    exchanges.push(Exchange {
+                        request_type: kind,
+                        request: message.bytes.clone(),
+                        response_type: reply_kind,
+                        response: reply.bytes.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    (exchanges, greetings)
+}

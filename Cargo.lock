@@ -50,6 +50,9 @@ name = "camazotz-sim"
 version = "0.0.0"
 dependencies = [
  "camazotz-spec",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
