@@ -11,6 +11,8 @@ pub const EXIT_FAILURE: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 /// Código de saída: o comando rodou, mas o resultado não passou (aceitação incompleta, porcentagem abaixo do mínimo).
 pub const EXIT_CHECK_FAILED: u8 = 3;
+/// Código de saída: o comando rodou, mas não havia nada a medir (`fidelity` sem nenhuma troca ou nível medido).
+pub const EXIT_NOTHING_MEASURED: u8 = 4;
 
 /// Falha de um subcomando: a mensagem vai para o stderr e o código vira o código de saída do processo.
 #[derive(Debug)]
@@ -37,6 +39,13 @@ impl CliError {
     pub fn check_failed(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_CHECK_FAILED,
+            message: message.into(),
+        }
+    }
+
+    pub fn nothing_measured(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_NOTHING_MEASURED,
             message: message.into(),
         }
     }
