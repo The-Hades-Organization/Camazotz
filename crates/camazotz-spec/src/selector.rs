@@ -98,7 +98,9 @@ pub(crate) fn validate(
                         .find(|body| body.message == *id)
                         .is_some_and(|body| body.schema.json_fields().iter().any(|json| json.path == *path));
                     if !known {
-                        return Err(invalid(format!("`{id}` selects JSON path `{path}`, which its body does not have")));
+                        return Err(invalid(format!(
+                            "`{id}` selects JSON path `{path}`, which its body does not have"
+                        )));
                     }
                 }
                 SelectorSource::Field { .. } => {}
