@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
     Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
-    SemanticClass, SessionOrigin, Spec,
+    SemanticClass, SessionOrigin, Spec, StreamFraming,
 };
 
 use crate::checksum;
@@ -21,7 +21,7 @@ use crate::dynamic::{
     without_dynamic_and,
 };
 use crate::error::SimError;
-use crate::framing::Delimiters;
+use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, signature_len};
@@ -44,6 +44,8 @@ enum FrameRule {
     Fixed(usize),
     /// Marcador de início e de fim: a mensagem vai do primeiro até o primeiro marcador de fim.
     Delimited(Delimiters),
+    /// Bloco de cabeçalhos e corpo de tamanho declarado, conforme `Spec::framing` (nome do cabeçalho de tamanho na spec).
+    HeaderBlock,
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -275,6 +277,11 @@ impl Plan {
             }
         }
 
+        let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
+        let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
+            Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
+            None => None,
+        });
         let types: Vec<TypePlan> = spec
             .messages
             .iter()
@@ -285,7 +292,18 @@ impl Plan {
                     .as_deref()
                     .and_then(|target| spec.messages.iter().find(|candidate| candidate.id == target));
                 let rules = derive_rules(message, samples, request);
-                let (frame, frame_fallback) = derive_frame(&rules, samples);
+                let (mut frame, frame_fallback) = derive_frame(&rules, samples);
+                // Só o tipo cujas amostras são blocos de cabeçalhos inteiros troca a regra; outro formato no mesmo
+                // fluxo (um quadro binário, por exemplo) segue pela regra derivada dos próprios exemplos.
+                if request_header_block
+                    && message.direction == Direction::ClientToDevice
+                    && samples.iter().all(|sample| {
+                        crate::framing::header_block_frame(sample, request_length_header.as_deref())
+                            == Frame::Complete(sample.len())
+                    })
+                {
+                    frame = FrameRule::HeaderBlock;
+                }
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
                         Mode::Verbatim(fidelity.fallback_reason)
@@ -1048,6 +1066,13 @@ impl Plan {
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
         }
+        // Com bloco de cabeçalhos declarado, um pedido de tipo desconhecido ainda tem fim: sai inteiro do buffer.
+        if self.frames_requests_by_header_block() {
+            let frame = self.frame_by_rule(FrameRule::HeaderBlock, buffer);
+            if frame != Frame::Unrecognized {
+                return (None, frame);
+            }
+        }
         // Um byte que não abre nenhum pedido não vai ser completado por bytes que ainda cheguem.
         if self
             .request_starts
@@ -1077,6 +1102,7 @@ impl Plan {
         match rule {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
+            FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -1103,6 +1129,21 @@ impl Plan {
                 }
             }
         }
+    }
+
+    /// Nome do cabeçalho de tamanho dos pedidos, quando a spec declara o enquadramento por bloco de cabeçalhos.
+    fn request_length_header(&self) -> Option<&str> {
+        match self.spec.framing.as_ref()?.to_device.as_ref()? {
+            StreamFraming::HeaderBlock { length_header } => length_header.as_deref(),
+        }
+    }
+
+    /// A spec declara o enquadramento por bloco de cabeçalhos para os pedidos.
+    fn frames_requests_by_header_block(&self) -> bool {
+        self.spec
+            .framing
+            .as_ref()
+            .is_some_and(|framing| framing.to_device.is_some())
     }
 
     /// Tipo cujo enquadramento não devolve cada pedido gravado inteiro cai para "sem regra".

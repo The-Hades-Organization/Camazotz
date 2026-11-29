@@ -8,6 +8,7 @@ use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::{ChecksumAlgorithm, Field, FieldRule};
+use crate::framing::StreamFramings;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::overrides::{Override, OverrideAction};
 use crate::protocol::Protocol;
@@ -54,6 +55,10 @@ pub struct Spec {
     /// quando nenhum campo seleciona a resposta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selectors: Vec<TypeSelectors>,
+    /// Enquadramento por sentido quando os tipos sozinhos não dizem onde cada mensagem termina (bloco de cabeçalhos
+    /// de texto com corpo de tamanho declarado); ausente quando cada tipo traz o seu tamanho ou marcadores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<StreamFramings>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -78,6 +83,7 @@ impl Spec {
             actions: Vec::new(),
             overrides: Vec::new(),
             selectors: Vec::new(),
+            framing: None,
         }
     }
 
@@ -144,6 +150,9 @@ impl Spec {
         }
         validate_actions(&self.actions, &ids)?;
         validate_overrides(&self.overrides)?;
+        if let Some(framing) = &self.framing {
+            framing.validate()?;
+        }
         Ok(())
     }
 }

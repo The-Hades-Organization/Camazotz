@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
+### Added
+
+- Header-block framing: `camazotz-infer` detects a stream made of a start line, `Name: value` headers ended by CRLF, an empty line and a body whose size is declared in a header (the header name comes from the data; no body when it is absent) in both directions, and prefers it to a byte delimiter when it explains the boundaries better. The specification gets the optional `framing` object (`header_block`), the simulator separates the requests by it (the `to_device` direction; `from_device` only records what inference found), and the request type comes from the method and resource of the start line. New corpus protocol `headertext` (generator `corpus/scripts/generate_headertext.py`). Limits: binary frames interleaved in the same stream are not framed, `emit dissector` skips such a stream and `validate` does not frame it. See `docs/spec-format.md`.
 
 ## [0.2.1] - 2026-11-29
 

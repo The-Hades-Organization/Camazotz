@@ -35,6 +35,7 @@ mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
+mod framing_header;
 mod fsm;
 mod json_detect;
 mod json_fields;
@@ -67,9 +68,10 @@ pub use entropy::{
 pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
-    AsciiLength, Decision, Endianness, Framing, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
+    AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use framing_header::with_framing;
 pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use json_fields::infer_json_bodies;
 pub use message_types::{
