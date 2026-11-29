@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camazotz_spec::{
-    Confidence, EchoRule, FieldRule, JsonClass, JsonType, MessageBody, MessageType, SemanticClass, Selector,
-    SelectorSource, Spec, SpecError, TypeSelectors, scan_json_prefix,
+    Confidence, EchoRule, FieldRule, JsonClass, JsonType, MessageBody, MessageType, Selector, SelectorSource,
+    SemanticClass, Spec, SpecError, TypeSelectors, scan_json_prefix,
 };
 
 use crate::flow::Flow;
@@ -299,7 +299,8 @@ fn evaluate(values: &[Option<Vec<u8>>], exchanges: &[Exchange<'_>]) -> Option<Fi
         .map(|members| majority(members.iter().map(|at| exchanges[*at].signature.as_slice())))
         .sum();
     let purity = agreeing as f64 / covered as f64;
-    let baseline = majority(groups.values().flatten().map(|at| exchanges[*at].signature.as_slice())) as f64 / total as f64;
+    let baseline =
+        majority(groups.values().flatten().map(|at| exchanges[*at].signature.as_slice())) as f64 / total as f64;
     if purity < MIN_PURITY || baseline > MAX_BASELINE {
         return None;
     }
@@ -387,7 +388,9 @@ fn is_self_changing_json(class: &JsonClass) -> bool {
         | JsonClass::TimestampOffset { .. }
         | JsonClass::Volatile
         | JsonClass::ListLength { .. } => true,
-        JsonClass::Constant { .. } | JsonClass::Enumeration { .. } | JsonClass::Echo { .. } | JsonClass::Unknown => false,
+        JsonClass::Constant { .. } | JsonClass::Enumeration { .. } | JsonClass::Echo { .. } | JsonClass::Unknown => {
+            false
+        }
     }
 }
 

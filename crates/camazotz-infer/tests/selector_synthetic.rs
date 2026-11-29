@@ -17,8 +17,35 @@ fn path_of(n: usize) -> String {
 
 /// Pedido ou resposta: início, id de transação, endereço, código, caminho, tamanho decimal, corpo e fim.
 fn message(id: usize, address: &str, path: &str, body: &str) -> Vec<u8> {
-    format!("\x01{id:06}\x00{address}\x00000\x00{path}\x00{:05}\x00{body}\x04", body.len()).into_bytes()
+    format!(
+        "\x01{}\x00{address}\x00000\x00{path}\x00{:05}\x00{body}\x04",
+        txid(id),
+        body.len()
+    )
+    .into_bytes()
 }
+
+/// Id de transação de seis letras espalhadas por um alfabeto de 52: cada posição passa de um quarto das mensagens em
+/// valores distintos, então nenhuma vira código de operação do tipo.
+fn txid(id: usize) -> String {
+    let mut state = id as u64 + 1;
+    (0..6)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let letter = (state >> 33) % 52;
+            char::from(if letter < 26 {
+                b'A' + letter as u8
+            } else {
+                b'a' + letter as u8 - 26
+            })
+        })
+        .collect()
+}
+
+/// Largura fixa do corpo da resposta: o tamanho decimal não pode virar chave do tipo.
+const RESPONSE_WIDTH: usize = 64;
 
 /// Corpo do pedido: igual para todos os recursos.
 fn request_body(id: usize) -> String {
@@ -28,7 +55,11 @@ fn request_body(id: usize) -> String {
 /// Corpo da resposta: as chaves dependem do recurso (a forma muda por caminho) e o valor muda a cada leitura.
 fn response_body(path: &str, id: usize) -> String {
     let resource = path.trim_start_matches("/items/");
-    format!("{{\"name_{resource}\":\"r{resource}\",\"reading_{resource}\":{}}}", 100 + id % 17)
+    let body = format!(
+        "{{\"name_{resource}\":\"r{resource}\",\"reading_{resource}\":{}}}",
+        100 + id % 17
+    );
+    format!("{body:<RESPONSE_WIDTH$}")
 }
 
 fn flows(body_by_path: bool) -> Vec<Flow> {
@@ -38,21 +69,28 @@ fn flows(body_by_path: bool) -> Vec<Flow> {
         let mut requests = Vec::new();
         let mut responses = Vec::new();
         for n in 0..PER_SESSION {
-            // Id sequencial de seis dígitos: o primeiro byte constante não vira opcode.
             let id = session * PER_SESSION + n + 1;
             let path = path_of(session * PER_SESSION + n);
             requests.push(message(id, &client, &path, &request_body(id)));
             let body = if body_by_path {
                 response_body(&path, id)
             } else {
-                format!("{{\"reading\":{}}}", 100 + id % 17)
+                format!("{:<RESPONSE_WIDTH$}", format!("{{\"reading\":{}}}", 100 + id % 17))
             };
             responses.push(message(id, "10.0.0.1:9000", &path, &body));
         }
         let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
         let responses: Vec<&[u8]> = responses.iter().map(Vec::as_slice).collect();
-        flows.push(Flow::datagrams(SessionId(session as u64), Direction::ToDevice, &requests));
-        flows.push(Flow::datagrams(SessionId(session as u64), Direction::FromDevice, &responses));
+        flows.push(Flow::datagrams(
+            SessionId(session as u64),
+            Direction::ToDevice,
+            &requests,
+        ));
+        flows.push(Flow::datagrams(
+            SessionId(session as u64),
+            Direction::FromDevice,
+            &responses,
+        ));
     }
     flows
 }
@@ -73,7 +111,11 @@ fn given_responses_that_depend_on_the_path_when_inferring_then_the_path_is_the_s
 
     assert_eq!(spec.selectors.len(), 1, "{:?}", spec.selectors);
     let entry = &spec.selectors[0];
-    let request = spec.messages.iter().find(|message| message.id == entry.message).expect("request type");
+    let request = spec
+        .messages
+        .iter()
+        .find(|message| message.id == entry.message)
+        .expect("request type");
     let sample = message(1, "10.0.0.7:1", "/items/5", &request_body(1));
     let [selector] = entry.selectors.as_slice() else {
         panic!("one selector expected: {entry:?}");
@@ -97,12 +139,16 @@ fn given_a_unique_transaction_id_when_inferring_then_it_is_never_a_selector() {
     let spec = infer(true);
 
     for entry in &spec.selectors {
-        let request = spec.messages.iter().find(|message| message.id == entry.message).expect("request type");
+        let request = spec
+            .messages
+            .iter()
+            .find(|message| message.id == entry.message)
+            .expect("request type");
         let sample = message(123_456, "10.0.0.7:1", "/items/5", &request_body(1));
         for selector in &entry.selectors {
             if let SelectorSource::Field { .. } = selector.source {
                 let read = selector.source.read(request, None, &sample);
-                assert_ne!(read.as_deref(), Some(b"123456".as_slice()), "{selector:?}");
+                assert_ne!(read.as_deref(), Some(txid(123_456).as_bytes()), "{selector:?}");
             }
         }
     }
