@@ -37,6 +37,9 @@ const LENGTH_LIKE_SHARE: f32 = 0.7;
 /// Máscara do nibble alto de um byte (o tipo vem ali em protocolos com bits de flag no nibble baixo).
 const HIGH_NIBBLE: u64 = 0xF0;
 
+/// Quanto o ganho do byte inteiro precisa superar o do nibble alto para os bits de flag contarem como parte do tipo.
+const FLAG_BITS_GAIN_FACTOR: f32 = 1.1;
+
 /// Entropia normalizada (0 a 1) a partir da qual a distribuição do campo é quase uniforme: bytes cifrados ou
 /// comprimidos, não um código de tipo (que concentra as mensagens em poucos valores, de frequência desigual).
 const MAX_UNIFORMITY: f64 = 0.85;
@@ -355,7 +358,21 @@ pub(crate) fn detect(messages: &[&[u8]], excluded: &Range<usize>) -> Option<Prop
             proposal.field.offset,
         )
     });
-    let chosen = (*viable.first()?).clone();
+    let mut chosen = (*viable.first()?).clone();
+    // Os bits de flag do nibble baixo só ficam de fora do tipo quando não explicam nada além do nibble alto; se o byte
+    // inteiro explica bem mais do cabeçalho (o nibble baixo muda o formato, como o QoS de uma publicação), os valores
+    // dele são tipos distintos e a máscara some.
+    if chosen.field.mask == Some(HIGH_NIBBLE) {
+        let whole = viable.iter().find(|other| {
+            other.field.mask.is_none()
+                && other.field.offset == chosen.field.offset
+                && other.field.width == chosen.field.width
+                && other.gain >= chosen.gain * FLAG_BITS_GAIN_FACTOR
+        });
+        if let Some(whole) = whole {
+            chosen = (*whole).clone();
+        }
+    }
     let alternatives: Vec<OpcodeField> = viable
         .iter()
         .skip(1)
