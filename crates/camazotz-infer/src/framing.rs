@@ -8,7 +8,7 @@ use std::ops::Range;
 
 pub use camazotz_spec::Endianness;
 
-use crate::{ascii_length, delimiter, fixed_size, length_prefix};
+use crate::{ascii_length, delimiter, fixed_size, framing_header, length_prefix};
 
 /// Teto de tamanho de mensagem aceito ao testar um enquadramento; um campo de tamanho acima disso é descartado.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
@@ -71,6 +71,15 @@ pub struct AsciiLength {
     pub trailer: usize,
 }
 
+/// Bloco de cabeçalhos de texto (linha inicial, linhas `Nome: valor` em CRLF, linha vazia) seguido de um corpo.
+///
+/// O corpo tem o tamanho decimal do cabeçalho `length_header` (nome lido dos dados); sem esse cabeçalho na mensagem o
+/// corpo é vazio. Sem nenhum cabeçalho de tamanho (`None`), toda mensagem termina na linha vazia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderBlock {
+    pub length_header: Option<Vec<u8>>,
+}
+
 /// O enquadramento decidido para um grupo de fluxos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Framing {
@@ -83,6 +92,8 @@ pub enum Framing {
     LengthPrefix(LengthPrefix),
     /// Tamanho do corpo em dígitos ASCII decimais.
     AsciiLength(AsciiLength),
+    /// Bloco de cabeçalhos com corpo de tamanho declarado num cabeçalho.
+    HeaderBlock(HeaderBlock),
     /// Mensagens de `size` bytes.
     FixedSize {
         size: usize,
@@ -137,6 +148,7 @@ pub fn split(framing: &Framing, data: &[u8]) -> Split {
         Framing::LengthPrefix(prefix) => length_prefix::split(data, prefix),
         Framing::AsciiLength(length) => ascii_length::split(data, length),
         Framing::FixedSize { size } => fixed_size::split(data, *size),
+        Framing::HeaderBlock(header) => framing_header::split(data, header),
         Framing::Datagram | Framing::None => Split::finish(Vec::new(), 0, data.len(), false),
     }
 }
@@ -148,6 +160,7 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
         ascii_length::detect(streams),
         delimiter::detect(streams),
         fixed_size::detect(streams),
+        framing_header::detect(streams),
     ];
     let total: usize = streams.iter().map(|stream| stream.len()).sum();
     let mut accepted: Vec<Decision> = proposals
@@ -164,10 +177,10 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
     let mut set_aside = Vec::new();
     // Um par início/fim que corta todos os quadros vence uma leitura com fronteiras diferentes e sem marcadores: o
     // prefixo de tamanho de 1 byte lendo texto cai em qualquer lugar e também "fecha" o fluxo.
-    if let Some(pair) = accepted
+    let pair = accepted
         .iter()
-        .position(|decision| delimiter::cuts_every_frame(streams, &decision.framing))
-    {
+        .position(|decision| delimiter::cuts_every_frame(streams, &decision.framing));
+    if let Some(pair) = pair {
         let pair_framing = accepted[pair].framing.clone();
         let mut index = 0;
         accepted.retain(|decision| {
@@ -188,6 +201,17 @@ pub fn detect_stream_framing(streams: &[&[u8]]) -> Decision {
             .position(|decision| decision.framing == pair_framing)
             .unwrap_or(0);
         let preferred = accepted.remove(paired);
+        accepted.insert(0, preferred);
+    }
+    // Cabeçalhos em texto com corpo de tamanho declarado explicam a estrutura; o delimitador de linha (ou qualquer
+    // outro corte) só acerta por acaso as linhas e deixa os corpos soltos.
+    if pair.is_none()
+        && !matches!(accepted[0].framing, Framing::HeaderBlock(_))
+        && let Some(index) = accepted
+            .iter()
+            .position(|decision| matches!(decision.framing, Framing::HeaderBlock(_)))
+    {
+        let preferred = accepted.remove(index);
         accepted.insert(0, preferred);
     }
     // Um tamanho em dígitos explica a estrutura; o delimitador que dá as mesmas fronteiras é só consequência dela.
