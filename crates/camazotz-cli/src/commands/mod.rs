@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod emit;
+pub mod fidelity;
 pub mod infer;
 pub mod mark;
 pub mod mask;

@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{capture, emit, infer, mark, mask, relay, simulate, state, validate};
+use crate::commands::{capture, emit, fidelity, infer, mark, mask, relay, simulate, state, validate};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -34,6 +34,8 @@ pub enum Command {
     Coverage(validate::CoverageArgs),
     /// Run a client script against a target and check that the session completes.
     Accept(validate::AcceptArgs),
+    /// Measure the simulator (levels N0 to N4) against a recording, or two real targets against each other.
+    Fidelity(fidelity::FidelityArgs),
     /// Generate outputs from a specification.
     #[command(subcommand)]
     Emit(emit::EmitCommand),
@@ -56,6 +58,7 @@ pub async fn dispatch(command: &Command) -> Result<(), CliError> {
         Command::Diff(args) => validate::diff(args).await,
         Command::Coverage(args) => validate::coverage(args),
         Command::Accept(args) => validate::accept(args).await,
+        Command::Fidelity(args) => fidelity::run(args).await,
         Command::Emit(command) => emit::run(command),
         Command::Mask(args) => mask::mask(args),
         Command::State(command) => state::run(command),
