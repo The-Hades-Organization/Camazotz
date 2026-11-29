@@ -38,6 +38,7 @@ mod matcher;
 mod plan;
 mod recording;
 mod schedule;
+mod selector;
 mod session;
 mod session_id;
 mod state;

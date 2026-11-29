@@ -500,6 +500,7 @@ impl Simulator {
             bytes,
             fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
             rewrite_reason: Some(format!("hook: on_write refused ({})", rejection.reason)),
+            selection: None,
             state_step: None,
         });
         Ok(Some(reply))
