@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - `relay` in `camazotz-capture`: TCP proxy between the legitimate client and the device for both device roles, recording every block of bytes with session, UTC timestamp and direction in a documented binary format and forwarding it unaltered.
+- Specification model in `camazotz-spec`: message types, fields with semantic class, confidence and evidence, per-response fidelity record, JSON with a schema version. Format in `docs/spec-format.md`.
 - Public corpus under `corpus/`: synthetic DNS, MQTT and Modbus/TCP captures with per-message ground truth and a generator that runs offline.
 - Workspace with six crates (`camazotz-capture`, `camazotz-infer`, `camazotz-spec`, `camazotz-sim`, `camazotz-emit`, `camazotz-cli`), no features implemented yet. `camazotz` prints the planned commands.
 - Design documentation: fidelity levels, roadmap by phase, architecture, test-target rules and manifest, decisions and open questions, literature.

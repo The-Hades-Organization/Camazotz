@@ -1,0 +1,110 @@
+# Specification format
+
+The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums, timestamps and the state machine arrive in v0.2.0 as additions.
+
+## Schema version
+
+`schema_version` is the first key of the file and the only thing a reader checks before interpreting the rest. The current version is **1**.
+
+- A reader that finds another number stops with `unsupported schema version`, without trying to read the remaining keys.
+- Adding an optional key or an enum value does not change the version. Removing a key, renaming one or changing what it means does.
+
+## Shape
+
+```json
+{
+  "schema_version": 1,
+  "protocol": {
+    "name": "target-01",
+    "transport": "tcp",
+    "device_role": "server",
+    "port": 9000
+  },
+  "messages": [
+    {
+      "id": "read-request",
+      "opcode": { "offset": 0, "width": 1, "endianness": "big", "value": 16 },
+      "direction": "client_to_device",
+      "role": "request",
+      "fields": [
+        {
+          "name": "magic", "offset": 0, "width": 2, "endianness": "big",
+          "class": "constant", "value": "cafe",
+          "confidence": 0.98, "evidence": [0, 3, 7]
+        }
+      ]
+    },
+    {
+      "id": "read-response",
+      "direction": "device_to_client",
+      "role": "response",
+      "responds_to": "read-request",
+      "fidelity": { "level": "replay", "fallback_reason": "unlinked_write" },
+      "fields": []
+    }
+  ]
+}
+```
+
+## Protocol
+
+| Key | Values | Meaning |
+|---|---|---|
+| `name` | string | Neutral name chosen by the user, such as `target-01` |
+| `transport` | `tcp`, `udp` | |
+| `device_role` | `server`, `client` | `server`: the client connects to the device. `client`: the device dials out |
+| `port` | integer, optional | Server-side port, when known |
+
+## Message type
+
+| Key | Values | Meaning |
+|---|---|---|
+| `id` | string | Unique in the file |
+| `opcode` | object, optional | `offset`, `width`, `endianness`, `value` of the field that identifies the type. Absent when the protocol has none |
+| `direction` | `client_to_device`, `device_to_client` | |
+| `role` | `request`, `response` | |
+| `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
+| `fidelity` | object, optional | Level and fallback reason of the simulator's answer to this type. Only on responses |
+| `fields` | array | In the order they appear in the message |
+
+## Field
+
+| Key | Meaning |
+|---|---|
+| `name` | Name within the message type |
+| `offset` | Byte position of the first byte, from the start of the message |
+| `width` | Width in bytes, at least 1 |
+| `endianness` | `big` or `little` |
+| `class` | Semantic class, one of the table below. Its own keys sit next to it in the same object |
+| `confidence` | Number from 0 to 1 inclusive |
+| `evidence` | Indexes of the capture messages that support the classification |
+
+### Semantic classes
+
+| `class` | Extra keys | Meaning |
+|---|---|---|
+| `constant` | `value`: hex string | Same bytes in every message of the type |
+| `size` | none | Length of the message or of a part of it |
+| `counter` | none | Grows with each message |
+| `enumeration` | `values`: array of integers | Small closed set of observed values |
+| `string` | `encoding`: `ascii` or `utf8` | Text |
+| `unknown` | none | No detector explained the field |
+
+Hex strings use lowercase digits on output; uppercase is accepted on input. An odd number of digits is an error.
+
+## Fidelity record
+
+| Key | Values |
+|---|---|
+| `level` | `replay`, `dynamic_fields`, `conversation_state`, `stateful_data`, `timing_and_events`, `behavior` (N0–N5 in [fidelity.md](fidelity.md)) |
+| `fallback_reason` | Optional, only with `level: replay`: `unknown_request`, `plan_did_not_reproduce`, `unlinked_write` |
+
+## Validation
+
+`Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
+
+- two message types share an `id`;
+- `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
+- `fallback_reason` is set at a level other than `replay`;
+- a field has width 0 or an `offset + width` that overflows;
+- `confidence` is outside 0–1, a hex string is malformed, or a `class` is unknown.
