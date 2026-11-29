@@ -238,11 +238,7 @@ fn remap_references(spec: &mut Spec, id: &str, remap: impl Fn(usize) -> usize) {
             }
         }
     }
-    for response in spec
-        .messages
-        .iter_mut()
-        .filter(|message| message.responds_to.as_deref() == Some(id))
-    {
+    for response in spec.messages.iter_mut().filter(|message| message.answers(id)) {
         for field in &mut response.fields {
             if let Some(FieldRule::Echo(echo)) = field.rule.as_mut() {
                 echo.request_field = remap(echo.request_field);
@@ -364,6 +360,8 @@ mod tests {
             },
             role,
             responds_to: (role == MessageRole::Response).then(|| "req".to_owned()),
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields,

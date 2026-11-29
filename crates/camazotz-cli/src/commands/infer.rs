@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use camazotz_capture::{DeviceRole as CaptureRole, Transport as CaptureTransport};
+use camazotz_capture::{DeviceRole as CaptureRole, Direction, Transport as CaptureTransport};
 use camazotz_infer::{
     OverrideWarning, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields, infer_types,
 };
@@ -73,11 +73,24 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
     let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
     let states = camazotz_infer::infer_states(&types, arrival, options);
-    let spec = camazotz_infer::build_spec_with_states(protocol, &types, &fields, &detections, states)
+    let evidence = camazotz_infer::InitiativeEvidence {
+        arrival,
+        times_ns: &dataset.flow_times_ns,
+    };
+    let spec = camazotz_infer::build_spec_with_evidence(protocol, &types, &fields, &detections, states, evidence)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
         .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
+        .and_then(|spec| camazotz_infer::with_answered_opcodes(spec, &dataset.flows, &types, arrival))
         .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))
         .and_then(|spec| camazotz_infer::with_selectors(spec, &dataset.flows, &types))
+        .and_then(|spec| {
+            let framing = |direction| dataset.framing(direction).map(|decision| &decision.framing);
+            camazotz_infer::with_framing(
+                spec,
+                framing(camazotz_capture::Direction::ToDevice),
+                framing(camazotz_capture::Direction::FromDevice),
+            )
+        })
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
     // Ajustes do humano entram antes de marcar o que é sensível, para valer sobre a inferência já montada.
     let overrides = load_overrides(args)?;
@@ -89,6 +102,31 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 
     print!("{}", summary(&spec, &dataset, &types, &args.output, &override_warnings));
+    check_pairs(&spec, &types)
+}
+
+/// Há par pedido/resposta quando alguma resposta da especificação montada cita o seu tipo de pedido, venha o vínculo
+/// do pareamento por tipos ou do pareamento por vizinhança da montagem.
+fn has_paired_response(spec: &Spec) -> bool {
+    spec.messages.iter().any(|message| message.responds_to.is_some())
+}
+
+/// Avisa em stderr quando nenhum par pedido/resposta foi achado; sem nenhum tipo de pedido num alvo com mensagens dos
+/// dois lados, falha com o código `EXIT_NOTHING_TO_DO`.
+fn check_pairs(spec: &Spec, types: &TypeAnalysis) -> Result<(), CliError> {
+    let has_requests = spec.messages.iter().any(|message| message.role == MessageRole::Request);
+    let both_sides = [Direction::ToDevice, Direction::FromDevice]
+        .iter()
+        .all(|side| types.messages.iter().any(|message| message.direction == *side));
+    if !has_requests && both_sides {
+        return Err(CliError::nothing_to_do(
+            "no request type was found: no message of the client was paired with a response, so the specification \
+             cannot answer anything (it was still written); check the framing and the type key of the capture",
+        ));
+    }
+    if !has_paired_response(spec) {
+        eprintln!("warning: no request/response pair was found; the simulator would have nothing to answer");
+    }
     Ok(())
 }
 
@@ -248,4 +286,102 @@ fn summary(
     }
     let _ = writeln!(out, "Wrote {}", output.display());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use camazotz_capture::SessionId;
+    use camazotz_infer::MessageRef;
+    use camazotz_spec::{Direction as SpecDirection, MessageType};
+
+    use super::*;
+    use crate::error::EXIT_NOTHING_TO_DO;
+
+    fn message_type(id: &str, role: MessageRole) -> MessageType {
+        MessageType {
+            id: id.to_string(),
+            opcode: None,
+            type_key: None,
+            direction: match role {
+                MessageRole::Request => SpecDirection::ClientToDevice,
+                _ => SpecDirection::DeviceToClient,
+            },
+            role,
+            responds_to: None,
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
+            fidelity: None,
+            initiative: None,
+            fields: Vec::new(),
+        }
+    }
+
+    fn spec_with(types: Vec<MessageType>) -> Spec {
+        let protocol = Protocol {
+            name: "synthetic".to_string(),
+            transport: Transport::Tcp,
+            device_role: DeviceRole::Server,
+            port: None,
+        };
+        let mut spec = Spec::new(protocol);
+        spec.messages = types;
+        spec
+    }
+
+    fn analysis(directions: &[Direction]) -> TypeAnalysis {
+        TypeAnalysis {
+            messages: directions
+                .iter()
+                .map(|direction| MessageRef {
+                    flow: 0,
+                    range: 0..1,
+                    session: SessionId(0),
+                    direction: *direction,
+                })
+                .collect(),
+            ..TypeAnalysis::default()
+        }
+    }
+
+    #[test]
+    fn given_both_sides_and_no_request_type_then_infer_fails_with_the_documented_code() {
+        let spec = spec_with(vec![message_type("from_device.t01", MessageRole::Response)]);
+        let types = analysis(&[Direction::ToDevice, Direction::FromDevice]);
+        let err = check_pairs(&spec, &types).expect_err("sem tipo de pedido");
+        assert_eq!(err.code(), EXIT_NOTHING_TO_DO);
+    }
+
+    #[test]
+    fn given_a_capture_with_only_the_device_side_then_no_request_type_is_not_an_error() {
+        let spec = spec_with(vec![message_type("from_device.t01", MessageRole::Response)]);
+        let types = analysis(&[Direction::FromDevice, Direction::FromDevice]);
+        assert!(check_pairs(&spec, &types).is_ok());
+    }
+
+    #[test]
+    fn given_a_response_linked_in_the_built_spec_then_a_pair_exists() {
+        let mut response = message_type("from_device.t01", MessageRole::Response);
+        response.responds_to = Some("to_device.t01".to_string());
+        let spec = spec_with(vec![message_type("to_device.t01", MessageRole::Request), response]);
+        assert!(has_paired_response(&spec));
+    }
+
+    #[test]
+    fn given_no_response_linked_in_the_built_spec_then_no_pair_exists() {
+        let spec = spec_with(vec![
+            message_type("to_device.t01", MessageRole::Request),
+            message_type("from_device.t01", MessageRole::Response),
+        ]);
+        assert!(!has_paired_response(&spec));
+    }
+
+    #[test]
+    fn given_a_request_type_then_infer_succeeds() {
+        let spec = spec_with(vec![
+            message_type("to_device.t01", MessageRole::Request),
+            message_type("from_device.t01", MessageRole::Response),
+        ]);
+        let types = analysis(&[Direction::ToDevice, Direction::FromDevice]);
+        assert!(check_pairs(&spec, &types).is_ok());
+    }
 }

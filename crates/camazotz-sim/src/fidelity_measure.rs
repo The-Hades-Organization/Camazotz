@@ -12,11 +12,13 @@ use camazotz_spec::{Direction, FallbackReason, FieldRule, MessageRole, Spec};
 use crate::data_plan::DataPlan;
 use crate::diff_compare::{Comparer, Divergence};
 use crate::error::SimError;
-use crate::fidelity::{FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE};
+use crate::fidelity::{
+    ExchangeOutcome, FallbackNote, FidelityReport, Level, Mode, StateDeviationNote, Tally, UNMATCHED_TYPE,
+};
 use crate::fidelity_keyed::measure_request_keyed;
 use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
 use crate::matcher::classify;
-use crate::plan::Plan;
+use crate::plan::{Plan, answered_request};
 use crate::recording::Recording;
 use crate::state::StatePolicy;
 
@@ -59,10 +61,7 @@ pub(crate) struct Exchange {
 /// de eco (nada liga as duas pelo conteúdo).
 fn echo_matches(spec: &Spec, response_kind: usize, response: &[u8], request: &[u8]) -> Option<usize> {
     let response_type = &spec.messages[response_kind];
-    let request_type = spec
-        .messages
-        .iter()
-        .find(|candidate| Some(candidate.id.as_str()) == response_type.responds_to.as_deref())?;
+    let request_type = answered_request(spec, response_type, Some(request))?;
     let response_layout = response_type.resolved(response)?;
     let request_layout = request_type.resolved(request)?;
     let mut echoes = 0;
@@ -179,9 +178,13 @@ pub fn measure_simulator(
         let name = reply.request_type.clone().unwrap_or_else(|| UNMATCHED_TYPE.to_string());
         let simulated = reply.response.as_ref().map(|response| response.bytes.as_slice());
         let comparison = comparer.compare(index, Some(&exchange.request), exchange.response.as_deref(), simulated);
-        let identical = simulated == exchange.response.as_deref();
-        tally.record(&name, Level::N0, identical);
-        tally.record(&name, Level::N1, identical || comparison.divergences.is_empty());
+        tally.record_exchange(&ExchangeOutcome {
+            message_type: &name,
+            classified: reply.request_type.is_some(),
+            both_silent: simulated.is_none() && exchange.response.is_none(),
+            identical: simulated == exchange.response.as_deref(),
+            equivalent: comparison.divergences.is_empty(),
+        });
         divergences.extend(comparison.divergences);
         if let Some(trace) = &reply.trace {
             let accepted = trace.deviation.is_none();
@@ -243,10 +246,16 @@ pub fn measure_simulator(
         ));
     }
     let request_keyed = measure_request_keyed(&plan, &exchanges, options);
+    if request_keyed.is_none() {
+        notes.push("request_keyed not measured: no exchange has a recorded response to compare with".to_string());
+    }
+    let (unpaired, unclassified) = tally.exchange_counts();
     let (total, by_type) = tally.finish();
     Ok(FidelityReport {
         mode: Mode::Simulator,
         exchanges: exchanges.len(),
+        unpaired,
+        unclassified,
         total,
         by_type,
         state_deviations: deviations,

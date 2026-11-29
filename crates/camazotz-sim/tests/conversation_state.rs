@@ -46,6 +46,8 @@ fn message(id: &str, op: u64, request: Option<&str>) -> MessageType {
             MessageRole::Response
         },
         responds_to: request.map(str::to_owned),
+        responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: Vec::new(),

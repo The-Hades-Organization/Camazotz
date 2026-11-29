@@ -163,6 +163,9 @@ pub(crate) fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, Cli
             digits: usize::from(length.digits),
             trailer: length.trailer,
         }),
+        Framing::HeaderBlock(_) => Err(CliError::failure(
+            "the responses use a header block with a sized body, which this command cannot frame yet",
+        )),
         Framing::None => Err(CliError::failure(
             "no framing could be detected for the device responses in the capture",
         )),

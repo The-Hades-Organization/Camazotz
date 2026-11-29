@@ -4,7 +4,7 @@
 //! Índice de mensagem: posição na concatenação das mensagens de `FlowAnalysis::messages`, na ordem dos fluxos.
 //! É o que todas as evidências citam; `TypeAnalysis::messages` diz onde cada índice mora.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use camazotz_capture::{Direction, SessionId};
@@ -58,6 +58,28 @@ pub struct Pairing {
     /// Pares (pedido, resposta) que sustentam a ligação, como índices de mensagem.
     pub pairs: Vec<(usize, usize)>,
     pub evidence: Vec<String>,
+    /// Outros tipos de pedido que a mesma resposta também responde (JSON por linha: uma resposta sem método atende a
+    /// todos os métodos). Vazio quando a resposta responde a um tipo só.
+    pub also: Vec<AlsoPairing>,
+}
+
+/// Um tipo de pedido além do principal a que uma resposta responde, com os pares que o sustentam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlsoPairing {
+    pub request_type: String,
+    pub pairs: Vec<(usize, usize)>,
+}
+
+impl Pairing {
+    /// Todos os vínculos da resposta: o principal e depois os adicionais, cada um com o `id` do tipo de pedido e os
+    /// pares (pedido, resposta) que o sustentam.
+    pub fn links(&self) -> impl Iterator<Item = (&str, &[(usize, usize)])> {
+        std::iter::once((self.request_type.as_str(), self.pairs.as_slice())).chain(
+            self.also
+                .iter()
+                .map(|link| (link.request_type.as_str(), link.pairs.as_slice())),
+        )
+    }
 }
 
 /// Um tipo de mensagem inferido.
@@ -97,6 +119,10 @@ impl InferredType {
             },
             role: self.role,
             responds_to: self.responds_to.as_ref().map(|pairing| pairing.request_type.clone()),
+            responds_to_also: self.responds_to.as_ref().map_or_else(Vec::new, |pairing| {
+                pairing.also.iter().map(|link| link.request_type.clone()).collect()
+            }),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: Vec::new(),
@@ -152,18 +178,41 @@ fn direction_label(direction: Direction) -> &'static str {
     }
 }
 
-/// Sentido em que a maioria das sessões começa: o dos pedidos. Empate fica com o sentido para o dispositivo.
-fn request_direction(flows: &[Flow]) -> Option<Direction> {
+/// Sentido dos pedidos: o em que a maioria das sessões começa, salvo saudação. Empate fica com o sentido para o
+/// dispositivo.
+///
+/// Quando o dispositivo fala primeiro e, em cada sessão em que isso acontece, manda mais mensagens do que o cliente
+/// (que também fala), a primeira é uma saudação que ninguém responde: os pedidos são os do cliente.
+fn request_direction(flows: &[Flow], analyses: &[FlowAnalysis], warnings: &mut Vec<String>) -> Option<Direction> {
     let mut initiators: BTreeMap<SessionId, Direction> = BTreeMap::new();
-    for flow in flows {
+    let mut counts: BTreeMap<SessionId, [usize; 2]> = BTreeMap::new();
+    for (flow, analysis) in flows.iter().zip(analyses) {
         initiators.entry(flow.session).or_insert(flow.direction);
+        counts.entry(flow.session).or_default()[usize::from(flow.direction == Direction::FromDevice)] +=
+            analysis.messages.len();
     }
     let from_device = initiators.values().filter(|d| **d == Direction::FromDevice).count();
     let to_device = initiators.len() - from_device;
     if initiators.is_empty() {
         None
     } else if from_device > to_device {
-        Some(Direction::FromDevice)
+        let greeted = initiators
+            .iter()
+            .filter(|(_, direction)| **direction == Direction::FromDevice)
+            .all(|(session, _)| {
+                counts
+                    .get(session)
+                    .is_some_and(|[client, device]| *client > 0 && device > client)
+            });
+        if greeted {
+            warnings.push(
+                "the device speaks first and sends more messages than the client in every session: its first message is read as an unanswered greeting, and the client direction carries the requests"
+                    .to_string(),
+            );
+            Some(Direction::ToDevice)
+        } else {
+            Some(Direction::FromDevice)
+        }
     } else {
         Some(Direction::ToDevice)
     }
@@ -292,7 +341,7 @@ fn groups_from_type_key(proposal: &type_key::Proposal, indexes: &[usize], total:
 pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     let mut result = TypeAnalysis::default();
     let (refs, bytes) = collect_messages(flows, analyses, &mut result.warnings);
-    result.request_direction = request_direction(flows);
+    result.request_direction = request_direction(flows, analyses, &mut result.warnings);
     let request_direction = result.request_direction.unwrap_or(Direction::ToDevice);
     // Chave textual achada no primeiro sentido: o outro sentido tenta a mesma antes de procurar outra.
     let mut key_field: Option<KeyField> = None;
@@ -402,6 +451,7 @@ fn link_requests(
         .types
         .iter()
         .filter_map(|kind| kind.type_key.as_ref().map(|key| (kind, key)))
+        .filter(|(kind, key)| kind.role == MessageRole::Request || !type_key::is_json_key(key))
     {
         for message in &key.0.messages {
             keys[*message] = Some(key.1.value.clone());
@@ -456,6 +506,60 @@ fn link_requests(
             continue;
         };
         let share = best_pairs.len() as f32 / total as f32;
+        // JSON por linha: o método mora no pedido e a resposta é uma só (sem método), então ela responde a um tipo de
+        // pedido por método. Com o id ecoado confirmando cada par, o vínculo sai com todos esses tipos; só pela ordem
+        // da fila nada prova que a resposta é de um método, e o vínculo fica de fora.
+        if by_request.len() > 1 && best_pairs_are_by_method(&result.types[*best_type]) {
+            let all_by_method = by_request
+                .keys()
+                .all(|request| best_pairs_are_by_method(&result.types[*request]));
+            let mut linked_to_all = false;
+            let echo_pairs = if matches!(method, PairingMethod::Order) {
+                // A ordem da fila não prova a que método a resposta responde (notificações do dispositivo a
+                // deslocam): refaz os pares pelo id que o pedido manda e a resposta devolve.
+                let responses: BTreeSet<usize> = result.types[response_type].messages.iter().copied().collect();
+                pair_by_echoed_token(&sessions, bytes, &responses)
+            } else {
+                Some(
+                    pairs
+                        .iter()
+                        .filter(|(_, response)| type_of.get(response) == Some(&response_type))
+                        .copied()
+                        .collect(),
+                )
+            };
+            if let (true, Some(echo_pairs)) = (all_by_method, echo_pairs) {
+                let mut by_echo: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+                for (request, response) in echo_pairs {
+                    if let Some(request_type) = type_of.get(&request) {
+                        by_echo.entry(*request_type).or_default().push((request, response));
+                    }
+                }
+                let echo_total = by_echo.values().map(Vec::len).sum();
+                let best = by_echo
+                    .iter()
+                    .max_by_key(|(_, pairs)| pairs.len())
+                    .map(|(kind, _)| *kind);
+                if let (Some(best), true) = (
+                    best,
+                    by_echo
+                        .keys()
+                        .all(|request| best_pairs_are_by_method(&result.types[*request])),
+                ) {
+                    result.types[response_type].responds_to =
+                        Some(link_all_methods(&result.types, &by_echo, best, echo_total, confidence));
+                    linked_to_all = true;
+                }
+            }
+            if linked_to_all {
+                continue;
+            }
+            // O id ecoado não confirmou todos os pares: segue para o vínculo simples abaixo, avisando.
+            result.warnings.push(format!(
+                "responses of type {} could not be tied to every method by an echoed id: linking the most common request type only",
+                result.types[response_type].id
+            ));
+        }
         if share < MIN_LINK_SHARE {
             result.warnings.push(format!(
                 "responses of type {} are split among several request types: no link recorded",
@@ -481,7 +585,91 @@ fn link_requests(
             confidence: link_confidence,
             pairs: best_pairs.clone(),
             evidence: link_evidence,
+            also: Vec::new(),
         };
         result.types[response_type].responds_to = Some(pairing);
     }
+}
+
+/// Quantos pares e quantos valores distintos o id ecoado precisa ter para valer como confirmação.
+const MIN_ECHO_EVIDENCE: usize = 4;
+
+/// Pareia, em cada sessão, as respostas `responses` ao pedido que manda o mesmo id: um token do texto (cortado pelas
+/// aspas do JSON) que volta igual na resposta, único entre os pedidos da sessão e com valores que mudam (não uma
+/// constante). `None` quando nenhum token casa quase todas as respostas.
+fn pair_by_echoed_token(
+    sessions: &[SessionMessages],
+    bytes: &[&[u8]],
+    responses: &BTreeSet<usize>,
+) -> Option<Vec<(usize, usize)>> {
+    const MAX_TOKEN: usize = 8;
+    let token = |message: usize, index: usize| bytes[message].split(|byte| *byte == type_key::JSON_QUOTE).nth(index);
+    let wanted: usize = sessions
+        .iter()
+        .map(|session| {
+            session
+                .responses
+                .iter()
+                .filter(|response| responses.contains(response))
+                .count()
+        })
+        .sum();
+    if wanted < MIN_ECHO_EVIDENCE {
+        return None;
+    }
+    (0..MAX_TOKEN).find_map(|index| {
+        let mut pairs = Vec::new();
+        let mut values: BTreeSet<&[u8]> = BTreeSet::new();
+        for session in sessions {
+            let mut by_value: BTreeMap<&[u8], Vec<usize>> = BTreeMap::new();
+            for request in &session.requests {
+                if let Some(value) = token(*request, index).filter(|value| !value.is_empty()) {
+                    by_value.entry(value).or_default().push(*request);
+                }
+            }
+            for response in session.responses.iter().filter(|response| responses.contains(response)) {
+                let Some(value) = token(*response, index) else { continue };
+                if let Some([request]) = by_value.get(value).map(Vec::as_slice) {
+                    pairs.push((*request, *response));
+                    values.insert(value);
+                }
+            }
+        }
+        (pairs.len() * 10 >= wanted * 9 && values.len() >= MIN_ECHO_EVIDENCE && values.len() * 4 >= pairs.len())
+            .then_some(pairs)
+    })
+}
+
+/// O vínculo de uma resposta sem método a todos os tipos de pedido que ela responde: o mais frequente é o principal e
+/// os demais vão em ordem de `id`, para a especificação sair igual a cada execução.
+fn link_all_methods(
+    types: &[InferredType],
+    by_request: &BTreeMap<usize, Vec<(usize, usize)>>,
+    best_type: usize,
+    total: usize,
+    confidence: f32,
+) -> Pairing {
+    let mut also: Vec<AlsoPairing> = by_request
+        .iter()
+        .filter(|(request_type, _)| **request_type != best_type)
+        .map(|(request_type, pairs)| AlsoPairing {
+            request_type: types[*request_type].id.clone(),
+            pairs: pairs.clone(),
+        })
+        .collect();
+    also.sort_by(|a, b| a.request_type.cmp(&b.request_type));
+    Pairing {
+        request_type: types[best_type].id.clone(),
+        confidence,
+        pairs: by_request[&best_type].clone(),
+        evidence: vec![format!(
+            "the {total} paired response(s) of this type answer {} request types and the echoed id confirms each pair",
+            by_request.len()
+        )],
+        also,
+    }
+}
+
+fn best_pairs_are_by_method(request: &InferredType) -> bool {
+    request.type_key.as_ref().is_some_and(type_key::is_json_key)
 }

@@ -19,6 +19,8 @@ fn spec() -> Spec {
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: None,
+        responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
         initiative: None,

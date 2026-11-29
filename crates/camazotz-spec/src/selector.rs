@@ -138,6 +138,8 @@ mod tests {
             direction: Direction::ClientToDevice,
             role: MessageRole::Request,
             responds_to: None,
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: vec![token(0, 1), token(2, 3), token(6, 1)],

@@ -109,6 +109,16 @@ pub struct MessageType {
     /// Para uma resposta, o `id` do tipo de pedido que ela responde.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responds_to: Option<String>,
+    /// Outros tipos de pedido que o mesmo tipo de resposta também responde, além de `responds_to`. Só existe quando a
+    /// resposta não diz a qual pedido responde (JSON por linha: o método mora no pedido) e um único tipo de resposta
+    /// atende a todos os métodos. Exige `responds_to`, que fica com o tipo de pedido mais frequente.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub responds_to_also: Vec<String>,
+    /// Só em pedido cujo opcode tem máscara: os valores do campo do opcode inteiro (com os bits de flag) que recebem
+    /// resposta. Vazio vale "todo valor do tipo recebe resposta". Serve a protocolos em que os bits de flag mudam se há
+    /// resposta (o QoS de uma publicação), sem criar um tipo por combinação de flags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_opcodes: Vec<u64>,
     /// Nível e motivo de fallback da resposta que o simulador dá para este tipo. Só faz sentido em respostas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<ResponseFidelity>,
@@ -120,6 +130,19 @@ pub struct MessageType {
 }
 
 impl MessageType {
+    /// Os `id` dos tipos de pedido que a resposta responde: `responds_to` primeiro, depois `responds_to_also`.
+    pub fn request_ids(&self) -> impl Iterator<Item = &str> {
+        self.responds_to
+            .iter()
+            .chain(&self.responds_to_also)
+            .map(String::as_str)
+    }
+
+    /// A resposta responde ao tipo de pedido `request_id` (pelo vínculo principal ou por um dos adicionais).
+    pub fn answers(&self, request_id: &str) -> bool {
+        self.request_ids().any(|id| id == request_id)
+    }
+
     /// Algum campo tem largura variável (`delimiter`).
     pub fn has_variable_fields(&self) -> bool {
         self.fields.iter().any(|field| field.delimiter.is_some())
@@ -232,6 +255,8 @@ mod resolved_tests {
             direction: Direction::ClientToDevice,
             role: MessageRole::Request,
             responds_to: None,
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields,

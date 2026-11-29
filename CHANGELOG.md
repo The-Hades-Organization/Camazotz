@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
+### Added
+
+- A response type can answer several request types: the optional `responds_to_also` list of the specification (see `docs/spec-format.md`). For JSON per line, where the response carries no method, `infer` links the single response type to every method when the echoed id confirms the pairs, and the simulator, `fidelity`, `diff` and `emit` read all the links. Specifications without the field read, write and behave as before.
+- New corpus protocol `jsonline` (generator `corpus/scripts/generate_jsonline.py`): a device that listens and speaks one JSON object per line, with 15 methods seen a few times each, an echoed id, errors and unsolicited notifications.
+- Header-block framing: `camazotz-infer` detects a stream made of a start line, `Name: value` headers ended by CRLF, an empty line and a body whose size is declared in a header (the header name comes from the data; no body when it is absent) in both directions, and prefers it to a byte delimiter when it explains the boundaries better. The specification gets the optional `framing` object (`header_block`), the simulator separates the requests by it (the `to_device` direction; `from_device` only records what inference found), and the request type comes from the method and resource of the start line. New corpus protocol `headertext` (generator `corpus/scripts/generate_headertext.py`). Limits: binary frames interleaved in the same stream are not framed, `emit dissector` skips such a stream and `validate` does not frame it. See `docs/spec-format.md`.
+
+### Fixed
+
+- `camazotz fidelity` no longer reports more than the simulator delivers. A request with no recorded response that the simulator also left unanswered is left out of the N0 and N1 denominators and counted apart (`unpaired`) instead of passing; a request no message type explains counts as failed in N0 and N1 (`unclassified`); the Markdown says how many of each. A level that was not measured now reads `not measured (<reason>)` in the table, and `request_keyed` appears as not measured with its reason when no exchange has a recorded response. A run with no request/response exchange prints a warning, and a run where no level applied exits with the new code `4` (it exited `0`). Two-target measurements (`--a/--b`) keep counting shared silence as identical. See `docs/fidelity.md`.
+- A constant field whose recorded value is longer than its width no longer stops the simulator from matching: the matcher compares the constant over the width of the field only, and the inference keeps a constant value within the width of its field.
+- A stream cipher over short text is now reported as encrypted. The entropy check compares a sample with the maximum entropy a sample of that size can reach (a fixed 7.0 bits per byte missed short JSON encrypted with a simple key), and messages shorter than the 256-byte window are judged together. New corpus protocol `xorlen` (generator `corpus/scripts/generate_xorlen.py`): a 4-byte length prefix and a JSON body encrypted with an XOR autokey cipher.
+- Request direction, framing and request separation for a binary protocol in which the device speaks first. When the device opens every session but sends more messages than the client, its first message is read as an unanswered greeting and the client direction carries the requests (a warning says so). A length prefix that fits only by chance (the steadiest header byte repeats less than four times per value) loses confidence, so start/end delimiters win. Short commands of varying length between the same start and end bytes are framed by those bytes, so several commands arriving in one buffer are answered one by one. New corpus protocol `bannerbin` (generator `corpus/scripts/generate_bannerbin.py`).
+- `infer` no longer turns recorded replies into spontaneous device messages: a device message that arrives right after a client message (in most of its occurrences) is not initiative even when no request type pairs with it, a periodic rhythm needs regular intervals without a client message before, and a specification with no request type infers no initiative at all.
+- `infer` prints a warning on stderr when it finds no request/response pair, and exits with the new code `4` when a capture with messages on both sides yields no request type (the specification is still written). `simulate` refuses a specification with no request type and no device initiative.
+- Responses that existed but did not pair with their request. The simulator's matcher stops reading constants at the first gap between fields (a name or another variable-length region), so a type is no longer lost because of bytes past that gap. A request no type matches strictly is classified by the type whose opcode agrees and that has the most matching constants; the opcode alone is not enough when the type declares constants and none matches. A request that opens a conversation after a session reached its `end` state restarts the state cursor.
+- The simulator classifies a request by its whole opcode byte when the type's opcode is masked and the byte is one of the values the opcode field lists (the QoS levels of an `mqtt` publication), so no request is left without a type for its flag bits; field detection keeps the masked opcode. A masked request type gains an optional `answered_opcodes` (additive; see `docs/spec-format.md`): `infer` writes the whole-opcode values that get a response when others do not, and the simulator stays silent on the rest (a QoS 0 publication gets no PUBACK). `mqtt` N1 goes from 50.0% to 76.0%; the PUBACK identifier (not an echo of the request) and a publication answered by the broker's forwarded publication stay as known limits.
+- Fidelity on the corpus: N1 for `dns` 79.3% to 100%, `mqtt` 50.0% to 76.0%, `xorlen` 0% to 100%; the floors are back in the end-to-end tests. Limit: `bannerbin` still has no request/response pair (its replies are tagged as device initiative).
+- In JSON-per-line text (`{"id":N,"method":"...","params":[...]}`) the message type is now the value of `method`, one request type per method (`to_device.key_get_item`...), instead of a type cut by a fixed byte or by a quote/comma byte. The type key scans the quotes as a fourth separator, and a fixed byte whose values spread almost evenly over many values (an encrypted or hashed byte) is no longer taken as an opcode.
+- A request type with no recorded sample is no longer framed as a header block because the stream declares that framing.
+- `camazotz --help` and `docs/fidelity.md` say that `fidelity` exits `4` when no level was measured, also with `--min-percent` or `--fail-on-regression` (the docs said `3`).
+- `infer` on JSON per line: when the echoed id does not confirm every method, the response is linked to its most common request type like any other and a warning says so, instead of being left unlinked in silence. The "no request/response pair" warning reads the links of the written specification.
+
+### Known limits
+
+- `mqtt` N1 stays at 76%: the echo of an identifier at a variable position of the request and the choice of a response by content are left for the next version.
+- `bannerbin` has no request/response pair: its responses are tagged as device initiative.
+- RTP over UDP is not covered.
+- The window that decides which opcode values get an answer (`answered_opcodes`) counts any later message of the other direction as the answer, so an unsolicited device message can mark an unanswered request as answered. Planned for 0.3.0.
+- The entropy ratio for short samples can flag base64 text as encrypted or compressed. Planned for 0.3.0.
+- A length prefix over a short capture with a rolling header byte loses confidence and can lose to a delimiter reading. Planned for 0.3.0.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

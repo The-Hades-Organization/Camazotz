@@ -35,6 +35,8 @@ fn request() -> MessageType {
         direction: Direction::ClientToDevice,
         role: MessageRole::Request,
         responds_to: None,
+        responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![
@@ -67,6 +69,8 @@ fn response() -> MessageType {
         direction: Direction::DeviceToClient,
         role: MessageRole::Response,
         responds_to: Some("read-request".to_owned()),
+        responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
         initiative: None,
         fields: vec![

@@ -308,3 +308,19 @@ fn diff_between_two_simulators_of_the_same_recording_reports_most_responses_equi
         "only {equivalent}% of the responses are equivalent"
     );
 }
+
+#[test]
+fn given_nothing_measured_when_reading_the_docs_and_help_then_they_say_code_4_wins_over_min_percent() {
+    let docs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/fidelity.md"))
+        .expect("read docs/fidelity.md");
+    assert!(
+        !docs.contains("still exits `3`"),
+        "the doc still says nothing measured exits 3"
+    );
+    assert!(
+        docs.contains("exits `4` even when those flags are given"),
+        "the doc does not state code 4 wins"
+    );
+    let help = String::from_utf8_lossy(&camazotz(&["--help"]).stdout).into_owned();
+    assert!(help.contains("also with `--min-percent`"), "{help}");
+}

@@ -141,6 +141,7 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         return Err(CliError::usage("pass --listen <ADDR> or --connect <ADDR>"));
     }
     let spec = load_spec(&args.spec)?;
+    refuse_silent_spec(&spec)?;
     let role = match spec.protocol.device_role {
         camazotz_spec::DeviceRole::Server => camazotz_capture::DeviceRole::Server,
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
@@ -374,5 +375,73 @@ fn announce(address: io::Result<SocketAddr>, transport: &str) -> Result<(), CliE
 async fn ctrl_c() {
     if let Err(err) = tokio::signal::ctrl_c().await {
         eprintln!("cannot wait for Ctrl-C ({err}); stopping");
+    }
+}
+
+/// Uma especificação sem tipo de pedido e sem iniciativa do dispositivo deixaria o simulador mudo (ou, pior, a falar
+/// o que não deve): recusa subir em vez de aceitar a conexão e não responder.
+fn refuse_silent_spec(spec: &camazotz_spec::Spec) -> Result<(), CliError> {
+    let has_requests = spec
+        .messages
+        .iter()
+        .any(|message| message.role == camazotz_spec::MessageRole::Request);
+    let has_initiative = spec.messages.iter().any(|message| message.initiative.is_some());
+    if has_requests || has_initiative {
+        return Ok(());
+    }
+    Err(CliError::failure(
+        "the specification has no request type and no device initiative: the simulator would have nothing to send; \
+         re-run `camazotz infer` on a capture where requests and responses pair up",
+    ))
+}
+
+#[cfg(test)]
+mod silent_spec_tests {
+    use camazotz_spec::{
+        DeviceRole, Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Protocol, Spec, Transport,
+    };
+
+    use super::refuse_silent_spec;
+
+    fn response(initiative: Option<Initiative>) -> MessageType {
+        MessageType {
+            id: "from_device.t01".to_string(),
+            opcode: None,
+            type_key: None,
+            direction: Direction::DeviceToClient,
+            role: MessageRole::Response,
+            responds_to: None,
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
+            fidelity: None,
+            initiative,
+            fields: Vec::new(),
+        }
+    }
+
+    fn spec_with(message: MessageType) -> Spec {
+        let mut spec = Spec::new(Protocol {
+            name: "synthetic".to_string(),
+            transport: Transport::Tcp,
+            device_role: DeviceRole::Server,
+            port: None,
+        });
+        spec.messages.push(message);
+        spec
+    }
+
+    #[test]
+    fn given_no_request_and_no_initiative_then_simulate_refuses_with_a_clear_message() {
+        let err = refuse_silent_spec(&spec_with(response(None))).expect_err("especificação muda");
+        assert!(err.to_string().contains("no request type and no device initiative"));
+    }
+
+    #[test]
+    fn given_a_device_initiative_without_requests_then_simulate_starts() {
+        let initiative = Initiative {
+            basis: InitiativeBasis::UnsolicitedRepeated,
+            evidence: Vec::new(),
+        };
+        assert!(refuse_silent_spec(&spec_with(response(Some(initiative)))).is_ok());
     }
 }

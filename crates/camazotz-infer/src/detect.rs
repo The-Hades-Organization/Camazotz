@@ -327,25 +327,28 @@ fn request_fields_of<'a>(
     else {
         return Vec::new();
     };
-    let Some(request_kind) = fields
-        .types
-        .iter()
-        .find(|candidate| candidate.type_id == pairing.request_type)
-    else {
-        return Vec::new();
-    };
-    let request_of: std::collections::BTreeMap<usize, usize> = pairing
-        .pairs
-        .iter()
-        .map(|(request, response)| (*response, *request))
-        .collect();
-    (0..request_kind.fields.len())
+    // Cada resposta com o pedido pareado e o tipo dele: com vários tipos de pedido o campo `index` é o de cada
+    // pedido no seu próprio tipo, e só os campos que existem em todos eles podem ser eco.
+    let mut request_of: std::collections::BTreeMap<usize, (usize, &TypeFields)> = Default::default();
+    let mut field_count = usize::MAX;
+    for (request_type, pairs) in pairing.links() {
+        let Some(request_kind) = fields.types.iter().find(|candidate| candidate.type_id == request_type) else {
+            return Vec::new();
+        };
+        field_count = field_count.min(request_kind.fields.len());
+        request_of.extend(
+            pairs
+                .iter()
+                .map(|(request, response)| (*response, (*request, request_kind))),
+        );
+    }
+    (0..field_count)
         .map(|index| RequestField {
             index,
             values: samples
                 .iter()
                 .map(|sample| {
-                    let request = request_of.get(&sample.message)?;
+                    let (request, request_kind) = request_of.get(&sample.message)?;
                     field_slice(flows, types, request_kind, *request, index)
                 })
                 .collect(),
@@ -412,7 +415,11 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
         .types
         .iter()
         .filter_map(|kind| kind.responds_to.as_ref())
-        .flat_map(|pairing| pairing.pairs.iter().map(|(request, response)| (*response, *request)))
+        .flat_map(|pairing| {
+            pairing
+                .links()
+                .flat_map(|(_, pairs)| pairs.iter().map(|(request, response)| (*response, *request)))
+        })
         .collect();
     // Valores de cada posição por sentido, para a sequência da família.
     let mut families: std::collections::BTreeMap<(bool, usize, usize, bool), Vec<FamilyValue>> = Default::default();

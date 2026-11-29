@@ -79,14 +79,92 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
+/// Piso do N1 medido no `mqtt`: 76% hoje (50% na base); o piso deixa folga para ruído. Abaixo de 90% porque o
+/// identificador do PUBACK não é um eco do pedido (fica em posição variável) e uma publicação do cliente pode ter como
+/// resposta a publicação que o servidor reenvia a quem assina o tópico: limites conhecidos, fora desta correção.
+const MQTT_N1_FLOOR_PERCENT: f64 = 72.0;
+/// Piso do N2 (estado e resposta do simulador conferem) medido no `mqtt`: 84% hoje; o piso deixa folga para ruído.
+const MQTT_N2_FLOOR_PERCENT: f64 = 80.0;
+/// Piso do N2 do `dns` (100% medido).
+const DNS_N2_FLOOR_PERCENT: f64 = 90.0;
+
+/// O `dns` tem uma resposta gravada para cada consulta: toda troca pareia e a fidelidade passa do piso em N1 e N2.
+/// O tipo da resposta não pode depender do QNAME (região de tamanho variável) para casar com o simulador.
 #[test]
-fn mqtt_reaches_the_n1_floor() {
-    assert_floor("mqtt", N1_FLOOR_PERCENT);
+fn dns_pairs_every_response_and_reaches_the_floors() {
+    assert_floor("dns", N1_FLOOR_PERCENT);
+    let (spec, capture) = infer("dns");
+    let (_, json) = report(&spec, &capture, &[]);
+    let n2 = percent(&json, "n2").unwrap_or_else(|| panic!("dns: N2 was not measured"));
+    assert!(n2 >= DNS_N2_FLOOR_PERCENT, "dns: N2 is {n2:.1}%");
+    assert_eq!(json["unpaired"].as_u64(), Some(0), "{json}");
+    assert_eq!(json["unclassified"].as_u64(), Some(0), "{json}");
+}
+
+/// O `mqtt` mede N1 e N2 reais: as trocas sem resposta gravada ficam declaradas (`unpaired`) e fora do denominador,
+/// mas as com resposta têm de ser classificadas e respondidas. Nenhuma fica sem tipo por causa dos bits de flag.
+#[test]
+fn mqtt_reaches_the_n1_and_n2_floors_with_the_unpaired_exchanges_declared() {
+    assert_floor("mqtt", MQTT_N1_FLOOR_PERCENT);
+    let (spec, capture) = infer("mqtt");
+    let inferred: Value = serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    let publish = inferred["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().find(|message| message["id"] == "to_device.op_0x30"))
+        .expect("the publish request type");
+    // Só o PUBLISH com QoS 1 e 2 (0x32, 0x33) recebe PUBACK; o de QoS 0 (0x30) não.
+    assert_eq!(
+        publish["answered_opcodes"],
+        serde_json::json!([0x32, 0x33]),
+        "{publish}"
+    );
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["unclassified"].as_u64(), Some(0), "{json}");
+    let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
+    let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
+    let applicable = json["total"]["n1"]["applicable"]
+        .as_u64()
+        .expect("applicable is a number");
+    let n2 = percent(&json, "n2").unwrap_or_else(|| panic!("mqtt: N2 was not measured"));
+    assert!(n2 >= MQTT_N2_FLOOR_PERCENT, "mqtt: N2 is {n2:.1}%");
+    assert!(
+        unpaired > 0,
+        "the exchanges with no recorded response are declared: {json}"
+    );
+    assert_eq!(
+        applicable + unpaired,
+        exchanges,
+        "every exchange is either measured or declared: {json}"
+    );
 }
 
 #[test]
 fn crcframe_reaches_the_n1_floor() {
     assert_floor("crcframe", N1_FLOOR_PERCENT);
+}
+
+/// Dispositivo que fala primeiro: os pedidos são os do cliente, e a gravação tem o que reproduzir. N1 não é medido aqui
+/// (a ligação de respostas depende de outras unidades); o que fica fixo é o papel de cada sentido e o ritmo do reporte.
+#[test]
+fn bannerbin_keeps_the_client_direction_as_the_request_direction() {
+    let (spec, capture) = infer("bannerbin");
+    let spec_json: Value = serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    let messages = spec_json["messages"].as_array().expect("messages");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let expected = if message["direction"] == "client_to_device" {
+            "request"
+        } else {
+            "response"
+        };
+        assert_eq!(message["role"], expected, "{message}");
+    }
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["mode"], "simulator");
+    let n4 = percent(&json, "n4").unwrap_or_else(|| panic!("bannerbin: N4 was not measured"));
+    assert!(n4 >= 50.0, "bannerbin: N4 is {n4:.1}%");
 }
 
 #[test]

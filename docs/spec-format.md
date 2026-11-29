@@ -65,9 +65,27 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `direction` | `client_to_device`, `device_to_client` | |
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
+| `responds_to_also` | array of strings, optional | Further request types the same response type answers, besides `responds_to`. For protocols whose response carries no method (JSON per line: `{"id":N,"result":[...]}`), where one response type answers every method. Only on a response that has `responds_to`, which keeps the most frequent request type; each `id` must be a request type of the opposite direction, listed once. Absent in a specification written before the field existed, which reads and behaves as before. See [Response to several request types](#response-to-several-request-types) |
+| `answered_opcodes` | array of integers, optional | Only on a request whose `opcode` has a `mask`: the values of the whole opcode field (flag bits included) that get a response. For protocols where the flag bits decide whether the device answers (the QoS of a publication), without one type per flag combination. Empty or absent: every value of the type is answered, as in a specification written before the field existed. Each value must equal `value` under `mask`. The simulator stays silent on a request whose whole opcode is not listed; `infer` writes the list when some values of the type are answered and others are not. See [Answered opcode values](#answered-opcode-values) |
 | `fidelity` | object, optional | Level and fallback reason of the simulator's answer to this type. Only on responses |
 | `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
+
+### Response to several request types
+
+A response type answers the request types in `responds_to` and `responds_to_also`. `infer` writes the list when the response has no key of its own, the pairs it found answer requests of several types keyed by a JSON token (the method), and the id the request sends comes back in the response in almost every pair (a token that changes from one request to the next). The simulator then pairs a response with any of those request types, and an `echo` field must exist in every one of them. `emit report` lists all of them under "Responds to". A pairing by arrival order alone does not write the list, since nothing proves which method the response answers.
+
+### Answered opcode values
+
+A type whose `opcode` has a `mask` covers every flag combination of that opcode. When the recording shows that only some of those values are answered, `infer` lists them in `answered_opcodes`: a value counts as answered when most of its requests have a response. The list is written only when it separates answered values from unanswered ones. The simulator classifies the request by the type as usual, advances the state machine, and sends nothing when the whole opcode is not in the list.
+
+### Initiative inference
+
+`infer` marks a device type with `initiative` only on evidence that the device speaks without being asked:
+
+- a device message that arrives right after a client message, in most of the occurrences of its type, is a response, even when no request type pairs with it (this needs the arrival order of the capture; without it only the pairing counts);
+- `unsolicited_repeated` also needs a rhythm that does not come from the client: the intervals between the type's messages in a session, with no client message in between, must be regular when there are enough of them to tell;
+- a specification with no request type carries no initiative inferred from responses. `infer` then warns on stderr and, when the capture has messages on both sides, exits with code `4` (the specification is still written); `simulate` refuses a specification with no request type and no initiative.
 
 ## Field
 
@@ -291,12 +309,36 @@ Optional top-level array `selectors`: for a request type, the fields whose value
 
 A type with no `selectors` entry (the detector needs values that repeat, so a type whose paths each appear once gets none) falls back, when no recorded request has the same content, to the exchanges whose header equals the request's once the body, the echoed fields and the fields that change by themselves are ignored; among them the one sharing the most equal fields (the resource path included) answers, logged `nearest`. No spec change is needed.
 
+## Framing
+
+The optional `framing` object says how the messages of a direction are separated in a TCP stream when the type alone does not tell. Each direction is optional (`to_device` for the requests of a device that serves, `from_device` for the responses); a direction without an entry follows the rules of each type, and a specification without `framing` behaves as before.
+
+```json
+"framing": {
+  "to_device": { "kind": "header_block", "length_header": "Body-Length" },
+  "from_device": { "kind": "header_block", "length_header": "Body-Length" }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `kind` | string | `header_block` (the only kind so far): a start line, headers `Name: value` ended by CRLF, an empty line and a body |
+| `length_header` | string, optional | Name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: the message ends at the empty line |
+
+**Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+
+**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, (`from_device` only records what inference found). The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+
+Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
+
 ## Validation
 
 `Spec::from_json` and `Spec::to_json` both validate, so a file that does not read back is never written. Beyond the JSON types, a specification is rejected when:
 
 - two message types share an `id`;
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
+- `responds_to_also` sits on a request or on a response with no `responds_to`, names a type that is not a request of the opposite direction, or repeats a type (the primary one included);
+- `answered_opcodes` sits on a type that is not a request, on a type whose opcode has no `mask`, or lists a value that does not equal the opcode `value` under the `mask`;
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;

@@ -10,19 +10,16 @@ pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
     if field.samples.iter().any(|sample| sample.bytes != first.bytes) {
         return None;
     }
+    // Campo de largura aberta declara só a menor largura; o valor da constante não passa do que o campo ocupa.
+    let value = &first.bytes[..first.bytes.len().min(field.width)];
     let count = field.samples.len();
     let weak = count < MIN_CONSTANT_SAMPLES;
-    let mut evidence = vec![format!(
-        "the same {} byte(s) in all {count} message(s)",
-        first.bytes.len()
-    )];
+    let mut evidence = vec![format!("the same {} byte(s) in all {count} message(s)", value.len())];
     if weak {
         evidence.push("seen in a single message: no variation to compare, so the constant is weak".to_string());
     }
     Some(Candidate {
-        semantics: SemanticClass::Constant {
-            value: first.bytes.to_vec(),
-        },
+        semantics: SemanticClass::Constant { value: value.to_vec() },
         confidence: confidence_from_count(count),
         evidence,
         messages: field.evidence_messages(),
@@ -61,6 +58,17 @@ mod tests {
         let found = detect(&field).expect("constante");
         assert!(found.weak);
         assert!(found.confidence < 0.3);
+    }
+
+    #[test]
+    fn given_a_variable_width_field_with_identical_longer_samples_when_detecting_then_the_value_stays_within_the_width()
+    {
+        let bytes = vec![vec![1u8, 2, 3, 4]; 5];
+        let mut field = build(&bytes, &[8; 5], &[0; 5], Endianness::Big);
+        field.width = 1;
+        field.variable = true;
+        let found = detect(&field).expect("constante");
+        assert_eq!(found.semantics, SemanticClass::Constant { value: vec![1] });
     }
 
     #[test]
