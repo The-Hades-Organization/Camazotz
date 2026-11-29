@@ -31,6 +31,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, also: &[&str]
         role,
         responds_to: responds_to.map(str::to_owned),
         responds_to_also: also.iter().map(|id| (*id).to_owned()).collect(),
+        answered_opcodes: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![field("a", 0)],
@@ -165,4 +166,50 @@ fn given_an_echo_missing_in_one_of_the_requests_when_validating_then_it_is_rejec
     reply.fields[0].rule = Some(FieldRule::Echo(EchoRule { request_field: 1 }));
     all.push(reply);
     assert!(rejected(all).contains("echoes request field 1 that does not exist"));
+}
+
+fn masked_request(answered: &[u64]) -> MessageType {
+    let mut request = message("publish", MessageRole::Request, None, &[]);
+    request.opcode = Some(camazotz_spec::Opcode {
+        offset: 0,
+        width: 1,
+        endianness: Endianness::Big,
+        mask: Some(0xf0),
+        value: 0x30,
+    });
+    request.answered_opcodes = answered.to_vec();
+    request
+}
+
+#[test]
+fn given_answered_opcodes_on_a_masked_request_when_round_tripped_then_it_is_identical() {
+    let original = spec(vec![masked_request(&[0x32, 0x33])]);
+    let json = original.to_json().expect("valid");
+    assert!(json.contains("\"answered_opcodes\""), "{json}");
+    assert_eq!(Spec::from_json(&json).expect("reads back"), original);
+}
+
+#[test]
+fn given_no_answered_opcodes_when_serialized_then_the_key_is_absent() {
+    let json = spec(vec![masked_request(&[])]).to_json().expect("valid");
+    assert!(!json.contains("answered_opcodes"), "{json}");
+}
+
+#[test]
+fn given_answered_opcodes_without_a_mask_when_validating_then_it_is_rejected() {
+    let mut request = masked_request(&[0x30]);
+    request.opcode.as_mut().unwrap().mask = None;
+    assert!(rejected(vec![request]).contains("no masked opcode"));
+}
+
+#[test]
+fn given_an_answered_opcode_outside_the_type_when_validating_then_it_is_rejected() {
+    assert!(rejected(vec![masked_request(&[0x42])]).contains("does not match"));
+}
+
+#[test]
+fn given_answered_opcodes_on_a_response_when_validating_then_it_is_rejected() {
+    let mut response = message("reply", MessageRole::Response, None, &[]);
+    response.answered_opcodes = vec![0x30];
+    assert!(rejected(vec![response]).contains("is not a request"));
 }

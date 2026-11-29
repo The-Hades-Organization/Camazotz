@@ -24,7 +24,7 @@ use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
-use crate::matcher::{classify, signature_len};
+use crate::matcher::{classify, is_answered, signature_len};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
     NEAREST, SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
@@ -594,11 +594,23 @@ impl Plan {
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        // Sessão que terminou e pedido que abre outra: o cursor recomeça antes de o estado ser lido.
+        if let (Some(index), Some(machine), Some(cursor)) = (kind, self.spec.states.as_ref(), state.cursor.as_mut()) {
+            cursor.restart_if_ended(machine, &self.spec.messages[index].id);
+        }
         let before = state.conversation_state().map(str::to_owned);
         let mut trace = kind
             .filter(|_| enforce)
             .and_then(|index| self.consult(state, &self.spec.messages[index].id));
         if trace.as_ref().is_some_and(|trace| trace.refused) {
+            return Reply {
+                request_type,
+                response: None,
+                trace,
+            };
+        }
+        // Pedido cujo valor de opcode inteiro não recebe resposta na referência (QoS 0): avança a máquina e cala.
+        if kind.is_some_and(|index| !is_answered(&self.spec.messages[index], request)) {
             return Reply {
                 request_type,
                 response: None,

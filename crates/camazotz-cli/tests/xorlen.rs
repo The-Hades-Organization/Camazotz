@@ -6,11 +6,12 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-/// Medido com a fidelidade honesta: 10 trocas sem tipo (falham em N0 e N1) e 38 sem resposta gravada nem simulada
-/// (fora do denominador, declaradas). Antes de o relatório declarar as trocas sem par, elas contavam como acerto
-/// (38 de 48, 79,2%); o piso de 75% só se sustentava por isso. O que falta é a inferência de tipos sobre o texto
-/// cifrado e o pareamento das respostas, que não são desta unidade.
+/// Total de trocas do corpus: 14 com resposta gravada (medidas) e 34 sem resposta gravada nem simulada (declaradas).
+/// O N1 medido é 100% sobre as 14; o piso de 90% só vale porque as trocas sem par ficam fora do denominador e
+/// declaradas, e as sem tipo contam como falha.
 const EXCHANGES: u64 = 48;
+/// Piso do N1 medido (100% hoje).
+const N1_FLOOR_PERCENT: f64 = 90.0;
 
 fn capture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/xorlen/capture.pcap")
@@ -72,13 +73,12 @@ fn given_the_xorlen_capture_when_measuring_fidelity_then_every_exchange_is_measu
     let applicable = json["total"]["n1"]["applicable"]
         .as_u64()
         .expect("applicable is a number");
+    let n1 = json["total"]["n1"]["percent"].as_f64().expect("N1 is measured");
+    assert!(n1 >= N1_FLOOR_PERCENT, "N1 is {n1:.1}%: {json}");
+    assert_eq!(unclassified, 0, "every request is explained by a message type: {json}");
     assert!(
         unpaired > 0,
         "exchanges with no response on either side are declared: {json}"
-    );
-    assert!(
-        unclassified > 0,
-        "exchanges no message type explains are declared: {json}"
     );
     assert_eq!(
         applicable + unpaired,

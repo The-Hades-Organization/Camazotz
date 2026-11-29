@@ -365,6 +365,7 @@ pub(crate) mod tests_support {
             role: MessageRole::Request,
             responds_to: None,
             responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: vec![head, field("a", 1, 2), field("b", 3, 1)],

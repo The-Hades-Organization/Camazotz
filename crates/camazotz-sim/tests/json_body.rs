@@ -49,6 +49,7 @@ fn message(id: &str, direction: Direction, role: MessageRole, fields: Vec<Field>
         role,
         responds_to: (role == MessageRole::Response).then(|| "ask".to_owned()),
         responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
         initiative: None,

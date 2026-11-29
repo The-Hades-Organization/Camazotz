@@ -66,6 +66,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |
 | `responds_to_also` | array of strings, optional | Further request types the same response type answers, besides `responds_to`. For protocols whose response carries no method (JSON per line: `{"id":N,"result":[...]}`), where one response type answers every method. Only on a response that has `responds_to`, which keeps the most frequent request type; each `id` must be a request type of the opposite direction, listed once. Absent in a specification written before the field existed, which reads and behaves as before. See [Response to several request types](#response-to-several-request-types) |
+| `answered_opcodes` | array of integers, optional | Only on a request whose `opcode` has a `mask`: the values of the whole opcode field (flag bits included) that get a response. For protocols where the flag bits decide whether the device answers (the QoS of a publication), without one type per flag combination. Empty or absent: every value of the type is answered, as in a specification written before the field existed. Each value must equal `value` under `mask`. The simulator stays silent on a request whose whole opcode is not listed; `infer` writes the list when some values of the type are answered and others are not. See [Answered opcode values](#answered-opcode-values) |
 | `fidelity` | object, optional | Level and fallback reason of the simulator's answer to this type. Only on responses |
 | `initiative` | object, optional | Present only when the recording shows the device sending this type without being asked: `basis` (`first_of_session`: first device message of a session with no request before it; `unsolicited_repeated`: it appears with no pending request on more than one occasion) and `evidence` (indices of the recorded messages that show it, optional). Only on `device_to_client` types. The simulator sends on its own only the types marked this way, in the recorded order and rhythm; every other device message is sent only in answer to a request. A specification without it makes the simulator wait for the first request |
 | `fields` | array | In the order they appear in the message |
@@ -73,6 +74,10 @@ The specification is one JSON file, the single source of every Camazotz output (
 ### Response to several request types
 
 A response type answers the request types in `responds_to` and `responds_to_also`. `infer` writes the list when the response has no key of its own, the pairs it found answer requests of several types keyed by a JSON token (the method), and the id the request sends comes back in the response in almost every pair (a token that changes from one request to the next). The simulator then pairs a response with any of those request types, and an `echo` field must exist in every one of them. `emit report` lists all of them under "Responds to". A pairing by arrival order alone does not write the list, since nothing proves which method the response answers.
+
+### Answered opcode values
+
+A type whose `opcode` has a `mask` covers every flag combination of that opcode. When the recording shows that only some of those values are answered, `infer` lists them in `answered_opcodes`: a value counts as answered when most of its requests have a response. The list is written only when it separates answered values from unanswered ones. The simulator classifies the request by the type as usual, advances the state machine, and sends nothing when the whole opcode is not in the list.
 
 ### Initiative inference
 
@@ -333,6 +338,7 @@ Limits: binary frames interleaved in the same stream (marker byte, channel and 2
 - two message types share an `id`;
 - `responds_to` or `fidelity` sits on a request, or `responds_to` names a type that does not exist;
 - `responds_to_also` sits on a request or on a response with no `responds_to`, names a type that is not a request of the opposite direction, or repeats a type (the primary one included);
+- `answered_opcodes` sits on a type that is not a request, on a type whose opcode has no `mask`, or lists a value that does not equal the opcode `value` under the `mask`;
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;

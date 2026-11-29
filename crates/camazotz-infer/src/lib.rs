@@ -11,6 +11,7 @@
 
 mod align;
 mod analyze;
+mod answered;
 mod ascii_length;
 mod cluster;
 mod content;
@@ -53,6 +54,7 @@ mod timing;
 mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
+pub use answered::with_answered_opcodes;
 pub use content::{Classification, ContentKind, classify};
 pub use data::with_data;
 pub use detect::{

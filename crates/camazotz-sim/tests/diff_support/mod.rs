@@ -55,6 +55,7 @@ fn response_type(id: &str, kind: u8, tail: [Field; 2]) -> MessageType {
         role: MessageRole::Response,
         responds_to: Some(format!("{id}-request")),
         responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![
@@ -83,6 +84,7 @@ fn request_type(id: &str, op: u8) -> MessageType {
         role: MessageRole::Request,
         responds_to: None,
         responds_to_also: Vec::new(),
+        answered_opcodes: Vec::new(),
         fidelity: None,
         initiative: None,
         fields: vec![

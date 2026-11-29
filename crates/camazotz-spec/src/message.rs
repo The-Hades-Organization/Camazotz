@@ -114,6 +114,11 @@ pub struct MessageType {
     /// atende a todos os métodos. Exige `responds_to`, que fica com o tipo de pedido mais frequente.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub responds_to_also: Vec<String>,
+    /// Só em pedido cujo opcode tem máscara: os valores do campo do opcode inteiro (com os bits de flag) que recebem
+    /// resposta. Vazio vale "todo valor do tipo recebe resposta". Serve a protocolos em que os bits de flag mudam se há
+    /// resposta (o QoS de uma publicação), sem criar um tipo por combinação de flags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_opcodes: Vec<u64>,
     /// Nível e motivo de fallback da resposta que o simulador dá para este tipo. Só faz sentido em respostas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<ResponseFidelity>,
@@ -251,6 +256,7 @@ mod resolved_tests {
             role: MessageRole::Request,
             responds_to: None,
             responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields,

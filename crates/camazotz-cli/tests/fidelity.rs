@@ -79,37 +79,63 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
-/// Com as confirmações pareadas, o `mqtt` tem 102 das 147 trocas medidas (N1 em ~50%, não 100%). As 45 sem resposta
-/// gravada nem simulada saem do denominador e as 51 que nenhum tipo explica contam como falha: o relatório declara as
-/// duas contagens e o N1 real, sem esconder trocas. As 51 sem resposta do simulador são trabalho do pareamento.
+/// Piso do N1 medido no `mqtt`: 76% hoje (50% na base); o piso deixa folga para ruído. Abaixo de 90% porque o
+/// identificador do PUBACK não é um eco do pedido (fica em posição variável) e uma publicação do cliente pode ter como
+/// resposta a publicação que o servidor reenvia a quem assina o tópico: limites conhecidos, fora desta correção.
+const MQTT_N1_FLOOR_PERCENT: f64 = 72.0;
+/// Piso do N2 (estado e resposta do simulador conferem) medido no `mqtt`: 84% hoje; o piso deixa folga para ruído.
+const MQTT_N2_FLOOR_PERCENT: f64 = 80.0;
+/// Piso do N2 do `dns` (100% medido).
+const DNS_N2_FLOOR_PERCENT: f64 = 90.0;
+
+/// O `dns` tem uma resposta gravada para cada consulta: toda troca pareia e a fidelidade passa do piso em N1 e N2.
+/// O tipo da resposta não pode depender do QNAME (região de tamanho variável) para casar com o simulador.
 #[test]
-fn mqtt_declares_the_exchanges_it_could_not_compare() {
+fn dns_pairs_every_response_and_reaches_the_floors() {
+    assert_floor("dns", N1_FLOOR_PERCENT);
+    let (spec, capture) = infer("dns");
+    let (_, json) = report(&spec, &capture, &[]);
+    let n2 = percent(&json, "n2").unwrap_or_else(|| panic!("dns: N2 was not measured"));
+    assert!(n2 >= DNS_N2_FLOOR_PERCENT, "dns: N2 is {n2:.1}%");
+    assert_eq!(json["unpaired"].as_u64(), Some(0), "{json}");
+    assert_eq!(json["unclassified"].as_u64(), Some(0), "{json}");
+}
+
+/// O `mqtt` mede N1 e N2 reais: as trocas sem resposta gravada ficam declaradas (`unpaired`) e fora do denominador,
+/// mas as com resposta têm de ser classificadas e respondidas. Nenhuma fica sem tipo por causa dos bits de flag.
+#[test]
+fn mqtt_reaches_the_n1_and_n2_floors_with_the_unpaired_exchanges_declared() {
+    assert_floor("mqtt", MQTT_N1_FLOOR_PERCENT);
     let (spec, capture) = infer("mqtt");
+    let inferred: Value = serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    let publish = inferred["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().find(|message| message["id"] == "to_device.op_0x30"))
+        .expect("the publish request type");
+    // Só o PUBLISH com QoS 1 e 2 (0x32, 0x33) recebe PUBACK; o de QoS 0 (0x30) não.
+    assert_eq!(
+        publish["answered_opcodes"],
+        serde_json::json!([0x32, 0x33]),
+        "{publish}"
+    );
     let (output, json) = report(&spec, &capture, &[]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(json["unclassified"].as_u64(), Some(0), "{json}");
     let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
     let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
-    let unclassified = json["unclassified"].as_u64().expect("unclassified is a number");
     let applicable = json["total"]["n1"]["applicable"]
         .as_u64()
         .expect("applicable is a number");
-    let n1_percent = json["total"]["n1"]["percent"].as_f64().expect("n1 is measured");
+    let n2 = percent(&json, "n2").unwrap_or_else(|| panic!("mqtt: N2 was not measured"));
+    assert!(n2 >= MQTT_N2_FLOOR_PERCENT, "mqtt: N2 is {n2:.1}%");
     assert!(
         unpaired > 0,
-        "exchanges with no response on either side are declared: {json}"
-    );
-    assert!(
-        unclassified > 0,
-        "exchanges no message type explains are declared: {json}"
+        "the exchanges with no recorded response are declared: {json}"
     );
     assert_eq!(
         applicable + unpaired,
         exchanges,
         "every exchange is either measured or declared: {json}"
-    );
-    assert!(
-        n1_percent < N1_FLOOR_PERCENT,
-        "N1 is not inflated by the exchanges left out: {json}"
     );
 }
 
