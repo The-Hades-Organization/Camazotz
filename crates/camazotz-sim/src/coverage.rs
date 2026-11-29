@@ -1,7 +1,7 @@
 //! Cobertura: aplica a especificação a uma captura nova (mensagens já separadas) e mede quantas mensagens ela
 //! explica. Uma mensagem é explicada quando algum tipo casa com ela e todos os campos ficam dentro das regras.
 
-use camazotz_spec::{Direction, Spec};
+use camazotz_spec::{Direction, MessageType, Spec};
 use serde::Serialize;
 
 use crate::diff::percent;

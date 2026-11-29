@@ -141,7 +141,7 @@ fn numeric_rule(field: &camazotz_spec::Field, samples: &[&[u8]], first: &[u8]) -
     let step = samples
         .get(1)
         .and_then(|second| place.read(second))
-        .map_or(1, |next| next.wrapping_sub(start) & place.max_value());
+        .map_or(1, |next| wrap_into(place, i128::from(next) - i128::from(start)));
     Some(Rule::Counter { place, start, step })
 }
 
@@ -180,7 +180,8 @@ pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) ->
                 write_number(place, message, value)?;
             }
             Rule::Counter { place, start, step } => {
-                let value = start.wrapping_add(step.wrapping_mul(context.emitted)) & place.max_value();
+                let advanced = i128::from(start) + i128::from(step) * i128::from(context.emitted);
+                let value = wrap_into(place, advanced);
                 write_number(place, message, value)?;
             }
             Rule::Echo { target, source } => {
@@ -196,6 +197,18 @@ pub fn apply_rules(rules: &[Rule], message: &mut [u8], context: &Context<'_>) ->
         }
     }
     Ok(())
+}
+
+/// Leva o valor para dentro da largura do campo: binário volta por máscara de bits; decimal ASCII volta em
+/// 10^largura (o zero à esquerda é do `write`), e uma máscara de bits corromperia os dígitos.
+fn wrap_into(place: Place, value: i128) -> u64 {
+    let modulus = i128::from(place.max_value()) + 1;
+    let wrapped = if place.format == NumberFormat::AsciiDecimal || place.max_value() == u64::MAX {
+        value.rem_euclid(modulus)
+    } else {
+        value & (modulus - 1)
+    };
+    u64::try_from(wrapped).unwrap_or(0)
 }
 
 fn write_number(place: Place, message: &mut [u8], value: u64) -> Result<(), RuleError> {
@@ -426,6 +439,24 @@ mod tests {
         let mut bytes = b"000009;".to_vec();
         apply_rules(&rules, &mut bytes, &emitted(3)).unwrap();
         assert_eq!(bytes, b"000012;");
+    }
+
+    #[test]
+    fn decimal_counter_wraps_at_a_power_of_ten_and_keeps_leading_zeros() {
+        let ty = message(vec![field("id", 0, 6, SemanticClass::Counter)]);
+        let rules = derive_rules(&ty, &[b"999998;", b"999999;"], None);
+        let mut bytes = b"999998;".to_vec();
+        apply_rules(&rules, &mut bytes, &emitted(2)).unwrap();
+        assert_eq!(bytes, b"000000;");
+    }
+
+    #[test]
+    fn binary_counter_still_wraps_by_bit_mask() {
+        let ty = message(vec![field("seq", 0, 1, SemanticClass::Counter)]);
+        let rules = derive_rules(&ty, &[&[254], &[255]], None);
+        let mut bytes = vec![254];
+        apply_rules(&rules, &mut bytes, &emitted(3)).unwrap();
+        assert_eq!(bytes, vec![1]);
     }
 
     #[test]
