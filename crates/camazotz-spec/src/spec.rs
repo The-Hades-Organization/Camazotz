@@ -11,6 +11,7 @@ use crate::field::{ChecksumAlgorithm, Field, FieldRule};
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::overrides::{Override, OverrideAction};
 use crate::protocol::Protocol;
+use crate::selector::TypeSelectors;
 use crate::sensitive::SensitiveMark;
 use crate::states::StateMachine;
 use crate::timing::TimingModel;
@@ -49,6 +50,10 @@ pub struct Spec {
     /// quando ninguém corrigiu a inferência.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Override>,
+    /// Campos que determinam a resposta de cada tipo de pedido (o caminho do recurso pedido, por exemplo); ausente
+    /// quando nenhum campo seleciona a resposta.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selectors: Vec<TypeSelectors>,
 }
 
 /// Só a versão, lida antes do resto: um arquivo de esquema futuro pode ter forma que este modelo não entende, e o erro
@@ -72,6 +77,7 @@ impl Spec {
             data: None,
             actions: Vec::new(),
             overrides: Vec::new(),
+            selectors: Vec::new(),
         }
     }
 
@@ -116,6 +122,7 @@ impl Spec {
             states.validate(&self.messages)?;
         }
         validate_bodies(&self.bodies, &self.messages)?;
+        crate::selector::validate(&self.selectors, &self.messages, &self.bodies)?;
         for mark in &self.sensitive {
             let known = self
                 .messages

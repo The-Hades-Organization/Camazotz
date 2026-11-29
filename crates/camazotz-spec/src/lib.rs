@@ -18,6 +18,7 @@ mod json_scan;
 mod message;
 mod overrides;
 mod protocol;
+mod selector;
 mod sensitive;
 mod spec;
 mod states;
@@ -45,6 +46,7 @@ pub use message::{
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
 pub use protocol::{DeviceRole, Protocol, Transport};
+pub use selector::{Selector, SelectorSource, TypeSelectors};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
