@@ -109,7 +109,7 @@ fn spec(with_selectors: bool) -> Spec {
                 ),
                 0,
             ),
-            delimited(field("params", 16, 0, SemanticClass::Unknown, None), 0x04),
+            delimited(field("params", 16, 1, SemanticClass::Unknown, None), 0x04),
         ],
     };
     let item_response = MessageType {
@@ -125,7 +125,7 @@ fn spec(with_selectors: bool) -> Spec {
             start,
             echo("id", 1, 6, ID_FIELD),
             delimited(echo("path", 7, 8, PATH_FIELD), 0),
-            delimited(field("body", 16, 0, SemanticClass::Unknown, None), 0x04),
+            delimited(field("body", 16, 1, SemanticClass::Unknown, None), 0x04),
         ],
     };
     spec.messages = vec![item_request, item_response];
