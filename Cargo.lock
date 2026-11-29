@@ -33,6 +33,7 @@ version = "0.0.0"
 dependencies = [
  "camazotz-capture",
  "camazotz-spec",
+ "serde_json",
 ]
 
 [[package]]
