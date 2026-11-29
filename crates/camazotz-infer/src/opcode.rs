@@ -333,10 +333,10 @@ const MAX_LONG_LENGTH_BYTES: usize = 4;
 
 /// Faixa dos bytes de comprimento quando as mensagens são um bloco único `tag, comprimento, valor` cujo comprimento
 /// (curto ou longo, como em BER) fecha a mensagem exatamente. A forma do comprimento muda com o tamanho da mensagem e
-/// explica esse tamanho por construção: não é tipo. Cobre do primeiro byte de comprimento ao último da forma mais longa
-/// vista. `None` quando menos de `LENGTH_LIKE_SHARE` das mensagens têm essa forma.
+/// explica esse tamanho por construção: não é tipo. Cobre os bytes de comprimento; se a forma varia, tudo que vem depois deles. `None` quando menos de `LENGTH_LIKE_SHARE` das mensagens têm essa forma.
 fn single_block_length_span(messages: &[&[u8]]) -> Option<Range<usize>> {
     let mut longest = 1usize;
+    let mut shortest = usize::MAX;
     let mut fitting = 0usize;
     for message in messages {
         let Some(&first) = message.get(1) else { continue };
@@ -347,15 +347,28 @@ fn single_block_length_span(messages: &[&[u8]]) -> Option<Range<usize>> {
             if count == 0 || count > MAX_LONG_LENGTH_BYTES {
                 continue;
             }
-            let Some(bytes) = message.get(2..2 + count) else { continue };
-            (1 + count, bytes.iter().fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte)))
+            let Some(bytes) = message.get(2..2 + count) else {
+                continue;
+            };
+            (
+                1 + count,
+                bytes.iter().fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte)),
+            )
         };
         if 1 + header + size == message.len() {
             fitting += 1;
             longest = longest.max(header);
+            shortest = shortest.min(header);
         }
     }
-    (fitting as f32 >= LENGTH_LIKE_SHARE * messages.len() as f32).then(|| 1..1 + longest)
+    // Com formas de comprimento diferentes o conteúdo anda de uma mensagem para outra: nenhuma posição depois do
+    // primeiro byte de comprimento tem sempre o mesmo significado, então nenhuma pode ser opcode.
+    let end = if longest == shortest {
+        1 + longest
+    } else {
+        MAX_OFFSET.max(OPCODE_REACH)
+    };
+    (fitting as f32 >= LENGTH_LIKE_SHARE * messages.len() as f32).then(|| 1..end)
 }
 
 /// Procura o opcode de um conjunto de mensagens do mesmo sentido. `excluded` é a faixa do campo de tamanho do
