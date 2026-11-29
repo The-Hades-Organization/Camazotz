@@ -11,6 +11,10 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "camazotz_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "camazotz"
 path = "src/main.rs"
@@ -21,3 +25,5 @@ camazotz-infer.workspace = true
 camazotz-spec.workspace = true
 camazotz-sim.workspace = true
 camazotz-emit.workspace = true
+serde.workspace = true
+toml.workspace = true

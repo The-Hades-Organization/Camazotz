@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Target manifest parser in `camazotz-cli` (`manifest` module): reads `manifest.toml` and validates id, channels (role, transport, port, expected level) and script, with clear errors. Format in `docs/targets.md`.
 - `camazotz-capture` reads `pcap` and `pcapng` (memory-mapped, lazy iterators), filters by IP, port and transport protocol, reassembles TCP streams (order, retransmission, flagged holes) and groups UDP sessions, labelling each message with timestamp, session and direction.
 - Specification model in `camazotz-spec`: message types, fields with semantic class, confidence and evidence, per-response fidelity record, JSON with a schema version. Format in `docs/spec-format.md`.
 - Public corpus under `corpus/`: synthetic DNS, MQTT and Modbus/TCP captures with per-message ground truth and a generator that runs offline.
