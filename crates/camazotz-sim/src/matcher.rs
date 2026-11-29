@@ -52,23 +52,26 @@ fn constants(message: &MessageType) -> impl Iterator<Item = (&Field, usize, &[u8
     })
 }
 
+/// O opcode (com máscara) do tipo confere com a mensagem; `None` quando o tipo não declara opcode.
+fn opcode_matches(message: &MessageType, bytes: &[u8]) -> Option<bool> {
+    let opcode = message.opcode?;
+    let place = Place {
+        offset: opcode.offset,
+        width: opcode.width,
+        endianness: opcode.endianness,
+        format: NumberFormat::Binary,
+    };
+    Some(place.read(bytes).is_some_and(|raw| raw & opcode.mask.unwrap_or(u64::MAX) == opcode.value))
+}
+
 /// O tipo casa quando o opcode (com máscara) confere e, com chave textual, ela confere; sem chave, todos os campos
 /// constantes conferem. Um tipo sem opcode, chave nem constante não tem como ser reconhecido e nunca casa.
 pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
     if signature_len(message) == 0 {
         return false;
     }
-    if let Some(opcode) = message.opcode {
-        let place = Place {
-            offset: opcode.offset,
-            width: opcode.width,
-            endianness: opcode.endianness,
-            format: NumberFormat::Binary,
-        };
-        let Some(raw) = place.read(bytes) else { return false };
-        if raw & opcode.mask.unwrap_or(u64::MAX) != opcode.value {
-            return false;
-        }
+    if opcode_matches(message, bytes) == Some(false) {
+        return false;
     }
     // A chave textual identifica o tipo sozinha: em texto de largura variável os campos que vêm depois de um campo
     // maior ou menor que o gravado mudam de posição, e conferir as constantes pelo deslocamento gravado recusaria
@@ -79,8 +82,17 @@ pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
     constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
 }
 
+/// Quantas constantes do tipo conferem com a mensagem.
+fn constants_matching(message: &MessageType, bytes: &[u8]) -> usize {
+    constants(message)
+        .filter(|(field, end, value)| bytes.get(field.offset..*end) == Some(*value))
+        .count()
+}
+
 /// Índice do tipo mais específico (mais bytes de assinatura) que casa com a mensagem no sentido dado; o primeiro vence
-/// o empate.
+/// o empate. Sem casamento estrito, vale o tipo cujo opcode confere e que tem mais constantes conferindo: em mensagem
+/// de tamanho variável as constantes depois de um campo variável só valem para o tamanho em que foram gravadas, e o
+/// opcode já diz de que tipo a mensagem é.
 pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) -> Option<usize> {
     let mut best: Option<(usize, usize)> = None;
     for (index, message) in messages.iter().enumerate() {
@@ -92,7 +104,23 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
             best = Some((index, specificity));
         }
     }
-    best.map(|(index, _)| index)
+    if let Some((index, _)) = best {
+        return Some(index);
+    }
+    let mut by_opcode: Option<(usize, usize)> = None;
+    for (index, message) in messages.iter().enumerate() {
+        if message.direction != direction
+            || message.type_key.is_some()
+            || opcode_matches(message, bytes) != Some(true)
+        {
+            continue;
+        }
+        let score = constants_matching(message, bytes);
+        if by_opcode.is_none_or(|(_, current)| score > current) {
+            by_opcode = Some((index, score));
+        }
+    }
+    by_opcode.map(|(index, _)| index)
 }
 
 #[cfg(test)]
