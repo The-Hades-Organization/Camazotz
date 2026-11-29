@@ -456,14 +456,21 @@ pub fn relocate(
 /// `bytes` sem os trechos dos campos dinâmicos de `layout`, para comparar mensagens que só diferem neles (mesmo quando
 /// a largura do campo muda).
 pub fn without_dynamic(layout: &MessageType, bytes: &[u8], echoed: &[usize]) -> Vec<u8> {
+    without_dynamic_and(layout, bytes, echoed, &[])
+}
+
+/// Como `without_dynamic`, e ainda sem os trechos `extra` (por exemplo, os valores que o pedido escreve no
+/// armazenamento do dispositivo).
+pub fn without_dynamic_and(layout: &MessageType, bytes: &[u8], echoed: &[usize], extra: &[Range<usize>]) -> Vec<u8> {
     let places = dynamic_places(layout, echoed);
     bytes
         .iter()
         .enumerate()
         .filter(|(index, _)| {
-            !places
-                .iter()
-                .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(index)))
+            !extra.iter().any(|range| range.contains(index))
+                && !places
+                    .iter()
+                    .any(|place| place.end().is_some_and(|end| (place.offset..end).contains(index)))
         })
         .map(|(_, byte)| *byte)
         .collect()
