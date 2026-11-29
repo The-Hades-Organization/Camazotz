@@ -8,7 +8,7 @@ use camazotz_spec::{FallbackReason, FidelityLevel, ResponseFidelity};
 use serde::Serialize;
 
 use crate::hex;
-use crate::plan::{Response, Unprompted};
+use crate::plan::{Response, StateTrace, Unprompted};
 
 /// Fonte de horário injetada, para o teste não depender do relógio.
 pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
@@ -20,6 +20,8 @@ enum Event {
     Sent,
     Error,
     Summary,
+    /// Pedido que a política `strict` recusou por não ser esperado no estado.
+    Refused,
 }
 
 #[derive(Serialize)]
@@ -37,6 +39,32 @@ struct Entry<'a> {
     fallback_reason: Option<FallbackReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<&'a str>,
+    /// Estado da conversa antes e depois da mensagem, quando a spec tem máquina de estados.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_before: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_after: Option<&'a str>,
+    /// Por que o pedido não era esperado no estado (`unexpected_type`, `setup_incomplete`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_deviation: Option<&'static str>,
+}
+
+impl Default for Entry<'_> {
+    fn default() -> Self {
+        Self {
+            timestamp: String::new(),
+            session: 0,
+            event: Event::Error,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
+            detail: None,
+            state_before: None,
+            state_after: None,
+            state_deviation: None,
+        }
+    }
 }
 
 /// Destino único dos eventos de todas as sessões. A escrita é serializada por um mutex: cada entrada é uma linha.
@@ -75,6 +103,51 @@ impl SessionLog {
             level: fidelity.map(|f| f.level),
             fallback_reason: fidelity.and_then(|f| f.fallback_reason),
             detail: fidelity.map(|_| "no recorded response for this request"),
+            ..Entry::default()
+        })
+    }
+
+    /// Como [`SessionLog::received`], com o estado da conversa antes e depois do pedido. Pedido que a política
+    /// `strict` recusou vira o evento `refused`, sem nível.
+    pub fn received_in_state(
+        &self,
+        session: u64,
+        message_type: Option<&str>,
+        bytes: &[u8],
+        fidelity: Option<ResponseFidelity>,
+        trace: &StateTrace,
+    ) -> io::Result<()> {
+        let refused = trace.refused;
+        let detail = if refused {
+            let reason = trace.deviation.map_or("", |kind| kind.as_str());
+            Some(format!("refused by the strict state policy: {reason}"))
+        } else {
+            fidelity.map(|_| "no recorded response for this request".to_owned())
+        };
+        self.write(Entry {
+            session,
+            event: if refused { Event::Refused } else { Event::Received },
+            message_type,
+            hex: Some(hex::encode(bytes)),
+            level: fidelity.map(|f| f.level),
+            fallback_reason: fidelity.and_then(|f| f.fallback_reason),
+            detail: detail.as_deref(),
+            state_before: Some(&trace.before),
+            state_after: Some(&trace.after),
+            state_deviation: trace.deviation.map(|kind| kind.as_str()),
+            ..Entry::default()
+        })
+    }
+
+    /// Resumo de estado do fim da sessão: onde parou e quantos pedidos a máquina não esperava.
+    pub fn state_summary(&self, session: u64, final_state: &str, deviations: u64) -> io::Result<()> {
+        let detail = format!("final_state={final_state} state_deviations={deviations}");
+        self.write(Entry {
+            session,
+            event: Event::Summary,
+            detail: Some(&detail),
+            state_after: Some(final_state),
+            ..Entry::default()
         })
     }
 
@@ -95,6 +168,7 @@ impl SessionLog {
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: Some(&detail),
+            ..Entry::default()
         })
     }
 
@@ -110,6 +184,7 @@ impl SessionLog {
             level: None,
             fallback_reason: None,
             detail: Some(&detail),
+            ..Entry::default()
         })
     }
 
@@ -123,6 +198,9 @@ impl SessionLog {
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: response.rewrite_reason.as_deref(),
+            state_before: response.state_step.as_ref().map(|step| step.before.as_str()),
+            state_after: response.state_step.as_ref().map(|step| step.after.as_str()),
+            ..Entry::default()
         })
     }
 
@@ -137,6 +215,7 @@ impl SessionLog {
             level: None,
             fallback_reason: None,
             detail: Some(detail),
+            ..Entry::default()
         })
     }
 

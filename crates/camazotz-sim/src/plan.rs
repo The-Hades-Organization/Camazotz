@@ -23,6 +23,7 @@ use crate::json_body::{JsonBodyPlan, shift_rules};
 use crate::matcher::{classify, signature_len};
 use crate::recording::Recording;
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
+use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::wire::Place;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
@@ -78,6 +79,8 @@ impl fmt::Debug for Now {
 /// Um pedido gravado e a resposta que o dispositivo deu.
 #[derive(Debug, Clone)]
 struct Exchange {
+    /// Estado da máquina em que a gravação recebeu o pedido (o mesmo ponto da conversa), quando a spec tem `states`.
+    state: Option<String>,
     request_type: usize,
     request: Vec<u8>,
     response_type: usize,
@@ -123,6 +126,32 @@ pub struct Response {
     /// Por que a resposta saiu reescrita com largura diferente da gravada (campo, largura gravada e nova); o log
     /// registra.
     pub rewrite_reason: Option<String>,
+    /// Estado antes e depois desta resposta, quando a spec tem máquina de estados.
+    pub state_step: Option<StateStep>,
+}
+
+/// Estado da máquina antes e depois de uma mensagem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateStep {
+    pub before: String,
+    pub after: String,
+}
+
+/// O que a máquina de estados disse sobre um pedido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateTrace {
+    /// Estado em que o pedido chegou.
+    pub before: String,
+    /// Estado depois do pedido (igual a `before` quando o pedido não era esperado).
+    pub after: String,
+    /// Estado depois da resposta; igual a `after` quando não houve resposta ou a máquina não tem a transição dela.
+    pub after_response: String,
+    /// Por que o pedido não era esperado, quando não era.
+    pub deviation: Option<DeviationKind>,
+    /// Havia gravações candidatas com respostas diferentes e a escolha foi pelo estado.
+    pub state_dependent: bool,
+    /// A política `strict` recusou o pedido: não houve resposta.
+    pub refused: bool,
 }
 
 /// O que o simulador decidiu para uma mensagem recebida.
@@ -133,6 +162,8 @@ pub struct Reply {
     /// `None` quando não há resposta gravada para o pedido: o simulador não inventa uma, e o log registra
     /// `unknown_request`.
     pub response: Option<Response>,
+    /// Posição na máquina de estados; `None` sem máquina ou quando o pedido não casou com tipo nenhum.
+    pub trace: Option<StateTrace>,
 }
 
 /// Estado de uma sessão: quantas mensagens de cada tipo já saíram, para os contadores.
@@ -148,9 +179,21 @@ pub struct SessionState {
     sent_unprompted: u64,
     /// Id de sessão da conexão: o que o cliente mandou, ou o que o simulador atribuiu.
     session_id: Option<Vec<u8>>,
+    /// Posição na máquina de estados da spec; `None` quando a spec não tem máquina.
+    cursor: Option<Cursor>,
 }
 
 impl SessionState {
+    /// Estado corrente da conversa, quando a spec tem máquina de estados.
+    pub fn conversation_state(&self) -> Option<&str> {
+        self.cursor.as_ref().map(Cursor::current)
+    }
+
+    /// Pedidos que a máquina de estados não esperava nesta sessão.
+    pub fn state_deviations(&self) -> u64 {
+        self.cursor.as_ref().map_or(0, Cursor::deviations)
+    }
+
     /// Pedidos que o simulador não soube responder nesta sessão (sem gravação correspondente).
     pub fn unknown_requests(&self) -> u64 {
         self.unknown_requests
@@ -171,6 +214,7 @@ pub struct Plan {
     now: Now,
     session_ids: SessionIds,
     assigned_sessions: Arc<Sequence>,
+    state_policy: StatePolicy,
 }
 
 impl Plan {
@@ -225,7 +269,8 @@ impl Plan {
             })
             .collect();
 
-        let (exchanges, initiated) = pair_up(&spec, recording, &classified);
+        let states = recorded_states(&spec, &classified);
+        let (exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
         if exchanges.is_empty() && initiated.is_empty() {
             return Err(SimError::NothingToReplay);
         }
@@ -237,6 +282,7 @@ impl Plan {
             now: Now(Arc::new(SystemTime::now)),
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
+            state_policy: StatePolicy::default(),
         };
         plan.check_framing();
         plan.check_reproduction();
@@ -253,6 +299,16 @@ impl Plan {
     pub fn with_session_ids(mut self, generator: SessionIdGenerator) -> Self {
         self.session_ids = SessionIds(generator);
         self
+    }
+
+    /// Política para pedido que a máquina de estados não espera (por padrão, `lenient`).
+    pub fn with_state_policy(mut self, policy: StatePolicy) -> Self {
+        self.state_policy = policy;
+        self
+    }
+
+    pub fn state_policy(&self) -> StatePolicy {
+        self.state_policy
     }
 
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
@@ -278,6 +334,7 @@ impl Plan {
             unknown_requests: 0,
             sent_unprompted: 0,
             session_id: None,
+            cursor: self.spec.states.as_ref().map(Cursor::new),
         }
     }
 
@@ -321,6 +378,7 @@ impl Plan {
             let item = &self.initiated[index];
             state.armed_at = Some(at);
             state.sent_unprompted += 1;
+            self.advance_on(state, &self.spec.messages[item.message_type].id);
             due.push(Unprompted {
                 response: self.render(state, item.message_type, &item.bytes, None),
                 basis: item.basis,
@@ -331,20 +389,92 @@ impl Plan {
 
     /// Casa a mensagem recebida com um tipo e um pedido gravado e produz a resposta gravada correspondente.
     pub fn respond(&self, state: &mut SessionState, request: &[u8]) -> Reply {
+        self.respond_checked(state, request, true)
+    }
+
+    /// `enforce` liga a consulta à máquina (desvio, recusa e avanço); desligado, só a escolha da gravação pelo estado
+    /// da sessão vale. A autoconferência do plano usa o desligado para repetir a gravação inteira.
+    fn respond_checked(&self, state: &mut SessionState, request: &[u8], enforce: bool) -> Reply {
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        let before = state.conversation_state().map(str::to_owned);
+        let mut trace = kind
+            .filter(|_| enforce)
+            .and_then(|index| self.consult(state, &self.spec.messages[index].id));
+        if trace.as_ref().is_some_and(|trace| trace.refused) {
+            return Reply {
+                request_type,
+                response: None,
+                trace,
+            };
+        }
         if let Some(index) = kind {
             self.adopt_session_id(state, index, request);
         }
-        let exchange = kind.and_then(|index| self.find_exchange(index, request));
+        let (exchange, dependent) = match kind {
+            Some(index) => self.find_exchange(index, request, before.as_deref()),
+            None => (None, false),
+        };
         if exchange.is_none() {
             state.unknown_requests += 1;
         }
+        let mut response =
+            exchange.map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request)));
+        if let (Some(response), Some(trace)) = (response.as_mut(), trace.as_mut()) {
+            trace.state_dependent = dependent;
+            // A resposta escolhida pelo estado é N2; a que caiu para replay por falha do plano mantém o motivo.
+            if dependent && response.fidelity.fallback_reason.is_none() {
+                response.fidelity = ResponseFidelity::at(FidelityLevel::ConversationState);
+            }
+            self.advance_on(state, &response.type_id);
+            let after_response = state.conversation_state().unwrap_or_default().to_owned();
+            response.state_step = Some(StateStep {
+                before: trace.after.clone(),
+                after: after_response.clone(),
+            });
+            trace.after_response = after_response;
+        }
         Reply {
             request_type,
-            response: exchange
-                .map(|exchange| self.render(state, exchange.response_type, &exchange.response, Some(request))),
+            response,
+            trace,
+        }
+    }
+
+    /// Oferece o tipo do pedido à máquina: anda quando a transição existe, registra o desvio quando não. Em `strict`
+    /// o desvio recusa o pedido. `None` quando a spec não tem máquina.
+    fn consult(&self, state: &mut SessionState, message_type: &str) -> Option<StateTrace> {
+        let machine = self.spec.states.as_ref()?;
+        let cursor = state.cursor.as_mut()?;
+        let before = cursor.current().to_owned();
+        let mut trace = StateTrace {
+            after: before.clone(),
+            after_response: before.clone(),
+            before,
+            deviation: None,
+            state_dependent: false,
+            refused: false,
+        };
+        match cursor.check(machine, message_type) {
+            Step::Valid { .. } => {
+                cursor.advance(machine, message_type);
+                trace.after = cursor.current().to_owned();
+                trace.after_response = trace.after.clone();
+            }
+            Step::Deviation(kind) => {
+                cursor.record_deviation();
+                trace.deviation = Some(kind);
+                trace.refused = self.state_policy == StatePolicy::Strict;
+            }
+        }
+        Some(trace)
+    }
+
+    /// Anda a sessão pela transição de uma mensagem do dispositivo, quando a máquina a tem no estado corrente.
+    fn advance_on(&self, state: &mut SessionState, message_type: &str) {
+        if let (Some(machine), Some(cursor)) = (self.spec.states.as_ref(), state.cursor.as_mut()) {
+            cursor.advance(machine, message_type);
         }
     }
 
@@ -391,21 +521,42 @@ impl Plan {
         self.frame_of(buffer).1
     }
 
-    fn find_exchange(&self, kind: usize, request: &[u8]) -> Option<&Exchange> {
-        self.exchanges
+    /// A gravação que responde ao pedido; entre várias candidatas, a do mesmo estado da conversa. O segundo valor diz
+    /// se a escolha pelo estado decidiu entre respostas diferentes.
+    fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>) -> (Option<&Exchange>, bool) {
+        let exact: Vec<&Exchange> = self
+            .exchanges
             .iter()
-            .find(|exchange| exchange.request == request)
-            .or_else(|| {
-                let ty = &self.spec.messages[kind];
-                let echoed = self.echoed_request_fields(&ty.id);
-                let wanted = without_dynamic(&ty.resolved(request)?, request, &echoed);
-                self.exchanges.iter().find(|exchange| {
+            .filter(|exchange| exchange.request == request)
+            .collect();
+        let candidates = if exact.is_empty() {
+            let ty = &self.spec.messages[kind];
+            let echoed = self.echoed_request_fields(&ty.id);
+            let wanted = ty
+                .resolved(request)
+                .map(|layout| without_dynamic(&layout, request, &echoed));
+            self.exchanges
+                .iter()
+                .filter(|exchange| {
                     exchange.request_type == kind
-                        && ty
-                            .resolved(&exchange.request)
-                            .is_some_and(|layout| without_dynamic(&layout, &exchange.request, &echoed) == wanted)
+                        && wanted.as_ref().is_some_and(|wanted| {
+                            ty.resolved(&exchange.request)
+                                .is_some_and(|layout| &without_dynamic(&layout, &exchange.request, &echoed) == wanted)
+                        })
                 })
-            })
+                .collect()
+        } else {
+            exact
+        };
+        let preferred = state.and_then(|state| {
+            candidates
+                .iter()
+                .copied()
+                .find(|exchange| exchange.state.as_deref() == Some(state))
+        });
+        let dependent =
+            preferred.is_some_and(|chosen| candidates.iter().any(|other| other.response != chosen.response));
+        (preferred.or_else(|| candidates.first().copied()), dependent)
     }
 
     /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
@@ -491,6 +642,7 @@ impl Plan {
             bytes,
             fidelity,
             rewrite_reason,
+            state_step: None,
         }
     }
 
@@ -688,7 +840,14 @@ impl Plan {
             }
         }
         for exchange in &self.exchanges {
-            let reply = self.respond(&mut state, &exchange.request);
+            // A gravação pode juntar várias sessões: cada pedido volta ao estado em que foi gravado, sem recusa.
+            state.cursor = self
+                .spec
+                .states
+                .as_ref()
+                .zip(exchange.state.as_deref())
+                .map(|(machine, id)| Cursor::at(machine, id));
+            let reply = self.respond_checked(&mut state, &exchange.request, false);
             if reply
                 .response
                 .is_none_or(|response| !self.reproduces(exchange.response_type, &response.bytes, &exchange.response))
@@ -721,7 +880,12 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> FrameRule {
 /// marcados com `initiative` na especificação saem sozinhos; qualquer outra mensagem do dispositivo só existe como
 /// resposta. Só a primeira mensagem do dispositivo depois de um pedido conta como resposta, e um tipo de iniciativa
 /// nunca é tomado como resposta.
-fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> (Vec<Exchange>, Vec<Initiated>) {
+fn pair_up(
+    spec: &Spec,
+    recording: &Recording,
+    classified: &[Option<usize>],
+    states: &[Option<String>],
+) -> (Vec<Exchange>, Vec<Initiated>) {
     let messages = recording.messages();
     let mut exchanges = Vec::new();
     let mut initiated = Vec::new();
@@ -767,6 +931,7 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
                 if let Some(position) = position {
                     let (request_index, request_kind) = pending.remove(position);
                     exchanges.push(Exchange {
+                        state: states.get(request_index).cloned().flatten(),
                         request_type: request_kind,
                         request: messages[request_index].bytes.clone(),
                         response_type: kind,
@@ -793,4 +958,26 @@ fn pair_up(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> 
         }
     }
     (exchanges, initiated)
+}
+
+/// Estado da máquina antes de cada mensagem da gravação (`None` sem máquina ou sem tipo casado). Mensagem que o estado
+/// não aceita mas o inicial aceita é tomada como nova conexão: a gravação pode juntar várias sessões.
+fn recorded_states(spec: &Spec, classified: &[Option<usize>]) -> Vec<Option<String>> {
+    let Some(machine) = &spec.states else {
+        return vec![None; classified.len()];
+    };
+    let mut current = machine.initial.as_str();
+    classified
+        .iter()
+        .map(|kind| {
+            let id = spec.messages[(*kind)?].id.as_str();
+            let from = if machine.accepts(current, id) || !machine.accepts(&machine.initial, id) {
+                current
+            } else {
+                machine.initial.as_str()
+            };
+            current = machine.next(from, id).unwrap_or(from);
+            Some(from.to_owned())
+        })
+        .collect()
 }

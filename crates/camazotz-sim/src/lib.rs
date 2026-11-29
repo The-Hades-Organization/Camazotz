@@ -18,6 +18,7 @@ mod diff_compare;
 mod diff_link;
 mod diff_listen;
 mod diff_rules;
+mod diff_state;
 mod dynamic;
 mod error;
 mod hex;
@@ -28,6 +29,7 @@ mod plan;
 mod recording;
 mod session;
 mod session_id;
+mod state;
 mod timestamp;
 mod wire;
 
@@ -43,9 +45,11 @@ pub use diff::{
 pub use diff_compare::{Divergence, DivergenceKind, Warning};
 pub use diff_link::{AsciiAnchor, Link, LinkError, LinkOptions, Reply, ResponseFraming, Target};
 pub use diff_listen::{ListenConfig, ListenOutcome, ListenedPair};
+pub use diff_state::{StateDivergence, Verdict};
 pub use error::SimError;
 pub use log::{Clock, SessionLog, format_utc};
-pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, Unprompted};
+pub use plan::{Frame, Plan, PlanClock, Reply as PlanReply, Response, SessionState, StateStep, StateTrace, Unprompted};
 pub use recording::{RecordedMessage, Recording};
 pub use session::{Options, Simulator};
 pub use session_id::SessionIdGenerator;
+pub use state::{DeviationKind, StatePolicy};

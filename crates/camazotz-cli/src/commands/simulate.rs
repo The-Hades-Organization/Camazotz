@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use camazotz_sim::{Options, Plan, SessionLog, Simulator};
+use camazotz_sim::{Options, Plan, SessionLog, Simulator, StatePolicy};
 use camazotz_spec::{Spec, Transport};
 use clap::Args;
 use tokio::net::{TcpListener, UdpSocket};
@@ -31,6 +31,11 @@ pub struct SimulateArgs {
     /// Session log (JSON lines). Without it the log goes to stdout.
     #[arg(long, value_name = "FILE")]
     pub log: Option<PathBuf>,
+    /// What to do with a request the specification's state machine does not expect in the current state: `lenient`
+    /// answers by replay and logs the deviation; `strict` does not answer, logs it, and keeps the loop closed until
+    /// the handshake and authentication are done.
+    #[arg(long, value_name = "POLICY", default_value = "lenient")]
+    pub state_policy: StatePolicy,
     #[command(flatten)]
     pub target: TargetArgs,
 }
@@ -52,7 +57,9 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
     let profile = args.target.resolve(role)?;
     let recording = Dataset::load(&args.recording, &profile)?.recording()?;
     let transport = spec.protocol.transport;
-    let plan = Plan::build(spec, &recording).map_err(|err| CliError::failure(err.to_string()))?;
+    let plan = Plan::build(spec, &recording)
+        .map_err(|err| CliError::failure(err.to_string()))?
+        .with_state_policy(args.state_policy);
     let unreproduced = plan.unreproduced_types();
     if !unreproduced.is_empty() {
         eprintln!(

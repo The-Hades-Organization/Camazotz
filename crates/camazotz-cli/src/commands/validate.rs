@@ -404,6 +404,21 @@ pub fn render_diff(report: &DiffReport) -> String {
             let _ = writeln!(out, "{}", describe_divergence(divergence));
         }
     }
+    if !report.state_divergences.is_empty() {
+        let _ = writeln!(out, "State divergences ({}):", report.state_divergences.len());
+        for divergence in report.state_divergences.iter().take(SHOWN_ITEMS) {
+            let _ = writeln!(
+                out,
+                "  #{} {}: reference {:?} in {}, candidate {:?} in {}",
+                divergence.exchange,
+                divergence.message_type,
+                divergence.reference,
+                divergence.reference_state,
+                divergence.candidate,
+                divergence.candidate_state
+            );
+        }
+    }
     for warning in &report.warnings {
         let _ = writeln!(
             out,

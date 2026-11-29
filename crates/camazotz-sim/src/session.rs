@@ -141,8 +141,7 @@ impl Simulator {
         let mut state = self.plan.new_session();
         self.plan.begin(&mut state, Instant::now().into_std());
         let result = self.udp_client_loop(session, &mut state, &socket).await;
-        self.log
-            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        self.log_summary(session, &state)?;
         result
     }
 
@@ -172,6 +171,16 @@ impl Simulator {
         }
     }
 
+    /// Resumo do fim da sessão, com o estado final e os desvios quando a spec tem máquina de estados.
+    fn log_summary(&self, session: u64, state: &SessionState) -> Result<(), SimError> {
+        self.log
+            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        if let Some(current) = state.conversation_state() {
+            self.log.state_summary(session, current, state.state_deviations())?;
+        }
+        Ok(())
+    }
+
     /// Quando a próxima mensagem espontânea fica devida (`now` se não há nenhuma: o ramo que usa isto fica desligado).
     fn next_wake(&self, state: &SessionState) -> Instant {
         self.plan
@@ -188,8 +197,7 @@ impl Simulator {
         let mut state = self.plan.new_session();
         self.plan.begin(&mut state, Instant::now().into_std());
         let result = self.stream_loop(session, &mut state, &mut stream).await;
-        self.log
-            .summary(session, state.unknown_requests(), state.sent_unprompted())?;
+        self.log_summary(session, &state)?;
         result
     }
 
@@ -270,12 +278,18 @@ impl Simulator {
         if reply.request_type.is_some() {
             self.plan.note_request(state, Instant::now().into_std());
         }
-        let unanswered = reply
-            .response
-            .is_none()
+        // Pedido recusado pela política `strict` não é "sem gravação": o log o registra como recusa.
+        let unanswered = (reply.response.is_none() && !reply.trace.as_ref().is_some_and(|trace| trace.refused))
             .then(|| ResponseFidelity::fallback(camazotz_spec::FallbackReason::UnknownRequest));
-        self.log
-            .received(session, reply.request_type.as_deref(), message, unanswered)?;
+        match &reply.trace {
+            Some(trace) => {
+                self.log
+                    .received_in_state(session, reply.request_type.as_deref(), message, unanswered, trace)?;
+            }
+            None => self
+                .log
+                .received(session, reply.request_type.as_deref(), message, unanswered)?,
+        }
         Ok(reply.response)
     }
 
