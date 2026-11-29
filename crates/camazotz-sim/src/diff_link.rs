@@ -311,3 +311,50 @@ async fn read_framed(stream: &mut TcpStream, pending: &mut Vec<u8>, options: &Li
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `\x01 id \0 length(3) \0 body \x04`: o campo de tamanho vem depois do 2º NUL e o terminador não é contado.
+    fn framing() -> ResponseFraming {
+        ResponseFraming::AsciiLength {
+            anchor: AsciiAnchor::AfterSeparator { byte: 0, count: 2 },
+            digits: 3,
+            trailer: 2,
+        }
+    }
+
+    #[test]
+    fn ascii_length_gives_the_total_once_the_field_is_complete() {
+        let message = b"\x01ab\x00cd\x00005\x00hello\x04";
+        assert_eq!(framed_length(message, &framing()), Ok(Some(message.len())));
+    }
+
+    #[test]
+    fn ascii_length_waits_for_the_missing_bytes_of_the_header() {
+        assert_eq!(framed_length(b"\x01ab\x00cd\x0000", &framing()), Ok(None));
+        assert_eq!(framed_length(b"\x01ab", &framing()), Ok(None));
+    }
+
+    #[test]
+    fn ascii_length_rejects_a_field_that_is_not_decimal() {
+        assert_eq!(framed_length(b"\x01ab\x00cd\x00x05\x00", &framing()), Err(()));
+    }
+
+    #[test]
+    fn ascii_length_with_a_fixed_anchor_reads_the_digits_at_the_offset() {
+        let framing = ResponseFraming::AsciiLength {
+            anchor: AsciiAnchor::Fixed { offset: 1 },
+            digits: 2,
+            trailer: 0,
+        };
+        assert_eq!(framed_length(b"#03abc", &framing), Ok(Some(6)));
+    }
+
+    #[test]
+    fn ascii_length_gives_up_when_the_separator_never_comes() {
+        let buffer = vec![b'a'; MAX_SEPARATOR_SCAN];
+        assert_eq!(framed_length(&buffer, &framing()), Err(()));
+    }
+}

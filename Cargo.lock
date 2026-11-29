@@ -60,7 +60,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "camazotz-capture"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "memmap2",
  "tokio",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-cli"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "camazotz-capture",
  "camazotz-emit",
@@ -84,14 +84,14 @@ dependencies = [
 
 [[package]]
 name = "camazotz-emit"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "camazotz-spec",
 ]
 
 [[package]]
 name = "camazotz-infer"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "camazotz-capture",
  "camazotz-spec",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-sim"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "camazotz-spec",
  "serde",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-spec"
-version = "0.0.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

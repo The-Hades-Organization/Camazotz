@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+
+- `camazotz` `diff` and `accept` frame responses that use an ASCII decimal length field (`ResponseFraming::AsciiLength`), so text/hybrid protocols no longer stop at "cannot frame yet".
+- `camazotz-sim` and the coverage/diff matcher recognise a message type by its textual type key (`type_key`); a type with a key no longer depends on where its constant fields were recorded, so requests with longer or shorter variable parts still match. Resources that share a prefix (`/A/1`, `/A/2`) are distinct types.
+
 ### Changed
 
 - `camazotz-infer` framing for text/hybrid protocols: start/end delimiter pairs are scored by the quality of the cut, so an end byte that closes every message beats a frequent internal separator, and a new detector finds a fixed-width ASCII decimal length field (fixed offset or after a separator, optional constant trailer). The chosen framing records the equivalent and discarded alternatives in its evidence; the binary corpus results are unchanged. `Framing` gains an `AsciiLength` variant.

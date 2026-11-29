@@ -1,6 +1,6 @@
 //! Casamento de uma mensagem com um tipo da especificação.
 
-use camazotz_spec::{Direction, Field, MessageType, SemanticClass};
+use camazotz_spec::{Direction, Field, MessageType, SemanticClass, TYPE_KEY_HEADER_REACH};
 
 use crate::wire::{NumberFormat, Place};
 
@@ -10,9 +10,11 @@ pub fn signature_len(message: &MessageType) -> usize {
         .opcode
         .and_then(|op| op.offset.checked_add(op.width))
         .unwrap_or(0);
+    // A chave textual pode estar em qualquer ponto do cabeçalho: espera-se o alcance inteiro dele.
+    let key_end = message.type_key.as_ref().map_or(0, |_| TYPE_KEY_HEADER_REACH);
     constants(message)
         .map(|(_, end, _)| end)
-        .chain([opcode_end])
+        .chain([opcode_end, key_end])
         .max()
         .unwrap_or(0)
 }
@@ -25,8 +27,8 @@ fn constants(message: &MessageType) -> impl Iterator<Item = (&Field, usize, &[u8
     })
 }
 
-/// O tipo casa quando o opcode (com máscara) e todos os campos constantes conferem. Um tipo sem opcode nem constante
-/// não tem como ser reconhecido e nunca casa.
+/// O tipo casa quando o opcode (com máscara) confere e, com chave textual, ela confere; sem chave, todos os campos
+/// constantes conferem. Um tipo sem opcode, chave nem constante não tem como ser reconhecido e nunca casa.
 pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
     if signature_len(message) == 0 {
         return false;
@@ -42,6 +44,12 @@ pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
         if raw & opcode.mask.unwrap_or(u64::MAX) != opcode.value {
             return false;
         }
+    }
+    // A chave textual identifica o tipo sozinha: em texto de largura variável os campos que vêm depois de um campo
+    // maior ou menor que o gravado mudam de posição, e conferir as constantes pelo deslocamento gravado recusaria
+    // pedidos legítimos.
+    if let Some(key) = &message.type_key {
+        return key.matches(bytes);
     }
     constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
 }
@@ -64,7 +72,7 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
 
 #[cfg(test)]
 mod tests {
-    use camazotz_spec::{Confidence, Endianness, MessageRole, Opcode};
+    use camazotz_spec::{Confidence, Endianness, MessageRole, Opcode, TypeKey};
 
     use super::*;
 
@@ -150,5 +158,42 @@ mod tests {
     fn classify_keeps_the_directions_apart() {
         let types = [message("a", Some(opcode(0, 1, None, 1)), Vec::new())];
         assert_eq!(classify(&types, Direction::DeviceToClient, &[1]), None);
+    }
+
+    fn keyed(id: &str, value: &str, fields: Vec<Field>) -> MessageType {
+        let mut ty = message(id, None, fields);
+        ty.type_key = Some(TypeKey {
+            index: 1,
+            separator: 0,
+            value: value.to_owned(),
+        });
+        ty
+    }
+
+    #[test]
+    fn a_textual_key_identifies_the_type_without_an_opcode() {
+        let ty = keyed("a", "/Sensor/Read", Vec::new());
+        assert!(matches(&ty, b"\x01\x00/Sensor/Read\x00rest"));
+        assert!(!matches(&ty, b"\x01\x00/Sensor/List\x00rest"));
+    }
+
+    #[test]
+    fn resources_that_share_a_prefix_are_distinct_types() {
+        let types = [keyed("one", "/A/1", Vec::new()), keyed("two", "/A/2", Vec::new())];
+        assert_eq!(
+            classify(&types, Direction::ClientToDevice, b"\x01\x00/A/2\x00x"),
+            Some(1)
+        );
+        assert_eq!(
+            classify(&types, Direction::ClientToDevice, b"\x01\x00/A/1\x00x"),
+            Some(0)
+        );
+        assert_eq!(classify(&types, Direction::ClientToDevice, b"\x01\x00/A\x00x"), None);
+    }
+
+    #[test]
+    fn a_textual_key_does_not_depend_on_where_the_constants_were_recorded() {
+        let ty = keyed("a", "/P", vec![constant(9, &[0xaa])]);
+        assert!(matches(&ty, b"\x01\x00/P\x00longer than recorded"));
     }
 }

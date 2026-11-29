@@ -19,6 +19,6 @@ pub use field::{
     Confidence, CounterRule, EchoRule, Endianness, Field, FieldRule, SemanticClass, SizeRule, SizeSpan, StringEncoding,
     TimestampFormat, TimestampRule,
 };
-pub use message::{Direction, MessageRole, MessageType, Opcode, TypeKey};
+pub use message::{Direction, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey};
 pub use protocol::{DeviceRole, Protocol, Transport};
 pub use spec::{SCHEMA_VERSION, Spec};

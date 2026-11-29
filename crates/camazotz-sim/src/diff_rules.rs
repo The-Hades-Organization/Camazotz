@@ -39,7 +39,12 @@ fn opcode_matches(message_type: &MessageType, bytes: &[u8]) -> Option<bool> {
     Some(value & opcode.mask.unwrap_or(u64::MAX) == opcode.value)
 }
 
-/// Tipos sem opcode só casam pelos campos constantes; sem nenhum campo constante, não há como distinguir e não casam.
+/// O tipo casa com a mensagem pela chave textual do cabeçalho.
+fn type_key_matches(message_type: &MessageType, bytes: &[u8]) -> Option<bool> {
+    message_type.type_key.as_ref().map(|key| key.matches(bytes))
+}
+
+/// Tipos sem opcode nem chave textual só casam pelos campos constantes; sem nenhum campo constante, não há como distinguir e não casam.
 fn constants_match(message_type: &MessageType, bytes: &[u8]) -> bool {
     let mut seen = false;
     for field in &message_type.fields {
@@ -68,7 +73,7 @@ pub fn match_type<'a>(
         .filter(|message_type| role.is_none_or(|wanted| message_type.role == wanted))
         .filter(|message_type| match opcode_matches(message_type, bytes) {
             Some(matched) => matched,
-            None => constants_match(message_type, bytes),
+            None => type_key_matches(message_type, bytes).unwrap_or_else(|| constants_match(message_type, bytes)),
         })
         .collect();
     candidates
