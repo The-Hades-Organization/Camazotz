@@ -160,6 +160,10 @@ fn value_after_key(data: &[u8], key_start: usize, key_end: usize, kind: Sensitiv
     if start == end {
         return None;
     }
+    // Na forma de comando, um valor que já é `chave=valor` é outro par (o `user=` de `login user=bob`), não a senha.
+    if bare_space && data[start..end].contains(&b'=') {
+        return None;
+    }
     let literal = &data[start..end];
     let is_json_literal = JSON_LITERALS
         .iter()
