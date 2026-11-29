@@ -18,6 +18,12 @@ pub(crate) const NEAREST: &str = "nearest";
 /// Teto de tokens comparados por pedido: a entrada vem da rede e a comparação é quadrática.
 const MAX_TOKENS: usize = 64;
 
+/// Teto de tokens por pedido na parecença: o custo fica linear no tamanho, e pedido maior que isso é cortado.
+const MAX_SIMILARITY_TOKENS: usize = 2048;
+
+/// Rótulo da escolha pela troca de pedido mais parecido, quando nenhuma tem o cabeçalho igual.
+pub(crate) const SIMILAR: &str = "similar";
+
 /// Os valores dos campos seletores de um pedido, na ordem da spec.
 pub(crate) type SelectorValues = Vec<Vec<u8>>;
 
@@ -126,6 +132,39 @@ pub(crate) fn shared_fields(ty: &MessageType, first: &[u8], second: &[u8]) -> us
         .count()
 }
 
+/// Fração dos tokens (separados por espaço, fim de linha, `<`, `>`, aspas e `=`) do maior dos dois pedidos que os dois
+/// têm em comum, contando repetições. `1.0` para pedidos iguais, `0.0` sem token em comum ou sem token algum.
+pub(crate) fn similarity(first: &[u8], second: &[u8]) -> f32 {
+    let is_separator = |byte: &u8| matches!(byte, b' ' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b'=');
+    let tokens = |bytes: &'_ [u8]| -> Vec<&'_ [u8]> {
+        bytes
+            .split(is_separator)
+            .filter(|token| !token.is_empty())
+            .take(MAX_SIMILARITY_TOKENS)
+            .collect()
+    };
+    let (left, right) = (tokens(first), tokens(second));
+    let largest = left.len().max(right.len());
+    if largest == 0 {
+        return 0.0;
+    }
+    let mut remaining: HashMap<&[u8], usize> = HashMap::new();
+    for token in &left {
+        *remaining.entry(token).or_default() += 1;
+    }
+    let shared = right
+        .iter()
+        .filter(|token| match remaining.get_mut(*token) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count();
+    shared as f32 / largest as f32
+}
+
 fn token_separator(ty: &MessageType) -> Option<u8> {
     ty.type_key
         .as_ref()
@@ -178,6 +217,23 @@ mod tests {
         let ty = message(None);
         assert_eq!(shared_tokens(&ty, b"abc", b"abc"), 1);
         assert_eq!(shared_tokens(&ty, b"abc", b"abd"), 0);
+    }
+
+    #[test]
+    fn given_equal_requests_when_scoring_similarity_then_it_is_one() {
+        assert!((similarity(b"POST /a HTTP/1.1\r\nX: 1", b"POST /a HTTP/1.1\r\nX: 1") - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn given_requests_that_differ_in_one_token_when_scoring_similarity_then_the_rest_counts() {
+        let score = similarity(b"a b c d", b"a b c e");
+        assert!((score - 0.75).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn given_no_common_token_or_no_token_when_scoring_similarity_then_it_is_zero() {
+        assert!(similarity(b"a b", b"c d").abs() < f32::EPSILON);
+        assert!(similarity(b"  ", b"\r\n").abs() < f32::EPSILON);
     }
 
     #[test]
