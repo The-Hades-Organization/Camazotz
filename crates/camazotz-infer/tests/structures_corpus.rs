@@ -56,20 +56,33 @@ fn given_the_nesttlv_capture_when_inferring_then_requests_and_responses_are_two_
 #[test]
 fn given_the_nesttlv_capture_when_inferring_then_get_messages_carry_a_tlv_tree_by_path() {
     let spec = spec_of("nesttlv", Transport::Udp);
-    assert_eq!(spec.structures.len(), 2, "pedido e resposta do get");
+    let tlv = spec
+        .structures
+        .iter()
+        .filter(|structure| matches!(structure.shape, StructureShape::Tlv { .. }))
+        .count();
+    assert_eq!(tlv, 2, "pedido e resposta do get");
     let request = spec
         .structures
         .iter()
         .find(|structure| {
-            spec.messages
-                .iter()
-                .any(|m| m.id == structure.message && m.direction == camazotz_spec::Direction::ClientToDevice)
+            matches!(structure.shape, StructureShape::Tlv { .. })
+                && spec
+                    .messages
+                    .iter()
+                    .any(|m| m.id == structure.message && m.direction == camazotz_spec::Direction::ClientToDevice)
         })
         .expect("estrutura do pedido");
     assert!(node(request, "/30").constructed);
     assert!(node(request, "/30/a0/30/30").constructed);
-    assert!(matches!(node(request, "/30/02").class, Some(NodeClass::Constant { .. })));
-    assert!(matches!(node(request, "/30/a0/30/30[]/06").class, Some(NodeClass::Identifier { .. })));
+    assert!(matches!(
+        node(request, "/30/02").class,
+        Some(NodeClass::Constant { .. })
+    ));
+    assert!(matches!(
+        node(request, "/30/a0/30/30[]/06").class,
+        Some(NodeClass::Identifier { .. })
+    ));
 }
 
 #[test]
@@ -79,9 +92,11 @@ fn given_the_nesttlv_capture_when_inferring_then_the_request_id_is_an_echo_in_th
         .structures
         .iter()
         .find(|structure| {
-            spec.messages
-                .iter()
-                .any(|m| m.id == structure.message && m.responds_to.is_some())
+            matches!(structure.shape, StructureShape::Tlv { .. })
+                && spec
+                    .messages
+                    .iter()
+                    .any(|m| m.id == structure.message && m.responds_to.is_some())
         })
         .expect("estrutura da resposta");
     match &node(response, "/30/a2/02").class {
@@ -114,4 +129,25 @@ fn given_corpora_without_nested_blocks_when_inferring_then_no_structures_are_add
         let spec = spec_of(name, transport);
         assert!(spec.structures.is_empty(), "{name} ganhou estruturas");
     }
+}
+
+#[test]
+fn given_the_nesttlv_table_response_when_inferring_then_records_follow_a_count_field() {
+    let spec = spec_of("nesttlv", Transport::Udp);
+    let table = spec
+        .structures
+        .iter()
+        .find(|structure| matches!(structure.shape, StructureShape::Records { .. }))
+        .expect("estrutura de registros");
+    let StructureShape::Records { count_field, record } = &table.shape else {
+        unreachable!()
+    };
+    assert_eq!(*count_field, Some(2));
+    assert_eq!(table.field, 3);
+    assert_eq!(record.iter().map(|field| field.width).sum::<usize>(), 6);
+    assert!(
+        record
+            .iter()
+            .any(|field| field.semantics == camazotz_spec::SemanticClass::Counter)
+    );
 }

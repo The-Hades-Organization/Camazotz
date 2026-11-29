@@ -23,6 +23,7 @@ mod detect_constant;
 mod detect_counter;
 mod detect_echo;
 mod detect_enumeration;
+mod detect_records;
 mod detect_sensitive;
 mod detect_session;
 mod detect_size;
@@ -86,9 +87,9 @@ pub use opcode::OpcodeField;
 pub use overrides::{OverrideError, OverrideWarning, apply_override, apply_overrides};
 pub use pairing::PairingMethod;
 pub use selector::with_selectors;
-pub use structure_build::with_structures;
 pub use spec_build::{
     InitiativeEvidence, build_spec, build_spec_with_evidence, build_spec_with_states, infer_spec, with_json_bodies,
     with_overrides, with_timing,
 };
+pub use structure_build::with_structures;
 pub use timing::{MIN_INTERVAL_SAMPLES, SessionClose, infer_timing};

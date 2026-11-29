@@ -8,6 +8,7 @@ use camazotz_spec::{
     StructureShape, ValueLengthRange,
 };
 
+use crate::detect_records::Records;
 use crate::detect_tlv::{self, Fitted, Path};
 use crate::flow::Flow;
 use crate::framing::confidence_from_count;
@@ -53,7 +54,12 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         if spec.bodies.iter().any(|body| body.message == kind.id) {
             continue;
         }
-        let shortest = kind.messages.iter().map(|message| bytes(*message).len()).min().unwrap_or(0);
+        let shortest = kind
+            .messages
+            .iter()
+            .map(|message| bytes(*message).len())
+            .min()
+            .unwrap_or(0);
         for (index, field) in message_type.fields.iter().enumerate().take(MAX_START_FIELD) {
             if field.offset >= shortest || field.delimiter.is_some() {
                 continue;
@@ -101,6 +107,43 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
             .find(|message_type| message_type.id == kind.id)
             .expect("tipo já conferido");
         merge_fields(&mut message_type.fields, item);
+        if candidate.validate().is_ok() {
+            spec = candidate;
+        }
+    }
+    for (type_index, kind) in types.types.iter().enumerate() {
+        if found.iter().any(|item| item.type_index == type_index)
+            || spec.bodies.iter().any(|body| body.message == kind.id)
+        {
+            continue;
+        }
+        let messages: Vec<&[u8]> = kind.messages.iter().map(|message| bytes(*message)).collect();
+        let Some(records) = crate::detect_records::detect(&messages) else {
+            continue;
+        };
+        let mut candidate = spec.clone();
+        let Some(message_type) = candidate
+            .messages
+            .iter_mut()
+            .find(|message_type| message_type.id == kind.id)
+        else {
+            continue;
+        };
+        let evidence: Vec<usize> = records
+            .members
+            .iter()
+            .map(|index| kind.messages[*index])
+            .take(8)
+            .collect();
+        let count_field = rebuild_fields(&mut message_type.fields, &records, &evidence);
+        candidate.structures.push(Structure {
+            message: kind.id.clone(),
+            field: count_field + 1,
+            shape: StructureShape::Records {
+                count_field: Some(count_field),
+                record: record_fields(&records, &evidence),
+            },
+        });
         if candidate.validate().is_ok() {
             spec = candidate;
         }
@@ -157,7 +200,10 @@ fn echoes_of(item: &Found, all: &[Found], types: &TypeAnalysis) -> BTreeMap<Path
         if let Some((request_path, confidence, evidence)) =
             detect_tlv::find_echo(samples, &request.fitted.leaves, &pairs)
         {
-            echoes.insert(path.clone(), (path_text(&request.fitted, &request_path), confidence, evidence));
+            echoes.insert(
+                path.clone(),
+                (path_text(&request.fitted, &request_path), confidence, evidence),
+            );
         }
     }
     echoes
@@ -251,4 +297,64 @@ fn nodes_of(
     // Ordem dos caminhos (pai antes dos filhos), estável entre execuções.
     nodes.sort_by(|left, right| left.0.cmp(&right.0));
     nodes.into_iter().map(|(_, node)| node).collect()
+}
+
+fn unknown_field(index: usize, offset: usize, width: usize, evidence: &[usize]) -> Field {
+    Field {
+        name: format!("field_{index:02}"),
+        offset,
+        width,
+        endianness: Endianness::Big,
+        semantics: SemanticClass::Unknown,
+        confidence: Confidence::new(f64::from(confidence_from_count(evidence.len()))).expect("confiança em 0..=1"),
+        evidence: evidence.to_vec(),
+        rule: None,
+        delimiter: None,
+    }
+}
+
+/// Refaz a lista de campos de um tipo com registros: os campos que terminam antes do contador, a lacuna, o contador e
+/// o campo dos registros até o fim da mensagem. Devolve o índice do campo do contador.
+fn rebuild_fields(fields: &mut Vec<Field>, records: &Records, evidence: &[usize]) -> usize {
+    let count_end = records.count_offset + records.count_width;
+    fields.retain(|field| field.offset + field.width <= records.count_offset);
+    let covered = fields.last().map_or(0, |field| field.offset + field.width);
+    if covered < records.count_offset {
+        fields.push(unknown_field(
+            fields.len(),
+            covered,
+            records.count_offset - covered,
+            evidence,
+        ));
+    }
+    let count_field = fields.len();
+    fields.push(unknown_field(
+        count_field,
+        records.count_offset,
+        records.count_width,
+        evidence,
+    ));
+    fields.push(unknown_field(
+        count_field + 1,
+        count_end,
+        records.record_width,
+        evidence,
+    ));
+    count_field
+}
+
+/// Os campos de um registro: um por grupo de colunas.
+fn record_fields(records: &Records, evidence: &[usize]) -> Vec<Field> {
+    records
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let mut field = unknown_field(index, column.offset, column.width, evidence);
+            if column.counter {
+                field.semantics = SemanticClass::Counter;
+            }
+            field
+        })
+        .collect()
 }
