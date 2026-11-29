@@ -68,6 +68,7 @@ pub use framing::{
     AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
+pub use framing_header::with_framing;
 pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
 pub use json_fields::infer_json_bodies;
 pub use message_types::{

@@ -8,6 +8,7 @@ use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
 use crate::field::{ChecksumAlgorithm, Field, FieldRule};
+use crate::framing::StreamFramings;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::overrides::{Override, OverrideAction};
 use crate::protocol::Protocol;

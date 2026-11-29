@@ -66,6 +66,55 @@ impl Delimiters {
     }
 }
 
+/// Maior bloco de cabeçalhos aceito antes de dar a mensagem por inválida.
+const MAX_HEAD_BYTES: usize = 8 * 1024;
+const HEAD_END: &[u8] = b"\r\n\r\n";
+
+/// Fim da mensagem no início de `buffer` para texto com bloco de cabeçalhos: linha inicial, cabeçalhos terminados por
+/// CRLF, linha vazia e corpo com o tamanho decimal do cabeçalho `length_header` (sem diferenciar maiúsculas). Sem esse
+/// cabeçalho na mensagem o corpo é vazio; sem nome de cabeçalho de tamanho a mensagem termina na linha vazia.
+pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> Frame {
+    let window = &buffer[..buffer.len().min(MAX_HEAD_BYTES + HEAD_END.len())];
+    let Some(end) = window.windows(HEAD_END.len()).position(|bytes| bytes == HEAD_END) else {
+        return if buffer.len() > MAX_HEAD_BYTES {
+            Frame::Unrecognized
+        } else {
+            Frame::Incomplete
+        };
+    };
+    let head = &buffer[..end];
+    let body = match length_header {
+        Some(name) => match declared_length(head, name) {
+            Ok(length) => length.unwrap_or(0),
+            Err(()) => return Frame::Unrecognized,
+        },
+        None => 0,
+    };
+    let total = end + HEAD_END.len() + body;
+    if buffer.len() >= total {
+        Frame::Complete(total)
+    } else {
+        Frame::Incomplete
+    }
+}
+
+/// O valor decimal do cabeçalho `name` no bloco; `Ok(None)` se ele não aparece, `Err` se o valor não é um número.
+fn declared_length(head: &[u8], name: &str) -> Result<Option<usize>, ()> {
+    for line in head.split(|byte| *byte == b'\n').skip(1) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(colon) = line.iter().position(|byte| *byte == b':') else {
+            continue;
+        };
+        if !line[..colon].eq_ignore_ascii_case(name.as_bytes()) {
+            continue;
+        }
+        let value = line[colon + 1..].trim_ascii();
+        let digits = std::str::from_utf8(value).map_err(|_| ())?;
+        return digits.parse::<usize>().map(Some).map_err(|_| ());
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +173,44 @@ mod tests {
     fn bytes_before_the_start_marker_are_not_a_frame() {
         let delimiters = Delimiters { start: 1, end: 4 };
         assert_eq!(delimiters.frame(b"zz\x01a\x04"), Frame::Unrecognized);
+    }
+
+    const HEADERS: &[u8] = b"READ /a HTX/1.0\r\nSeq: 1\r\nBody-Length: 4\r\n\r\nabcd";
+
+    #[test]
+    fn a_header_block_frames_the_declared_body() {
+        let both = [HEADERS, HEADERS].concat();
+        assert_eq!(
+            header_block_frame(&both, Some("body-length")),
+            Frame::Complete(HEADERS.len())
+        );
+    }
+
+    #[test]
+    fn a_short_body_is_incomplete() {
+        assert_eq!(
+            header_block_frame(&HEADERS[..HEADERS.len() - 1], Some("Body-Length")),
+            Frame::Incomplete
+        );
+        assert_eq!(
+            header_block_frame(b"READ /a HTX/1.0\r\nSeq: 1\r\n", Some("Body-Length")),
+            Frame::Incomplete
+        );
+    }
+
+    #[test]
+    fn a_message_without_the_length_header_has_no_body() {
+        let bare = b"PING /p HTX/1.0\r\nSeq: 2\r\n\r\nREAD";
+        assert_eq!(
+            header_block_frame(bare, Some("Body-Length")),
+            Frame::Complete(bare.len() - 4)
+        );
+        assert_eq!(header_block_frame(bare, None), Frame::Complete(bare.len() - 4));
+    }
+
+    #[test]
+    fn a_length_that_is_not_a_number_is_not_a_frame() {
+        let broken = b"READ /a HTX/1.0\r\nBody-Length: x\r\n\r\n";
+        assert_eq!(header_block_frame(broken, Some("Body-Length")), Frame::Unrecognized);
     }
 }

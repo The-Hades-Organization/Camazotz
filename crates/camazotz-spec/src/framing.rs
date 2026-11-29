@@ -18,8 +18,13 @@ pub enum StreamFraming {
 impl StreamFraming {
     fn validate(&self, direction: &str) -> Result<(), SpecError> {
         match self {
-            Self::HeaderBlock { length_header: Some(name) } => {
-                let token = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+            Self::HeaderBlock {
+                length_header: Some(name),
+            } => {
+                let token = !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
                 if token {
                     Ok(())
                 } else {

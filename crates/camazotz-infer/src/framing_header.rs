@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use camazotz_spec::{Spec, SpecError, StreamFraming, StreamFramings};
+
 use crate::framing::{
     Decision, Framing, HeaderBlock, MAX_MESSAGE_BYTES, MAX_REMAINDER_SHARE, MIN_MESSAGES, Split, confidence_from_count,
     is_printable,
@@ -39,7 +41,10 @@ enum Head {
 fn header_line(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let colon = line.iter().position(|byte| *byte == b':')?;
     let (name, rest) = line.split_at(colon);
-    let valid_name = !name.is_empty() && name.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    let valid_name = !name.is_empty()
+        && name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
     valid_name.then(|| (name, rest[1..].trim_ascii()))
 }
 
@@ -48,14 +53,21 @@ fn decimal(value: &[u8]) -> Option<usize> {
     if value.is_empty() || value.len() > MAX_LENGTH_DIGITS || !value.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    Some(value.iter().fold(0usize, |total, digit| total * 10 + usize::from(digit - b'0')))
+    Some(
+        value
+            .iter()
+            .fold(0usize, |total, digit| total * 10 + usize::from(digit - b'0')),
+    )
 }
 
 /// As linhas do bloco, separadas por CRLF; `None` se sobra um CR ou um LF solto.
 fn crlf_lines(block: &[u8]) -> Option<Vec<&[u8]>> {
     let mut lines = Vec::new();
     let mut from = 0;
-    while let Some(at) = block[from..].windows(LINE_END.len()).position(|bytes| bytes == LINE_END) {
+    while let Some(at) = block[from..]
+        .windows(LINE_END.len())
+        .position(|bytes| bytes == LINE_END)
+    {
         lines.push(&block[from..from + at]);
         from += at + LINE_END.len();
     }
@@ -138,7 +150,10 @@ fn candidates(streams: &[&[u8]]) -> Vec<Vec<u8>> {
     let mut seen: BTreeMap<Vec<u8>, Option<usize>> = BTreeMap::new();
     for stream in streams {
         for line in stream.split(|byte| *byte == b'\n') {
-            let line = line.strip_suffix(LINE_END).or_else(|| line.strip_suffix(b"\r")).unwrap_or(line);
+            let line = line
+                .strip_suffix(LINE_END)
+                .or_else(|| line.strip_suffix(b"\r"))
+                .unwrap_or(line);
             let Some((name, value)) = header_line(line) else {
                 continue;
             };
@@ -202,7 +217,12 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     let total: usize = streams.iter().map(|stream| stream.len()).sum();
     let mut valid: Vec<Fit> = Vec::new();
     for name in candidates(streams) {
-        let Some(fit) = fit(streams, HeaderBlock { length_header: Some(name) }) else {
+        let Some(fit) = fit(
+            streams,
+            HeaderBlock {
+                length_header: Some(name),
+            },
+        ) else {
             continue;
         };
         if fit.messages < MIN_MESSAGES
@@ -258,6 +278,37 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         confidence,
         evidence,
     })
+}
+
+/// Declara na especificação o enquadramento por bloco de cabeçalhos de cada sentido em que a inferência o escolheu.
+/// Spec sem nenhum sentido assim sai igual.
+pub fn with_framing(
+    mut spec: Spec,
+    to_device: Option<&Framing>,
+    from_device: Option<&Framing>,
+) -> Result<Spec, SpecError> {
+    let framings = StreamFramings {
+        to_device: to_device.and_then(declared),
+        from_device: from_device.and_then(declared),
+    };
+    if framings.is_empty() {
+        return Ok(spec);
+    }
+    spec.framing = Some(framings);
+    spec.validate()?;
+    Ok(spec)
+}
+
+fn declared(framing: &Framing) -> Option<StreamFraming> {
+    match framing {
+        Framing::HeaderBlock(block) => Some(StreamFraming::HeaderBlock {
+            length_header: block
+                .length_header
+                .as_ref()
+                .map(|name| String::from_utf8_lossy(name).into_owned()),
+        }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -353,7 +404,9 @@ mod tests {
 
     #[test]
     fn given_another_header_name_when_detecting_then_that_name_is_found() {
-        let renamed = String::from_utf8(stream()).unwrap().replace("Body-Size", "Payload-Bytes");
+        let renamed = String::from_utf8(stream())
+            .unwrap()
+            .replace("Body-Size", "Payload-Bytes");
         let decision = detect(&[renamed.as_bytes()]).expect("a header block is detected");
         assert_eq!(decision.framing, Framing::HeaderBlock(header("Payload-Bytes")));
     }

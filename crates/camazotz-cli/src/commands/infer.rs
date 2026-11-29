@@ -78,6 +78,14 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
         .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
         .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))
         .and_then(|spec| camazotz_infer::with_selectors(spec, &dataset.flows, &types))
+        .and_then(|spec| {
+            let framing = |direction| dataset.framing(direction).map(|decision| &decision.framing);
+            camazotz_infer::with_framing(
+                spec,
+                framing(camazotz_capture::Direction::ToDevice),
+                framing(camazotz_capture::Direction::FromDevice),
+            )
+        })
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
     // Ajustes do humano entram antes de marcar o que é sensível, para valer sobre a inferência já montada.
     let overrides = load_overrides(args)?;
