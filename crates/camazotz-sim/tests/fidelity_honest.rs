@@ -39,7 +39,10 @@ fn given_requests_nobody_answered_when_measuring_then_they_leave_n0_and_n1_inste
     let report = measure(exchanges);
     assert_eq!(report.exchanges, 6);
     assert_eq!(report.unpaired, 2, "{report:?}");
-    assert_eq!(report.total.n0.applicable, 4, "unpaired exchanges stay out of the denominator");
+    assert_eq!(
+        report.total.n0.applicable, 4,
+        "unpaired exchanges stay out of the denominator"
+    );
     assert_eq!(report.total.n1.applicable, 4);
     let text = report.to_markdown();
     assert!(text.contains("2 exchange(s) had no recorded response"), "{text}");
@@ -60,7 +63,10 @@ fn given_a_request_no_type_explains_when_measuring_then_it_counts_as_failed_in_n
     exchanges.extend((0..4).map(|_| exchange(OP_UNKNOWN, Some(ack_response(0)))));
     let report = measure(exchanges);
     assert_eq!(report.unclassified, 4, "{report:?}");
-    assert_eq!(report.total.n0.applicable, 8, "untyped exchanges stay in the denominator");
+    assert_eq!(
+        report.total.n0.applicable, 8,
+        "untyped exchanges stay in the denominator"
+    );
     assert_eq!(report.total.n1.applicable, 8);
     assert!(report.total.n1.passed <= 4, "{report:?}");
     assert!(report.total.n0.passed <= 4, "{report:?}");
@@ -73,11 +79,16 @@ fn given_a_specification_without_states_or_links_when_measuring_then_the_table_s
     let report = measure(answered(3));
     let text = report.to_markdown();
     assert!(
-        text.contains("| N3 | read returns what was written | - | not measured (the specification has no write-to-read links) |"),
+        text.contains(
+            "| N3 | read returns what was written | - | not measured (the specification has no write-to-read links) |"
+        ),
         "{text}"
     );
     assert!(text.contains("| N2 |"), "{text}");
-    assert!(text.contains("not measured (the specification has no state machine)"), "{text}");
+    assert!(
+        text.contains("not measured (the specification has no state machine)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -91,7 +102,10 @@ fn given_no_recorded_response_when_measuring_then_request_keyed_is_reported_as_n
         ..report
     };
     let text = silent.to_markdown();
-    assert!(text.contains("Not measured: no exchange has a recorded response to compare with."), "{text}");
+    assert!(
+        text.contains("Not measured: no exchange has a recorded response to compare with."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -107,5 +121,8 @@ fn given_a_report_without_any_level_applied_when_asking_then_nothing_was_measure
     assert!(empty.nothing_measured());
     assert!(empty.no_exchange_measured());
     let text = empty.to_markdown();
-    assert!(text.contains("Warning: no request/response exchange was measured"), "{text}");
+    assert!(
+        text.contains("Warning: no request/response exchange was measured"),
+        "{text}"
+    );
 }

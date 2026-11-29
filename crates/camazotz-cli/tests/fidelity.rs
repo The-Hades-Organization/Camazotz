@@ -79,9 +79,28 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
+/// A inferência do `mqtt` não pareia as respostas gravadas (as confirmações saem como mensagens espontâneas): 145 das
+/// 147 trocas não têm resposta gravada nem simulada. Antes elas contavam como acerto (145/147 em N1); agora saem do
+/// denominador e o relatório as declara, então não há piso de N1 que um número vazio possa cumprir.
 #[test]
-fn mqtt_reaches_the_n1_floor() {
-    assert_floor("mqtt", N1_FLOOR_PERCENT);
+fn mqtt_declares_the_exchanges_it_could_not_compare() {
+    let (spec, capture) = infer("mqtt");
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let exchanges = json["exchanges"].as_u64().expect("exchanges is a number");
+    let unpaired = json["unpaired"].as_u64().expect("unpaired is a number");
+    let applicable = json["total"]["n1"]["applicable"]
+        .as_u64()
+        .expect("applicable is a number");
+    assert!(
+        unpaired * 2 > exchanges,
+        "most exchanges have no response on either side: {json}"
+    );
+    assert_eq!(
+        applicable + unpaired,
+        exchanges,
+        "every exchange is either measured or declared: {json}"
+    );
 }
 
 #[test]
