@@ -30,8 +30,8 @@ START, SEP, END = b"\x01", b"\x00", b"\x04"
 SIZE_DIGITS = 5
 CODE_READ, CODE_WRITE = "000", "002"
 ROLE_REQUEST, ROLE_RESPONSE = "REQ", "RSP"
-SESSIONS = 5
-EXTRA_PER_SESSION = 12
+SESSIONS = 2
+EXTRA_PER_SESSION = 14
 BURST_RATE = 0.5  # fração dos lotes com mais de um pedido em rajada
 SHUFFLE_RATE = 0.5  # fração das rajadas em que o dispositivo responde fora de ordem
 BASE_TIME = datetime.datetime(2026, 11, 28, 9, 0, 0)
@@ -67,50 +67,53 @@ class World:
         self.sequence = {n: 0 for n in range(1, CHANNELS + 1)}
         self.uptime = 1000
         self.commands_seen = 0
+        self.cursor = 0
 
     # Cada operação devolve (corpo do pedido, corpo da resposta). Os pedidos de escrita levam o valor no corpo.
 
     def read(self, path):
         rng = self.rng
         parts = path.strip("/").split("/")
+        self.cursor += 1
+        asked = js({"cursor": self.cursor})  # nunca repete: o corpo do pedido não pode virar chave de tipo
         if path == "/items":
-            return "{}", js({"items": [{"id": n, "name": f"item-{n}"} for n in range(1, ITEMS + 1)]})
+            return asked, js({"items": [{"id": n, "name": f"item-{n}"} for n in range(1, ITEMS + 1)]})
         if parts[0] == "items":
             n = int(parts[1])
-            return "{}", js({"id": n, "name": f"item-{n}", "qty": self.quantity[n], "tags": [f"t{n}", "stock"]})
+            return asked, js({"id": n, "name": f"item-{n}", "qty": self.quantity[n], "tags": [f"t{n}", "stock"]})
         if path == "/status":
             self.uptime += rng.randrange(5, 40)
-            return "{}", js({"state": rng.choice(["idle", "busy"]), "uptime": self.uptime})
+            return asked, js({"state": rng.choice(["idle", "busy"]), "uptime": self.uptime})
         if parts[0] == "status":
             unit = int(parts[1])
-            return "{}", js({"unit": unit, "online": rng.random() > 0.2, "load": round(rng.uniform(0, 1), 2)})
+            return asked, js({"unit": unit, "online": rng.random() > 0.2, "load": round(rng.uniform(0, 1), 2)})
         if parts[0] == "realtime":
             channel = int(parts[1])
             self.sequence[channel] += 1
             reading = {"channel": channel, "value": round(rng.uniform(0, 100), 2), "unit": "u", "seq": self.sequence[channel]}
-            return "{}", js(reading)
+            return asked, js(reading)
         if path == "/config":
-            return "{}", js({"sections": CONFIG_SECTIONS, "revision": 3})
+            return asked, js({"sections": CONFIG_SECTIONS, "revision": 3})
         if parts[0] == "config":
-            return "{}", js(self.config[parts[1]])
+            return asked, js(self.config[parts[1]])
         if path == "/info":
-            return "{}", js({"model": "sim-keyed", "serial": DEVICE_SERIAL, "hw": "r2"})
+            return asked, js({"model": "sim-keyed", "serial": DEVICE_SERIAL, "hw": "r2"})
         if path == "/version":
-            return "{}", js({"version": "2.4.1", "build": 731})
+            return asked, js({"version": "2.4.1", "build": 731})
         if path == "/users":
-            return "{}", js({"users": [{"name": "admin", "role": "root"}, {"name": "guest", "role": "view"}]})
+            return asked, js({"users": [{"name": "admin", "role": "root"}, {"name": "guest", "role": "view"}]})
         if path == "/events":
-            return js({"limit": 3}), js({"events": [f"event {rng.randrange(1000)}" for _ in range(3)]})
+            return js({"limit": 3, "cursor": self.cursor}), js({"events": [f"event {rng.randrange(1000)}" for _ in range(3)]})
         if path == "/alarms":
-            return "{}", js({"active": [], "muted": rng.random() > 0.5})
+            return asked, js({"active": [], "muted": rng.random() > 0.5})
         if path == "/log/tail":
-            return js({"lines": 2}), js({"lines": [f"line {rng.randrange(1000)}" for _ in range(2)]})
+            return js({"lines": 2, "cursor": self.cursor}), js({"lines": [f"line {rng.randrange(1000)}" for _ in range(2)]})
         if path == "/diag":
-            return "{}", js({"checks": {"disk": "ok", "net": "ok", "temp": rng.randrange(30, 60)}})
+            return asked, js({"checks": {"disk": "ok", "net": "ok", "temp": rng.randrange(30, 60)}})
         if path == "/stats":
-            return "{}", js({"rx": rng.randrange(10**6), "tx": rng.randrange(10**6), "errors": rng.randrange(5)})
+            return asked, js({"rx": rng.randrange(10**6), "tx": rng.randrange(10**6), "errors": rng.randrange(5)})
         if path == "/peers":
-            return "{}", js({"peers": [{"addr": f"192.0.2.{n}", "up": True} for n in range(20, 20 + rng.randrange(1, 4))]})
+            return asked, js({"peers": [{"addr": f"192.0.2.{n}", "up": True} for n in range(20, 20 + rng.randrange(1, 4))]})
         raise ValueError(path)
 
     def write(self, path):
@@ -186,9 +189,7 @@ def message(role, ident, endpoint, code, path, params, body, when):
     sep()
     msg.ascii("body", body, "string")
     sep()
-    msg.ascii("date", when.strftime("%d/%m/%Y"), "timestamp")
-    sep()
-    msg.ascii("time", when.strftime("%H:%M:%S"), "timestamp")
+    msg.ascii("timestamp", when.strftime("%d/%m/%Y %H:%M:%S"), "timestamp")
     msg.raw("end", END, "constant")
     return msg
 
