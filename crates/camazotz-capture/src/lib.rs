@@ -44,8 +44,8 @@ pub use relay::control::{Command as ControlCommand, ControlError, send_command};
 
 pub use relay::recording;
 pub use relay::{
-    Clock, Entry, MAX_ACTION, MAX_PAYLOAD, Mark, Record, RecordingError, RecordingReader, RecordingWriter, Relay,
-    RelayConfig, RelayError, RelayReport, system_clock,
+    Clock, Entry, MAX_ACTION, MAX_PAYLOAD, Mark, Record, RecordingError, RecordingReader, RecordingTransport,
+    RecordingWriter, Relay, RelayConfig, RelayError, RelayReport, system_clock,
 };
 
 /// Direção de uma mensagem em relação ao dispositivo observado.

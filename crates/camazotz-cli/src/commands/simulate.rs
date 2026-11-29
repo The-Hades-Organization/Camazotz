@@ -180,6 +180,7 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         timing: args.timing,
         seed: args.seed,
         reconnect: !args.no_reconnect,
+        udp_idle_timeout: std::time::Duration::from_millis(args.target.udp_idle_ms),
         ..Options::default()
     };
     let events = match &args.events {
