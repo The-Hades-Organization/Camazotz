@@ -61,6 +61,7 @@ The specification is one JSON file, the single source of every Camazotz output (
 |---|---|---|
 | `id` | string | Unique in the file |
 | `opcode` | object, optional | `offset`, `width`, `endianness`, optional `mask`, `value` of the field that identifies the type. `mask` selects the bits that carry the type (the rest are flags, for example `240` for the high nibble of a byte) and `value` is stored already masked; when `mask` is absent the whole field is the type. Absent when the protocol has none |
+| `type_key` | object, optional | Textual type key for text/hybrid protocols with no binary opcode: `index` (0-based position of the token), `separator` (byte that splits the header into tokens: `0` NUL, `32` space, `47` `/`) and `value` (the token in this type, for example a resource path). The header is the first 128 bytes. Request and response types of one exchange carry the same key. Absent when the type comes from an opcode or from structure only |
 | `direction` | `client_to_device`, `device_to_client` | |
 | `role` | `request`, `response` | |
 | `responds_to` | string, optional | `id` of the request type. Only on responses, and it must exist |

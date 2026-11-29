@@ -56,6 +56,7 @@ fn single_type(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
         direction: Direction::ToDevice,
         role: MessageRole::Request,
         opcode: None,
+        type_key: None,
         responds_to: None,
         messages: (0..result.messages.len()).collect(),
         confidence: 1.0,

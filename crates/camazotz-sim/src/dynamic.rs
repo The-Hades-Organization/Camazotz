@@ -130,6 +130,7 @@ mod tests {
         MessageType {
             id: "t".to_owned(),
             opcode: None,
+            type_key: None,
             direction: Direction::DeviceToClient,
             role: MessageRole::Response,
             responds_to: None,

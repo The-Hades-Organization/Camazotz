@@ -71,6 +71,7 @@ mod tests {
         MessageType {
             id: id.to_owned(),
             opcode,
+            type_key: None,
             direction: Direction::ClientToDevice,
             role: MessageRole::Request,
             responds_to: None,
