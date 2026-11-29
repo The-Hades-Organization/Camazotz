@@ -97,14 +97,14 @@ impl Simulator {
     /// Estado e agenda de uma sessão nova; registra a semente no log.
     fn start_session(&self, session: u64) -> Result<(SessionState, Runtime), SimError> {
         let seed = session_seed(self.seed, session);
-        let begin = Instant::now().into_std();
+        let begin = Instant::now();
         let runtime = Runtime::new(&self.plan, self.options.timing, seed, begin, &self.events);
         let mut state = if runtime.drives_periodic() {
             self.plan.new_session_scheduled()
         } else {
             self.plan.new_session()
         };
-        self.plan.begin(&mut state, begin);
+        self.plan.begin(&mut state, begin.into_std());
         self.log.seed(session, self.seed, seed)?;
         Ok((state, runtime))
     }
@@ -176,7 +176,7 @@ impl Simulator {
             &self.plan,
             self.options.timing,
             session_seed(self.seed, 0),
-            Instant::now().into_std(),
+            Instant::now(),
             &[],
         );
         tokio::pin!(shutdown);
@@ -258,7 +258,7 @@ impl Simulator {
                 self.log.sent_unprompted(session, &unprompted)?;
                 self.send_datagram(socket, None, &unprompted.response).await?;
             }
-            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now().into_std()) {
+            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
                 self.log.sent_spontaneous(session, &spontaneous)?;
                 self.send_datagram(socket, None, &spontaneous.response).await?;
             }
@@ -279,11 +279,8 @@ impl Simulator {
 
     /// Quando a próxima mensagem espontânea (gravada, periódica ou de evento) fica devida; `None` se não há.
     fn next_wake(&self, state: &SessionState, runtime: &Runtime) -> Option<Instant> {
-        [self.plan.next_initiative_at(state), runtime.next_at()]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(Instant::from_std)
+        let recorded = self.plan.next_initiative_at(state).map(Instant::from_std);
+        [recorded, runtime.next_at()].into_iter().flatten().min()
     }
 
     /// Uma sessão sobre qualquer fluxo de bytes. Termina quando o peer fecha, fica ocioso ou falha. O resumo da
@@ -318,7 +315,7 @@ impl Simulator {
                 self.log.sent_unprompted(session, &unprompted)?;
                 self.write_bytes(stream, &unprompted.response).await?;
             }
-            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now().into_std()) {
+            for spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
                 self.log.sent_spontaneous(session, &spontaneous)?;
                 self.write_bytes(stream, &spontaneous.response).await?;
             }
