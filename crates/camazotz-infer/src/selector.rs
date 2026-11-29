@@ -373,6 +373,9 @@ fn signature_parts(
     parts
 }
 
+/// Uma resposta lida: índice do pedido, bytes do pedido e as partes da assinatura.
+type Reply<'a> = (usize, &'a [u8], Vec<(usize, Vec<u8>)>);
+
 /// Os valores dos campos do pedido, para reconhecer na resposta o que foi copiado dele.
 fn request_values(request: &MessageType, bytes: &[u8]) -> Vec<Vec<u8>> {
     (0..request.fields.len())
@@ -383,7 +386,7 @@ fn request_values(request: &MessageType, bytes: &[u8]) -> Vec<Vec<u8>> {
 
 /// Posições de campo que quase nunca repetem valor entre as respostas (horário em texto, identificador de sessão): um
 /// valor que muda a cada troca não identifica o recurso e só esconderia a dependência.
-fn noisy_parts(replies: &[(usize, &[u8], Vec<(usize, Vec<u8>)>)]) -> BTreeSet<usize> {
+fn noisy_parts(replies: &[Reply<'_>]) -> BTreeSet<usize> {
     let mut values: BTreeMap<usize, BTreeSet<&[u8]>> = BTreeMap::new();
     for (_, _, parts) in replies {
         for (position, value) in parts {
@@ -519,9 +522,7 @@ mod tests {
 
     #[test]
     fn given_a_field_that_changes_on_every_reply_when_looking_for_noise_then_it_is_marked() {
-        let reply = |clock: u8, kind: u8| -> (usize, &'static [u8], Vec<(usize, Vec<u8>)>) {
-            (0, &[], vec![(0, vec![clock]), (1, vec![kind])])
-        };
+        let reply = |clock: u8, kind: u8| -> Reply<'static> { (0, &[], vec![(0, vec![clock]), (1, vec![kind])]) };
         let replies: Vec<_> = (0..8).map(|at| reply(at, at % 2)).collect();
         assert_eq!(noisy_parts(&replies), BTreeSet::from([0]));
     }
