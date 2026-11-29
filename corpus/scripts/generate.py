@@ -10,6 +10,7 @@ Uso:
 """
 
 import argparse
+import calendar
 import datetime
 import json
 import random
@@ -471,7 +472,7 @@ def textrpc_json(value):
     return json.dumps(value, separators=(",", ":"))
 
 
-def textrpc_body_pair(rng, path):
+def textrpc_body_pair(rng, path, when):
     """Devolve (corpo do pedido, corpo da resposta) como JSON em texto; pedidos repetidos reaproveitam poucos valores."""
     channel = rng.choice(TEXTRPC_CHANNELS)
     key = rng.choice(TEXTRPC_CONFIG_KEYS)
@@ -495,7 +496,10 @@ def textrpc_body_pair(rng, path):
         entries = [f"event {rng.randrange(1000)}" for _ in range(lines)]
         return textrpc_json({"lines": lines}), textrpc_json({"entries": entries})
     if path == "/Time/Sync":
-        return textrpc_json({"epoch": 1_700_000_000 + rng.randrange(100_000)}), textrpc_json({"offset_ms": rng.randrange(-50, 50)})
+        # A resposta traz o instante do dispositivo em epoch (segundos) e em ISO 8601, derivados de `when` (sem sorteio).
+        epoch = calendar.timegm(when.timetuple())
+        return textrpc_json({"epoch": 1_700_000_000 + rng.randrange(100_000)}), textrpc_json(
+            {"offset_ms": rng.randrange(-50, 50), "epoch": epoch, "at": when.strftime("%Y-%m-%dT%H:%M:%SZ")})
     if path == "/Firmware/Version":
         return "{}", textrpc_json({"version": "1.%d.%d" % (rng.randrange(0, 4), rng.randrange(0, 10)), "build": rng.randrange(100, 999)})
     if path == "/Session/Keepalive":
@@ -547,8 +551,8 @@ def generate_textrpc(rng, sessions=8, pairs_per_session=19):
             ident += 1
             seconds += rng.randrange(1, 6)
             path = rng.choice(TEXTRPC_PATHS)
-            request_body, response_body = textrpc_body_pair(rng, path)
             when = TEXTRPC_BASE_TIME + datetime.timedelta(seconds=seconds)
+            request_body, response_body = textrpc_body_pair(rng, path, when)
             # O servidor pede (sentido servidor→cliente) e o dispositivo responde.
             flow.send(False, path, textrpc_message("REQ", ident, endpoint, path, request_body, when))
             if rng.random() < 0.05:

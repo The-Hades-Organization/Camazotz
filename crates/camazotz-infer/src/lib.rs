@@ -32,6 +32,8 @@ mod fixed_size;
 mod flow;
 mod framing;
 mod fsm;
+mod json_detect;
+mod json_fields;
 mod ktails;
 mod length_prefix;
 mod message_types;
@@ -54,9 +56,10 @@ pub use framing::{
     MIN_CONFIDENCE, Split, detect_stream_framing, split,
 };
 pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};
+pub use json_fields::infer_json_bodies;
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
 pub use opcode::OpcodeField;
 pub use pairing::PairingMethod;
-pub use spec_build::{build_spec, build_spec_with_states, infer_spec};
+pub use spec_build::{build_spec, build_spec_with_states, infer_spec, with_json_bodies};

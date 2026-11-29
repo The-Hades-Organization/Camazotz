@@ -20,6 +20,7 @@ mod diff_rules;
 mod dynamic;
 mod error;
 mod hex;
+mod json_body;
 mod log;
 mod matcher;
 mod plan;

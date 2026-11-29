@@ -6,20 +6,29 @@
 //! fidelidade por resposta. A máquina de estados da conversa (`states`) entra como seção opcional; CRC e timestamp entram
 //! no v0.2.0, como valores novos das enumerações.
 
+mod body;
 mod error;
 mod fidelity;
 mod field;
 mod hex;
+mod json_scan;
 mod message;
 mod protocol;
 mod spec;
 mod states;
 
+pub use body::{
+    BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
+};
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{
     Confidence, CounterRule, EchoRule, Endianness, Field, FieldRule, SemanticClass, SizeRule, SizeSpan, StringEncoding,
     TimestampFormat, TimestampRule,
+};
+pub use json_scan::{
+    JsonNode, JsonScan, MAX_DEPTH as JSON_MAX_DEPTH, MAX_NODES as JSON_MAX_NODES, item_path, key_path,
+    scan as scan_json, scan_prefix as scan_json_prefix,
 };
 pub use message::{
     Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,

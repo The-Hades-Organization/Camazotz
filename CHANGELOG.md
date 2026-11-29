@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Conversation state machine. `camazotz-infer` learns it by k-tails over the sessions of the capture (`infer_states`, `StatesOptions`; `infer --states-k` sets the window, 1 to 4, default 2): states `s0`, `s1`, ... in breadth-first order, transitions labelled by message type with the number of times the capture walked them and the first messages as evidence, and roles tagged on states and transitions (handshake, stable loop, authentication, closing). The order between directions comes from the capture's real arrival order; without it the machine is rebuilt by alternation and its confidence drops. `camazotz-spec` gains the optional `states` section (validated against the message types) and the query API `next`, `accepts` and `allowed`. `camazotz emit diagram` draws it in Mermaid or DOT, the report gets a "Conversation states" section with the Mermaid diagram, and the `infer` summary has a `States:` line.
+### Added
+
+- JSON bodies as fields by path. `camazotz-infer` unions the JSON objects of each message type into a schema (path, JSON type, required or optional, value range, enumeration) and classifies each path as constant, enumeration, counter, timestamp (epoch in seconds or milliseconds, ISO 8601, `dd/mm/yyyy`, `hh:mm:ss`), volatile, echo of the paired request body or list length. The specification gains the optional top-level `bodies` (additive; documented in `docs/spec-format.md`, with the path syntax as the stable field identifier for `data-rw`). The simulator rewrites the timestamp, counter and echo paths of the recorded body in place, keeping key order and spacing, and the size field follows the new body; `emit report` gets a "JSON body" table per type. The `textrpc` time resource carries an epoch and an ISO timestamp in its response body.
 
 ### Fixed
 
