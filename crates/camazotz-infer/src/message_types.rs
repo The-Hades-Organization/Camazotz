@@ -402,6 +402,7 @@ fn link_requests(
         .types
         .iter()
         .filter_map(|kind| kind.type_key.as_ref().map(|key| (kind, key)))
+        .filter(|(kind, key)| kind.role == MessageRole::Request || !type_key::is_json_key(key))
     {
         for message in &key.0.messages {
             keys[*message] = Some(key.1.value.clone());
@@ -432,6 +433,8 @@ fn link_requests(
         evidence,
     });
 
+    // JSON por linha: a resposta não traz o método, então o tipo dela vem do pedido que ela ecoa.
+    type_key::split_responses_by_request(&mut result.types, &pairs);
     let type_of: BTreeMap<usize, usize> = result
         .types
         .iter()

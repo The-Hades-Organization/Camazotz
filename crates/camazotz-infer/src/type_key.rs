@@ -7,9 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camazotz_capture::SessionId;
+use camazotz_capture::{Direction, SessionId};
+use camazotz_spec::{MessageRole, TypeKey};
 
 use crate::framing::confidence_from_count;
+use crate::message_types::InferredType;
 
 /// Quantos bytes do início da mensagem formam o cabeçalho onde a chave é procurada.
 pub(crate) const HEADER_REACH: usize = 128;
@@ -226,6 +228,78 @@ pub(crate) fn group_confidence(proposal: &Proposal, members: usize) -> f32 {
         base * SINGLE_OCCURRENCE_FACTOR
     } else {
         base
+    }
+}
+
+/// O tipo de uma chave em JSON por linha mora nas aspas: o método só existe no pedido.
+pub(crate) fn is_json_key(key: &TypeKey) -> bool {
+    key.separator == JSON_QUOTE
+}
+
+/// Em JSON por linha a resposta não traz o método (`{"id":7,"result":...}`): o tipo dela é o do pedido que ela
+/// responde, achado pelo eco do id. Cada tipo de resposta com chave JSON é reagrupado pelo método do pedido pareado
+/// (`pairs` são (pedido, resposta)); o que não tem par (notificação espontânea) fica no tipo original.
+pub(crate) fn split_responses_by_request(types: &mut Vec<InferredType>, pairs: &[(usize, usize)]) {
+    let request_key: BTreeMap<usize, &TypeKey> = types
+        .iter()
+        .filter(|kind| kind.role == MessageRole::Request)
+        .filter_map(|kind| kind.type_key.as_ref().map(|key| (kind, key)))
+        .flat_map(|(kind, key)| kind.messages.iter().map(move |message| (*message, key)))
+        .filter(|(_, key)| is_json_key(key))
+        .collect();
+    let method_of: BTreeMap<usize, TypeKey> = pairs
+        .iter()
+        .filter_map(|(request, response)| request_key.get(request).map(|key| (*response, (*key).clone())))
+        .collect();
+    if method_of.is_empty() {
+        return;
+    }
+    // Um tipo por método, juntando as respostas de todos os tipos de resposta com chave JSON.
+    let mut by_method: BTreeMap<String, (TypeKey, InferredType)> = BTreeMap::new();
+    for kind in types
+        .iter_mut()
+        .filter(|kind| kind.role == MessageRole::Response && kind.type_key.as_ref().is_some_and(is_json_key))
+    {
+        let (paired, rest): (Vec<usize>, Vec<usize>) = kind
+            .messages
+            .iter()
+            .partition(|message| method_of.contains_key(message));
+        for message in paired {
+            let key = &method_of[&message];
+            let entry = by_method.entry(key.value.clone()).or_insert_with(|| {
+                let id = format!("{}.key_{}", direction_prefix(kind.direction), key.value);
+                let created = InferredType {
+                    id,
+                    direction: kind.direction,
+                    role: kind.role,
+                    opcode: None,
+                    type_key: None,
+                    responds_to: None,
+                    messages: Vec::new(),
+                    confidence: kind.confidence,
+                    evidence: vec![format!(
+                        "responses echo the id of a request whose method is {:?} (token {} of the request)",
+                        key.value, key.index
+                    )],
+                };
+                (key.clone(), created)
+            });
+            entry.1.messages.push(message);
+        }
+        kind.messages = rest;
+    }
+    types.retain(|kind| !(kind.role == MessageRole::Response && kind.type_key.is_some() && kind.messages.is_empty()));
+    for (_, (_, mut created)) in by_method {
+        created.messages.sort_unstable();
+        created.confidence *= confidence_from_count(created.messages.len());
+        types.push(created);
+    }
+}
+
+fn direction_prefix(direction: Direction) -> &'static str {
+    match direction {
+        Direction::ToDevice => "to_device",
+        Direction::FromDevice => "from_device",
     }
 }
 
