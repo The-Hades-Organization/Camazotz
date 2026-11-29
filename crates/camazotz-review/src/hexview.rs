@@ -83,11 +83,26 @@ fn owners(views: &[FieldView], len: usize) -> Vec<Option<usize>> {
     owner
 }
 
+/// Deslocamentos das fronteiras em disputa do tipo que caem dentro da mensagem (a fronteira no fim não separa nada).
+fn disputed_offsets(ty: Option<&MessageType>, len: usize) -> Vec<usize> {
+    ty.and_then(|ty| ty.segmentation.as_ref())
+        .map(|segmentation| {
+            segmentation
+                .disputed
+                .iter()
+                .map(|boundary| boundary.offset)
+                .filter(|offset| (1..len).contains(offset))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Hexadecimal da mensagem; `selected` destaca um campo. Com `color`, a cor marca a classe; sem, uma linha com a
 /// letra do campo fica sob cada linha de bytes.
 pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selected: Option<usize>) -> String {
     let views = ty.map(|ty| field_views(ty, bytes)).unwrap_or_default();
     let owner = owners(&views, bytes.len());
+    let disputed = disputed_offsets(ty, bytes.len());
     let mut out = String::new();
     for (row, chunk) in bytes.chunks(ROW).enumerate() {
         let base = row * ROW;
@@ -116,7 +131,12 @@ pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selec
                 letters.push(if field.is_some() && field == selected { '*' } else { ' ' });
                 letters.push(' ');
             }
-            out.push(' ');
+            // A fronteira em disputa fica entre este byte e o próximo: ocupa o separador, sem mudar a largura.
+            out.push(if disputed.contains(&(base + column + 1)) {
+                '|'
+            } else {
+                ' '
+            });
         }
         out.push_str(&" ".repeat((ROW - chunk.len()) * 3));
         out.push(' ');
@@ -138,7 +158,7 @@ pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selec
 /// Legenda das letras de classe.
 pub fn legend() -> &'static str {
     "Legend: C constant, V variants, S size, N counter, E enumeration, T string, O echo, D timestamp, L volatile, \
-     K checksum, I session id, ? unknown, . outside any field"
+     K checksum, I session id, ? unknown, . outside any field, | disputed boundary"
 }
 
 /// Tabela nome, faixa, classe, valor e confiança de cada campo.
@@ -180,7 +200,10 @@ pub fn render_plain(spec: &Spec, messages: &[(usize, &Captured, Option<usize>)],
 
 #[cfg(test)]
 mod tests {
-    use camazotz_spec::{Confidence, Direction, Endianness, Field, MessageRole, SemanticClass};
+    use camazotz_spec::{
+        BoundaryProposer, Confidence, Direction, DisputedBoundary, Endianness, Field, MessageRole, Segmentation,
+        SegmentationMethod, SemanticClass,
+    };
 
     use super::*;
 
@@ -232,6 +255,54 @@ mod tests {
         assert!(out.contains("\x1b[32m10\x1b[0m"), "{out:?}");
         assert!(out.contains("\x1b[34m00\x1b[0m"), "{out:?}");
         assert_eq!(out.lines().count(), 1);
+    }
+
+    fn with_disputed(offsets: &[usize]) -> MessageType {
+        let mut ty = ty();
+        ty.segmentation = Some(Segmentation {
+            method: SegmentationMethod::Consensus,
+            agreement: 0.5,
+            disputed: offsets
+                .iter()
+                .map(|&offset| DisputedBoundary {
+                    offset,
+                    proposed_by: BoundaryProposer::Alignment,
+                    support: None,
+                })
+                .collect(),
+        });
+        ty
+    }
+
+    #[test]
+    fn given_a_disputed_boundary_when_rendered_then_a_bar_sits_between_the_two_bytes() {
+        let out = render_message(Some(&with_disputed(&[2])), &[0x10, 0, 7, 0xff], false, None);
+        assert!(
+            out.lines().next().expect("row").starts_with("0000  10 00|07 ff "),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn given_a_disputed_boundary_when_colored_then_the_field_colors_are_unchanged() {
+        let plain = render_message(Some(&ty()), &[0x10, 0, 7], true, None);
+        let marked = render_message(Some(&with_disputed(&[1])), &[0x10, 0, 7], true, None);
+        assert_eq!(marked, plain.replacen("\x1b[0m ", "\x1b[0m|", 1));
+    }
+
+    #[test]
+    fn given_boundaries_at_zero_or_past_the_end_when_rendered_then_no_bar_is_drawn() {
+        let out = render_message(Some(&with_disputed(&[0, 4, 90])), &[0x10, 0, 7, 0xff], false, None);
+        assert!(!out.contains('|'), "{out}");
+    }
+
+    #[test]
+    fn given_a_boundary_at_a_row_edge_when_rendered_then_the_last_cell_of_the_row_takes_the_bar() {
+        let bytes = [0u8; 20];
+        let out = render_message(None, &bytes, false, None);
+        assert!(!out.contains('|'));
+        let marked = render_message(Some(&with_disputed(&[16])), &bytes, false, None);
+        assert!(marked.lines().next().expect("row").contains("00| "), "{marked}");
     }
 
     #[test]
