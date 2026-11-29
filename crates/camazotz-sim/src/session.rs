@@ -475,10 +475,21 @@ impl Simulator {
         state: &SessionState,
         message: &[u8],
     ) -> Result<Option<Option<Response>>, SimError> {
-        let Some(request_type) = self.plan.request_type_of(message).filter(|id| self.plan.writes_data(id)) else {
+        let Some(request_type) = self
+            .plan
+            .request_type_of(message)
+            .filter(|id| self.plan.writes_data(id))
+        else {
             return Ok(None);
         };
-        let call = Call::new(&self.plan, session, request_type, state.conversation_state(), message, &[]);
+        let call = Call::new(
+            &self.plan,
+            session,
+            request_type,
+            state.conversation_state(),
+            message,
+            &[],
+        );
         let WriteDecision::Reject(rejection) = self.hooks.on_write(&call) else {
             return Ok(None);
         };
@@ -517,12 +528,7 @@ impl Simulator {
     }
 
     /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
-    fn shape_spontaneous(
-        &self,
-        session: u64,
-        state: &SessionState,
-        response: &mut Response,
-    ) -> Result<bool, SimError> {
+    fn shape_spontaneous(&self, session: u64, state: &SessionState, response: &mut Response) -> Result<bool, SimError> {
         let call = Call::new(
             &self.plan,
             session,

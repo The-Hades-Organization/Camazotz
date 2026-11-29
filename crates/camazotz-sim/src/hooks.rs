@@ -63,12 +63,20 @@ impl<'a> Call<'a> {
     /// Bytes do campo `name` do pedido, pela especificação do tipo do pedido.
     pub fn request_field(&self, name: &str) -> Option<&'a [u8]> {
         let request_type = self.plan.request_type_of(self.request)?;
-        field_bytes(self.plan.spec().messages.iter().find(|m| m.id == request_type)?, self.request, name)
+        field_bytes(
+            self.plan.spec().messages.iter().find(|m| m.id == request_type)?,
+            self.request,
+            name,
+        )
     }
 
     /// Bytes do campo `name` da resposta montada pelo simulador (antes do gancho).
     pub fn draft_field(&self, name: &str) -> Option<&'a [u8]> {
-        field_bytes(self.plan.spec().messages.iter().find(|m| m.id == self.message_type)?, self.draft, name)
+        field_bytes(
+            self.plan.spec().messages.iter().find(|m| m.id == self.message_type)?,
+            self.draft,
+            name,
+        )
     }
 }
 

@@ -1,0 +1,359 @@
+//! Ganchos de comportamento (N5) em loopback TCP, sobre o protocolo binário sintético de leitura e escrita.
+//!
+//! Escrita `W | reg | valor:2` -> `A`; leitura `R | reg` -> `V | valor:2`.
+
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+use camazotz_sim::{
+    Call, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit, SessionClosed, SessionLog,
+    SessionOpened, SimError, Simulator, WriteDecision,
+};
+use camazotz_spec::{
+    AccessKind, Confidence, DataAccess, DataLink, DataModel, DataRef, DataTarget, DeviceRole, Direction, Endianness,
+    Field, MessageRole, MessageType, Protocol, SemanticClass, Spec, Transport,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+const WAIT: Duration = Duration::from_secs(5);
+
+fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> Field {
+    Field {
+        name: name.to_owned(),
+        offset,
+        width,
+        endianness: Endianness::Big,
+        semantics,
+        confidence: Confidence::new(1.0).unwrap(),
+        evidence: Vec::new(),
+        rule: None,
+        delimiter: None,
+    }
+}
+
+fn constant(name: &str, bytes: &[u8]) -> Field {
+    field(name, 0, bytes.len(), SemanticClass::Constant { value: bytes.to_vec() })
+}
+
+fn message(id: &str, role: MessageRole, responds_to: Option<&str>, fields: Vec<Field>) -> MessageType {
+    MessageType {
+        id: id.to_owned(),
+        opcode: None,
+        direction: match role {
+            MessageRole::Request => Direction::ClientToDevice,
+            _ => Direction::DeviceToClient,
+        },
+        role,
+        responds_to: responds_to.map(str::to_owned),
+        type_key: None,
+        fidelity: None,
+        initiative: None,
+        fields,
+    }
+}
+
+fn spec_with(messages: Vec<MessageType>, links: Vec<(DataRef, DataRef)>) -> Spec {
+    let mut spec = Spec::new(Protocol {
+        name: "target-01".to_owned(),
+        transport: Transport::Tcp,
+        device_role: DeviceRole::Server,
+        port: None,
+    });
+    spec.messages = messages;
+    spec.data = Some(DataModel {
+        access: vec![DataAccess {
+            message: "set".to_owned(),
+            kind: AccessKind::Write,
+            confidence: Confidence::new(1.0).unwrap(),
+            evidence: Vec::new(),
+        }],
+        links: links
+            .into_iter()
+            .map(|(write, read)| DataLink {
+                write,
+                read,
+                confidence: Confidence::new(1.0).unwrap(),
+                evidence: Vec::new(),
+            })
+            .collect(),
+    });
+    spec
+}
+
+fn recording(pairs: &[(&[u8], &[u8])]) -> Recording {
+    Recording::new(
+        pairs
+            .iter()
+            .flat_map(|(request, response)| {
+                [
+                    RecordedMessage {
+                        direction: Direction::ClientToDevice,
+                        bytes: request.to_vec(),
+                    },
+                    RecordedMessage {
+                        direction: Direction::DeviceToClient,
+                        bytes: response.to_vec(),
+                    },
+                ]
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+fn data_ref(message: &str, target: DataTarget) -> DataRef {
+    DataRef {
+        message: message.to_owned(),
+        target,
+    }
+}
+
+const WRITE_RECORDED: &[u8] = b"W\x01\x00\x10";
+const READ: &[u8] = b"R\x01";
+const VALUE_RECORDED: &[u8] = b"V\x00\x10";
+
+fn binary_spec() -> Spec {
+    spec_with(
+        vec![
+            message(
+                "set",
+                MessageRole::Request,
+                None,
+                vec![
+                    constant("op", b"W"),
+                    field("reg", 1, 1, SemanticClass::Unknown),
+                    field("value", 2, 2, SemanticClass::Unknown),
+                ],
+            ),
+            message("ack", MessageRole::Response, Some("set"), vec![constant("ack", b"A")]),
+            message(
+                "get",
+                MessageRole::Request,
+                None,
+                vec![constant("op", b"R"), field("reg", 1, 1, SemanticClass::Unknown)],
+            ),
+            message(
+                "val",
+                MessageRole::Response,
+                Some("get"),
+                vec![constant("op", b"V"), field("value", 1, 2, SemanticClass::Unknown)],
+            ),
+        ],
+        vec![(
+            data_ref("set", DataTarget::Field { index: 2 }),
+            data_ref("val", DataTarget::Field { index: 1 }),
+        )],
+    )
+}
+
+fn plan() -> Plan {
+    Plan::build(
+        binary_spec(),
+        &recording(&[(WRITE_RECORDED, b"A"), (READ, VALUE_RECORDED)]),
+    )
+    .unwrap()
+}
+
+#[derive(Clone, Default)]
+struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedBuffer {
+    fn entries(&self) -> Vec<serde_json::Value> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+}
+
+struct Running {
+    address: std::net::SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<Result<(), SimError>>,
+    log: SharedBuffer,
+}
+
+impl Running {
+    async fn stop(self) -> SharedBuffer {
+        self.stop.send(()).unwrap();
+        timeout(WAIT, self.task).await.unwrap().unwrap().unwrap();
+        self.log
+    }
+}
+
+async fn start(hooks: Option<Arc<dyn Hooks>>) -> Running {
+    let log = SharedBuffer::default();
+    let clock = Box::new(|| UNIX_EPOCH + Duration::from_secs(1_000_000_000));
+    let session_log = SessionLog::new(Box::new(log.clone()), clock);
+    let mut simulator = Simulator::new(plan(), session_log, Options::default());
+    if let Some(hooks) = hooks {
+        simulator = simulator.with_hooks(hooks);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        simulator
+            .serve_tcp(listener, async {
+                stopped.await.ok();
+            })
+            .await
+    });
+    Running {
+        address,
+        stop,
+        task,
+        log,
+    }
+}
+
+async fn read_exactly(stream: &mut TcpStream, length: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; length];
+    timeout(WAIT, stream.read_exact(&mut bytes)).await.unwrap().unwrap();
+    bytes
+}
+
+async fn ask(stream: &mut TcpStream, request: &[u8], response_length: usize) -> Vec<u8> {
+    stream.write_all(request).await.unwrap();
+    read_exactly(stream, response_length).await
+}
+
+#[derive(Default)]
+struct Probe {
+    opened: AtomicU64,
+    closed: AtomicU64,
+}
+
+impl Hooks for Probe {
+    fn session_opened(&self, _opened: SessionOpened) {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn session_closed(&self, _closed: SessionClosed<'_>) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Scripted {
+    mode: &'static str,
+}
+
+impl Hooks for Scripted {
+    fn on_write(&self, call: &Call<'_>) -> WriteDecision {
+        if self.mode == "reject" && call.request_field("value") == Some(&[0xff, 0xff][..]) {
+            return WriteDecision::Reject(Rejection::with_reply("value out of range", "ack", b"N".to_vec()));
+        }
+        WriteDecision::Accept
+    }
+
+    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {
+        match self.mode {
+            "set" if call.message_type == "val" => {
+                // O gancho vê o rascunho do simulador e troca o campo.
+                assert_eq!(call.draft_field("value"), Some(&VALUE_RECORDED[1..]));
+                edit.set_field("value", vec![0x12, 0x34]);
+            }
+            "suppress" if call.message_type == "val" => {
+                edit.suppress();
+            }
+            "replace" if call.message_type == "val" => {
+                edit.replace_all(b"V\x00\x01".to_vec());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_hooks_the_reply_is_the_simulator_own_and_stays_at_its_level() {
+    let server = start(None).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    let log = server.stop().await;
+    assert!(log.entries().iter().all(|entry| entry["level"] != "behavior"));
+}
+
+#[tokio::test]
+async fn before_respond_swaps_a_field_and_the_log_marks_behavior_and_origin() {
+    let server = start(Some(Arc::new(Scripted { mode: "set" }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, READ, 3).await, b"V\x12\x34");
+    let log = server.stop().await;
+    let sent = log
+        .entries()
+        .into_iter()
+        .find(|entry| entry["event"] == "sent")
+        .unwrap();
+    assert_eq!(sent["level"], "behavior");
+    assert!(sent.to_string().contains("hook: before_respond"), "{sent}");
+}
+
+#[tokio::test]
+async fn replace_all_sends_exactly_what_the_hook_built() {
+    let server = start(Some(Arc::new(Scripted { mode: "replace" }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, READ, 3).await, b"V\x00\x01");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn suppress_sends_nothing_and_the_session_goes_on() {
+    let server = start(Some(Arc::new(Scripted { mode: "suppress" }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    client.write_all(READ).await.unwrap();
+    // Nada chega para a leitura suprimida; a escrita seguinte ainda é respondida.
+    assert_eq!(ask(&mut client, WRITE_RECORDED, 1).await, b"A");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn on_write_reject_keeps_the_value_out_of_the_store_and_sends_the_hook_reply() {
+    let server = start(Some(Arc::new(Scripted { mode: "reject" }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, b"W\x01\xff\xff", 1).await, b"N");
+    // O valor recusado não foi guardado: a leitura devolve o gravado.
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    // Uma escrita aceita continua valendo.
+    assert_eq!(ask(&mut client, b"W\x01\x00\x42", 1).await, b"A");
+    assert_eq!(ask(&mut client, READ, 3).await, b"V\x00\x42");
+    let log = server.stop().await;
+    assert!(
+        log.entries()
+            .iter()
+            .any(|entry| entry["event"] == "refused" && entry.to_string().contains("value out of range"))
+    );
+}
+
+#[tokio::test]
+async fn session_opened_and_closed_are_called_once_per_connection() {
+    let probe = Arc::new(Probe::default());
+    let server = start(Some(probe.clone())).await;
+    for _ in 0..2 {
+        let mut client = TcpStream::connect(server.address).await.unwrap();
+        assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    }
+    timeout(WAIT, async {
+        while probe.closed.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+    assert_eq!(probe.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(probe.closed.load(Ordering::SeqCst), 2);
+}
