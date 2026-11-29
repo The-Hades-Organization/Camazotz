@@ -146,7 +146,7 @@ The boundary score of a type is the precision and recall of the field starts of 
 7. A specification without `segmentation` loads, simulates and reports exactly as before (round-trip test).
 8. Validation on the local targets: infer with both `--segmenter alignment` and `--segmenter consensus`, compare the field tables of the reports and the `fidelity` numbers. The result goes into the local results directory only.
 
-Criteria 4 and 5 are not met by the rules above: `consensus` stays opt-in and `alignment` is the default of `--segmenter` until they are. The tests that assert them are ignored, and the measured values are in the report of the unit.
+Criteria 4 and 5 are not met by the rules above: `consensus` stays opt-in and `alignment` is the default of `--segmenter` until they are. Instead of the targets, the tests assert the measured floors (`mixseg` consensus F1 at least 0.62 and not below alignment, `xorlen` at least 0.15, every other corpus not below alignment), so a regression fails; the measured values are in the report of the unit.
 
 ## Out of scope
 
