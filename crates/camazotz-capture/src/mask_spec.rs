@@ -124,6 +124,7 @@ mod tests {
             role: MessageRole::Response,
             responds_to: None,
             responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: vec![

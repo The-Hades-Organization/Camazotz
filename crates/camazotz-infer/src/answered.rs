@@ -1,0 +1,77 @@
+//! Valores de opcode que recebem resposta: nos tipos de pedido cujo opcode tem máscara, descobre quais valores do campo
+//! inteiro (com os bits de flag) o dispositivo responde. Serve a protocolos em que as flags decidem se há resposta
+//! (o QoS de uma publicação), sem criar um tipo por combinação de flags.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use camazotz_spec::{MessageRole, Spec, SpecError};
+
+use crate::flow::Flow;
+use crate::fsm::alternating_order;
+use crate::message_types::TypeAnalysis;
+use crate::opcode::OpcodeField;
+
+/// Mensagens de pedido que ganham resposta: o dispositivo fala depois do pedido e antes do pedido seguinte da mesma
+/// sessão. O pareamento por id cobre só parte dos casos (o mqtt só tem id no PUBLISH com QoS), então vale a janela
+/// entre pedidos na ordem real de chegada, que não depende de campo nenhum.
+fn answered_requests(types: &TypeAnalysis, order: &[usize]) -> BTreeSet<usize> {
+    let mut is_request = BTreeSet::new();
+    for kind in types.types.iter().filter(|kind| kind.role == MessageRole::Request) {
+        is_request.extend(kind.messages.iter().copied());
+    }
+    let mut answered = BTreeSet::new();
+    let mut pending: BTreeMap<_, usize> = BTreeMap::new();
+    for &message in order {
+        let session = types.messages[message].session;
+        if is_request.contains(&message) {
+            pending.insert(session, message);
+        } else if let Some(request) = pending.get(&session) {
+            answered.insert(*request);
+        }
+    }
+    answered
+}
+
+/// Preenche `answered_opcodes` nos tipos de pedido com opcode de máscara quando alguns valores do campo inteiro são
+/// respondidos e outros não. `arrival` é a ordem de chegada da captura; sem ela vale a de alternância.
+pub fn with_answered_opcodes(
+    mut spec: Spec,
+    flows: &[Flow],
+    types: &TypeAnalysis,
+    arrival: Option<&[usize]>,
+) -> Result<Spec, SpecError> {
+    let order: Vec<usize> = arrival.map_or_else(|| alternating_order(types), <[usize]>::to_vec);
+    let answered = answered_requests(types, &order);
+    for kind in types.types.iter().filter(|kind| kind.role == MessageRole::Request) {
+        let Some(opcode) = kind.opcode.filter(|opcode| opcode.field.mask.is_some()) else {
+            continue;
+        };
+        let whole = OpcodeField {
+            mask: None,
+            ..opcode.field
+        };
+        let mut seen: BTreeMap<u64, (usize, usize)> = BTreeMap::new();
+        for &message in &kind.messages {
+            let reference = &types.messages[message];
+            let Some(raw) = whole.read(&flows[reference.flow].data[reference.range.clone()]) else {
+                continue;
+            };
+            let entry = seen.entry(raw).or_default();
+            entry.0 += 1;
+            entry.1 += usize::from(answered.contains(&message));
+        }
+        let replied: Vec<u64> = seen
+            .iter()
+            .filter(|(_, (total, replied))| replied * 2 > *total)
+            .map(|(raw, _)| *raw)
+            .collect();
+        if replied.is_empty() || replied.len() == seen.len() {
+            continue;
+        }
+        if let Some(target) = spec.messages.iter_mut().find(|message| message.id == kind.id) {
+            target.answered_opcodes = replied;
+        }
+    }
+    spec.validate()?;
+    Ok(spec)
+}

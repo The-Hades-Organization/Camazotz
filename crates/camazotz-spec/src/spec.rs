@@ -235,6 +235,32 @@ fn validate_responds_to_also(message: &MessageType, all: &[MessageType]) -> Resu
     Ok(())
 }
 
+/// `answered_opcodes` só existe num pedido com opcode de máscara, e cada valor tem de bater com o valor do opcode sob a
+/// máscara, senão o tipo nunca o veria.
+fn validate_answered_opcodes(message: &MessageType) -> Result<(), SpecError> {
+    let id = &message.id;
+    if message.answered_opcodes.is_empty() {
+        return Ok(());
+    }
+    if message.role != MessageRole::Request {
+        return Err(invalid(format!("`{id}` has `answered_opcodes` but is not a request")));
+    }
+    let Some(opcode) = message.opcode.filter(|opcode| opcode.mask.is_some()) else {
+        return Err(invalid(format!("`{id}` has `answered_opcodes` but no masked opcode")));
+    };
+    let mask = opcode.mask.unwrap_or(u64::MAX);
+    if let Some(value) = message
+        .answered_opcodes
+        .iter()
+        .find(|value| **value & mask != opcode.value)
+    {
+        return Err(invalid(format!(
+            "`{id}` lists answered opcode {value:#x}, which the type's opcode does not match"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageType]) -> Result<(), SpecError> {
     let id = &message.id;
     if let Some(target) = &message.responds_to {
@@ -246,6 +272,7 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
         }
     }
     validate_responds_to_also(message, all)?;
+    validate_answered_opcodes(message)?;
     if let Some(fidelity) = message.fidelity {
         if message.role != MessageRole::Response {
             return Err(invalid(format!("`{id}` has a fidelity record but is not a response")));

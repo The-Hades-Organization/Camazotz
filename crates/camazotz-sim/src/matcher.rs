@@ -90,7 +90,9 @@ pub fn matches(message: &MessageType, bytes: &[u8]) -> bool {
 /// enumeração no campo que cobre o opcode: o byte inteiro da mensagem estar entre os valores vistos é evidência de que
 /// ela é desse tipo, sem criar um tipo por combinação de flags.
 fn flag_bits_match(message: &MessageType, bytes: &[u8]) -> bool {
-    let Some(opcode) = message.opcode.filter(|opcode| opcode.mask.is_some()) else { return false };
+    let Some(opcode) = message.opcode.filter(|opcode| opcode.mask.is_some()) else {
+        return false;
+    };
     let place = Place {
         offset: opcode.offset,
         width: opcode.width,
@@ -103,6 +105,23 @@ fn flag_bits_match(message: &MessageType, bytes: &[u8]) -> bool {
             && field.width == opcode.width
             && matches!(&field.semantics, SemanticClass::Enumeration { values } if values.contains(&raw))
     })
+}
+
+/// O pedido recebe resposta: sem `answered_opcodes` todo valor do tipo recebe; com a lista, só o byte inteiro do opcode
+/// (com os bits de flag) que consta nela. Mensagem curta demais para ler o opcode não recebe.
+pub fn is_answered(message: &MessageType, bytes: &[u8]) -> bool {
+    let Some(opcode) = message.opcode.filter(|_| !message.answered_opcodes.is_empty()) else {
+        return true;
+    };
+    let place = Place {
+        offset: opcode.offset,
+        width: opcode.width,
+        endianness: opcode.endianness,
+        format: NumberFormat::Binary,
+    };
+    place
+        .read(bytes)
+        .is_some_and(|raw| message.answered_opcodes.contains(&raw))
 }
 
 /// Quantas constantes do tipo conferem com a mensagem, mais um se os bits de flag do opcode são valores já vistos.
@@ -164,6 +183,7 @@ mod tests {
             role: MessageRole::Request,
             responds_to: None,
             responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields,
@@ -199,6 +219,22 @@ mod tests {
         let ty = message("a", Some(opcode(0, 1, None, 0x10)), Vec::new());
         assert!(matches(&ty, &[0x10, 0x99]));
         assert!(!matches(&ty, &[0x11, 0x99]));
+    }
+
+    #[test]
+    fn a_request_without_answered_opcodes_is_always_answered() {
+        let ty = message("a", Some(opcode(0, 1, Some(0xf0), 0x30)), Vec::new());
+        assert!(is_answered(&ty, &[0x30]));
+        assert!(is_answered(&ty, &[0x32]));
+    }
+
+    #[test]
+    fn only_the_listed_whole_opcode_values_are_answered() {
+        let mut ty = message("a", Some(opcode(0, 1, Some(0xf0), 0x30)), Vec::new());
+        ty.answered_opcodes = vec![0x32, 0x33];
+        assert!(is_answered(&ty, &[0x32]));
+        assert!(!is_answered(&ty, &[0x30]));
+        assert!(!is_answered(&ty, &[]));
     }
 
     #[test]

@@ -122,6 +122,7 @@ impl InferredType {
             responds_to_also: self.responds_to.as_ref().map_or_else(Vec::new, |pairing| {
                 pairing.also.iter().map(|link| link.request_type.clone()).collect()
             }),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields: Vec::new(),

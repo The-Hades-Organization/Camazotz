@@ -361,6 +361,7 @@ mod tests {
             role,
             responds_to: (role == MessageRole::Response).then(|| "req".to_owned()),
             responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
             fields,
