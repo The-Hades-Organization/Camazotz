@@ -3,12 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::Direction;
-use camazotz_spec::{Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError};
+use camazotz_spec::{
+    Confidence, Initiative, InitiativeBasis, MessageRole, Protocol, SemanticClass, Spec, SpecError, StateMachine,
+};
 
 use crate::analyze::analyze;
 use crate::detect::{DetectionAnalysis, detect_fields};
 use crate::fields::{FieldAnalysis, infer_fields};
 use crate::flow::Flow;
+use crate::fsm::{StatesOptions, infer_states};
 use crate::message_types::{InferredType, TypeAnalysis, infer_types};
 
 /// Mensagens do tipo sem pedido pendente que bastam para chamar de iniciativa do dispositivo ("mais de uma ocasião").
@@ -79,6 +82,9 @@ fn initiative_of(
 /// semântica, a confiança e as mensagens de evidência. Campo que nenhum detector explicou fica `unknown`, com a
 /// confiança da divisão em campos. A confiança de um campo classificado é a menor entre a da classe e a da divisão.
 ///
+/// A máquina de estados sai das sessões com a ordem entre os sentidos reconstruída por alternância; quem tem a ordem
+/// de chegada da captura usa [`build_spec_with_states`].
+///
 /// Devolve erro se o resultado não passa na validação da especificação, para nunca entregar um arquivo que não se lê
 /// de volta.
 pub fn build_spec(
@@ -87,7 +93,20 @@ pub fn build_spec(
     fields: &FieldAnalysis,
     detections: &DetectionAnalysis,
 ) -> Result<Spec, SpecError> {
+    let states = infer_states(types, None, StatesOptions::default());
+    build_spec_with_states(protocol, types, fields, detections, states)
+}
+
+/// Como [`build_spec`], com a máquina de estados já inferida (ou `None` para a especificação sair sem a seção).
+pub fn build_spec_with_states(
+    protocol: Protocol,
+    types: &TypeAnalysis,
+    fields: &FieldAnalysis,
+    detections: &DetectionAnalysis,
+    states: Option<StateMachine>,
+) -> Result<Spec, SpecError> {
     let mut spec = Spec::new(protocol);
+    spec.states = states;
     let initiatives = initiatives(types);
     for kind in &types.types {
         let mut message = kind.to_message_type();
