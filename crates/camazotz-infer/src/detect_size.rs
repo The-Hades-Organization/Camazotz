@@ -6,7 +6,9 @@
 
 use camazotz_spec::SemanticClass;
 
-use crate::detect::{Candidate, DetectedRule, FieldSamples, MAX_NUMERIC_WIDTH, Sample, SizeRule, SizeSpan};
+use crate::detect::{
+    Candidate, DetectedRule, FieldSamples, MAX_NUMERIC_WIDTH, Sample, SizeRule, SizeSpan, is_decimal_text,
+};
 use crate::framing::confidence_from_count;
 
 /// Escalas testadas: comprimento em bytes, em palavras de 2 e de 4 bytes.
@@ -14,6 +16,10 @@ const SCALES: [u64; 3] = [1, 2, 4];
 
 /// Maior diferença constante aceita (cabeçalho que o campo não conta).
 const MAX_DELTA: i64 = 16;
+
+/// Maior diferença aceita quando o campo é decimal em texto: o tamanho de um corpo textual deixa separadores, data e
+/// hora depois dele, e a coincidência com o comprimento exato continua improvável.
+const MAX_DELTA_DECIMAL_TEXT: i64 = 64;
 
 /// Mínimo de amostras para a regra valer como evidência.
 const MIN_SAMPLES: usize = 4;
@@ -48,6 +54,11 @@ pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
         return None;
     }
     let values = field.values()?;
+    let max_delta = if field.samples.iter().all(|sample| is_decimal_text(sample.bytes)) {
+        MAX_DELTA_DECIMAL_TEXT
+    } else {
+        MAX_DELTA
+    };
     for span in [SizeSpan::AfterField, SizeSpan::WholeMessage, SizeSpan::NextField] {
         let lengths: Option<Vec<usize>> = field.samples.iter().map(|sample| span_length(span, sample)).collect();
         let Some(lengths) = lengths else { continue };
@@ -58,7 +69,7 @@ pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
             continue;
         }
         for scale in SCALES {
-            let Some(delta) = constant_delta(&values, &lengths, scale) else {
+            let Some(delta) = constant_delta(&values, &lengths, scale, max_delta) else {
                 continue;
             };
             let mut confidence = confidence_from_count(field.samples.len());
@@ -91,12 +102,12 @@ pub(crate) fn detect(field: &FieldSamples<'_>) -> Option<Candidate> {
 }
 
 /// A diferença `comprimento - valor * escala`, se for a mesma em todas as amostras e pequena.
-fn constant_delta(values: &[u64], lengths: &[usize], scale: u64) -> Option<i64> {
+fn constant_delta(values: &[u64], lengths: &[usize], scale: u64, max_delta: i64) -> Option<i64> {
     let mut found: Option<i64> = None;
     for (value, length) in values.iter().zip(lengths) {
         let scaled = i128::from(*value) * i128::from(scale);
         let delta = i64::try_from(*length as i128 - scaled).ok()?;
-        if delta.abs() > MAX_DELTA || found.is_some_and(|previous| previous != delta) {
+        if delta.abs() > max_delta || found.is_some_and(|previous| previous != delta) {
             return None;
         }
         found = Some(delta);

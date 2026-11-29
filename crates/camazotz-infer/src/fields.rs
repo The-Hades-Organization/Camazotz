@@ -23,6 +23,7 @@ use camazotz_spec::{Confidence, Field, MessageType, SemanticClass};
 
 use crate::align::{self, Alignment};
 use crate::analyze::FlowAnalysis;
+use crate::fields_text::{self, PieceRole, TextLayout};
 use crate::flow::Flow;
 use crate::framing::{Endianness, Framing, LengthEncoding, confidence_from_count};
 use crate::message_types::{InferredType, TypeAnalysis, framing_field};
@@ -88,6 +89,8 @@ pub struct InferredField {
     pub evidence: Vec<String>,
     /// Índices de mensagem (de `TypeAnalysis::messages`) que sustentam o campo.
     pub messages: Vec<usize>,
+    /// Byte que termina o campo quando ele é de largura variável por token (texto); vai para `Field::delimiter`.
+    pub delimiter: Option<u8>,
 }
 
 /// Os campos de um tipo.
@@ -126,7 +129,7 @@ impl TypeFields {
                     .expect("confiança já limitada a 0..=1"),
                 evidence: field.messages.clone(),
                 rule: None,
-                delimiter: None,
+                delimiter: field.delimiter,
             })
             .collect()
     }
@@ -504,7 +507,68 @@ fn present_range(alignment: &Alignment, range: &Range<usize>) -> (usize, usize) 
     (counts.clone().min().unwrap_or(0), counts.max().unwrap_or(0))
 }
 
+/// Campos de um tipo texto/híbrido: um por token entre separadores (ver `fields_text`).
+fn infer_text_type(kind: &InferredType, layout: TextLayout, message_count: usize) -> TypeFields {
+    let count_confidence = confidence_from_count(message_count);
+    let evidence_messages: Vec<usize> = kind.messages.iter().copied().take(MAX_EVIDENCE_MESSAGES).collect();
+    let fields = layout
+        .pieces
+        .iter()
+        .map(|piece| {
+            let (strength, role) = match piece.role {
+                PieceRole::Token => (
+                    BOUNDARY_STRENGTH,
+                    format!("text token between 0x{:02x} separators", layout.separator),
+                ),
+                PieceRole::Separator => (KNOWN_STRENGTH, format!("separator 0x{:02x}", layout.separator)),
+                PieceRole::Lead => (
+                    KNOWN_STRENGTH,
+                    "constant control byte at the start of every message".to_string(),
+                ),
+                PieceRole::Trail => (
+                    KNOWN_STRENGTH,
+                    "constant control byte at the end of every message".to_string(),
+                ),
+            };
+            let mut evidence = vec![role];
+            let length = match piece.delimiter {
+                Some(delimiter) => {
+                    evidence.push(format!(
+                        "width varies from {} to {} byte(s); ends before the byte 0x{delimiter:02x}",
+                        piece.shortest, piece.width
+                    ));
+                    FieldLength::Variable { delimited_by: None }
+                }
+                None => FieldLength::Fixed,
+            };
+            evidence.push(format!("{message_count} message(s) analysed, split by text tokens"));
+            InferredField {
+                offset: piece.offset,
+                width: piece.width,
+                endianness: Endianness::Big,
+                length,
+                confidence: strength * count_confidence,
+                evidence,
+                messages: evidence_messages.clone(),
+                delimiter: piece.delimiter,
+            }
+        })
+        .collect();
+    TypeFields {
+        type_id: kind.id.clone(),
+        fields,
+        members: kind.messages.clone(),
+        aligned: true,
+        starts: layout.starts,
+    }
+}
+
 fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFields {
+    if kind.opcode.is_none() {
+        if let Some(layout) = fields_text::tokenize(bytes) {
+            return infer_text_type(kind, layout, bytes.len());
+        }
+    }
     let sizes_differ = bytes.iter().any(|message| message.len() != bytes[0].len());
     let prefix = known_fields(kind, framing, usize::MAX)
         .iter()
@@ -616,6 +680,7 @@ fn infer_type(kind: &InferredType, bytes: &[&[u8]], framing: &Framing) -> TypeFi
             confidence,
             evidence: notes,
             messages: evidence_messages.clone(),
+            delimiter: None,
         });
     }
     TypeFields {

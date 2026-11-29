@@ -7,7 +7,9 @@
 //!
 //! Resolução de conflito, quando mais de um detector aceita o mesmo campo (a primeira classe da lista vence):
 //! 1. constante: um valor só é a explicação mais exata e a que o simulador repete sem perda. Se a constante vem de
-//!    menos de [`MIN_CONSTANT_SAMPLES`] mensagens, ela é fraca e cede a qualquer outra classe aceita;
+//!    menos de [`MIN_CONSTANT_SAMPLES`] mensagens, ela é fraca e cede a qualquer outra classe aceita. Uma data ou hora
+//!    em texto vem antes dela: numa captura de um dia só a data é a mesma em todas as mensagens, e o simulador a
+//!    repetiria em vez de usar a atual;
 //! 2. eco: a igualdade, em todos os pares, com um campo do pedido pareado. Só existe em resposta (o pedido não tem
 //!    pedido pareado). Vem antes de tamanho e contador porque o id de transação repetido na resposta também cresce, e
 //!    o simulador copia o eco em vez de recalcular um contador; o contador fica entre as alternativas;
@@ -102,8 +104,25 @@ impl Sample<'_> {
     }
 }
 
-/// Lê até 8 bytes como inteiro sem sinal.
+/// Menor largura em que um campo todo em dígitos ASCII é lido como decimal em texto, e não como binário (a mesma regra
+/// do simulador).
+pub(crate) const MIN_DECIMAL_TEXT_WIDTH: usize = 3;
+
+/// Maior largura decimal que cabe em `u64`.
+const MAX_DECIMAL_TEXT_WIDTH: usize = 19;
+
+/// O campo é um número decimal em dígitos ASCII.
+pub(crate) fn is_decimal_text(bytes: &[u8]) -> bool {
+    (MIN_DECIMAL_TEXT_WIDTH..=MAX_DECIMAL_TEXT_WIDTH).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_digit)
+}
+
+/// Lê o campo como inteiro sem sinal: decimal ASCII quando são só dígitos (3 a 19), senão binário de até 8 bytes.
 pub(crate) fn read_number(bytes: &[u8], endianness: Endianness) -> Option<u64> {
+    if is_decimal_text(bytes) {
+        return bytes.iter().try_fold(0u64, |acc, byte| {
+            acc.checked_mul(10)?.checked_add(u64::from(byte - b'0'))
+        });
+    }
     if bytes.is_empty() || bytes.len() > MAX_NUMERIC_WIDTH {
         return None;
     }
@@ -235,9 +254,9 @@ pub fn class_name(class: &SemanticClass) -> &'static str {
 /// Roda os detectores sobre as amostras de um campo, na ordem de prioridade.
 pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
     let candidates = [
+        detect_timestamp::detect(samples),
         detect_constant::detect(samples),
         detect_echo::detect(samples),
-        detect_timestamp::detect(samples),
         detect_size::detect(samples),
         detect_counter::detect(samples),
         detect_volatile::detect(samples),

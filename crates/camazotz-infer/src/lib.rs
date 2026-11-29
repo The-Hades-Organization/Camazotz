@@ -25,6 +25,7 @@ mod detect_timestamp;
 mod detect_volatile;
 mod entropy;
 mod fields;
+mod fields_text;
 mod fixed_size;
 mod flow;
 mod framing;
