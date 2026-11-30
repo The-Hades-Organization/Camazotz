@@ -49,15 +49,24 @@ impl Spec {
     pub fn tlv_key_holds(&self, kind: usize, bytes: &[u8]) -> Option<bool> {
         let key = self.tlv_key_of(kind)?;
         let message = &self.messages[kind];
-        let structure = self.structures.iter().find(|structure| structure.message == message.id)?;
+        let structure = self
+            .structures
+            .iter()
+            .find(|structure| structure.message == message.id)?;
         let StructureShape::Tlv { tag, length, .. } = &structure.shape else {
             return None;
         };
         let offset = message.fields.get(structure.field)?.offset;
-        Some(bytes.get(offset..).is_some_and(|region| key.holds(*tag, *length, region)))
+        Some(
+            bytes
+                .get(offset..)
+                .is_some_and(|region| key.holds(*tag, *length, region)),
+        )
     }
 }
 
+// `is_multiple_of` só existe a partir do Rust 1.90; o mínimo do projeto é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 fn is_hex(text: &str) -> bool {
     !text.is_empty() && text.len() % 2 == 0 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -100,11 +109,15 @@ pub(crate) fn validate(
         let Some(nodes) = nodes else {
             return Err(invalid(format!("tlv key on `{id}`, which has no tlv structure")));
         };
-        let node = nodes.iter().find(|node| crate::structure::normalized_path(&node.path) == key.path);
+        let node = nodes
+            .iter()
+            .find(|node| crate::structure::normalized_path(&node.path) == key.path);
         match node {
             None => return Err(invalid(format!("tlv key path `{}` is not a node of `{id}`", key.path))),
             Some(node) if node.constructed && key.value.is_some() => {
-                return Err(invalid(format!("tlv key of `{id}` has a value but its node is a block")));
+                return Err(invalid(format!(
+                    "tlv key of `{id}` has a value but its node is a block"
+                )));
             }
             Some(_) => {}
         }

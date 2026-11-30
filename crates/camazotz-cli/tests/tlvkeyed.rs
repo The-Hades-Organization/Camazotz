@@ -77,11 +77,58 @@ fn given_the_corpus_when_measuring_fidelity_then_n1_and_request_keyed_reach_90_p
     let output = camazotz(&["fidelity", "--spec", text(&spec), text(&capture()), "--json"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let json: Value = serde_json::from_slice(&output.stdout).expect("the report is JSON");
-    let share = |value: &Value| (value["passed"].as_u64().expect("passed"), value["applicable"].as_u64().expect("applicable"));
+    let share = |value: &Value| {
+        (
+            value["passed"].as_u64().expect("passed"),
+            value["applicable"].as_u64().expect("applicable"),
+        )
+    };
     let (passed, applicable) = share(&json["request_keyed"]["total"]);
     assert!(applicable >= 100, "{applicable}");
-    assert!(passed * 100 >= applicable * 90, "request_keyed is {passed}/{applicable}");
-    let n1 = json["levels"].as_array().and_then(|levels| levels.iter().find(|level| level["level"] == "N1"));
-    let (passed, applicable) = share(n1.unwrap_or(&json["levels"]["N1"]));
+    assert!(
+        passed * 100 >= applicable * 90,
+        "request_keyed is {passed}/{applicable}"
+    );
+    let (passed, applicable) = share(&json["total"]["n1"]);
+    assert!(applicable >= 100, "{applicable}");
     assert!(passed * 100 >= applicable * 90, "N1 is {passed}/{applicable}");
+}
+
+/// Grava a spec inferida com `tlv_keys` trocado e mede a fidelidade com ela.
+fn fidelity_with_keys(name: &str, keys: Value) -> Output {
+    let (_, mut spec) = inferred_spec(name);
+    spec["tlv_keys"] = keys;
+    let path = workdir(name).join("edited.json");
+    std::fs::write(&path, serde_json::to_vec(&spec).expect("serialize")).expect("write the edited spec");
+    camazotz(&["fidelity", "--spec", text(&path), text(&capture())])
+}
+
+#[test]
+fn given_a_key_on_a_path_that_is_not_a_node_when_loading_then_the_spec_is_refused() {
+    let output = fidelity_with_keys(
+        "bad-path",
+        serde_json::json!([{"message": "to_device.t01", "path": "/30/ff"}]),
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("tlv key"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn given_a_key_value_that_is_not_hex_when_loading_then_the_spec_is_refused() {
+    let output = fidelity_with_keys(
+        "bad-value",
+        serde_json::json!([{"message": "to_device.t01", "path": "/30/a1", "value": "zz"}]),
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hexadecimal"));
+}
+
+#[test]
+fn given_a_spec_without_keys_when_loading_then_it_still_loads() {
+    let output = fidelity_with_keys("no-keys", serde_json::json!([]));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }

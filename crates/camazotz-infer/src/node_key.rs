@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use camazotz_spec::{MessageRole, Spec, SpecError, StructureShape, TlvTypeKey, read_leaf, walk_blocks};
+use camazotz_spec::{MessageRole, Spec, SpecError, StructureShape, TlvTypeKey, walk_blocks};
 
 use crate::flow::Flow;
 use crate::message_types::TypeAnalysis;
@@ -20,6 +20,15 @@ const MAX_KEY_VALUE: usize = 8;
 
 /// Um candidato a chave: o caminho e, se a tag não basta, o valor da folha.
 type Candidate = (String, Option<String>);
+
+/// Bytes de uma mensagem do tipo, a partir dos fluxos.
+fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, message: usize) -> &'a [u8] {
+    let reference = &types.messages[message];
+    &flows[reference.flow].data[reference.range.clone()]
+}
+
+/// Um tipo do grupo: o id e, por mensagem, os candidatos a chave.
+type Member = (String, Vec<Vec<Candidate>>);
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -55,12 +64,9 @@ fn outer_step(nodes: &[camazotz_spec::StructureNode]) -> Option<String> {
 /// segundo nível que o separa dos outros. Tudo ou nada por grupo: sem chave para algum tipo, nenhum do grupo a recebe
 /// e a especificação sai igual.
 pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Result<Spec, SpecError> {
-    let bytes = |message: usize| -> &[u8] {
-        let reference = &types.messages[message];
-        &flows[reference.flow].data[reference.range.clone()]
-    };
+    let bytes = |message: usize| message_bytes(flows, types, message);
     // Grupos: (direção, tag externa) -> tipos com estrutura TLV.
-    let mut groups: BTreeMap<(String, String), Vec<(String, Vec<Vec<Candidate>>)>> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String), Vec<Member>> = BTreeMap::new();
     for kind in types.types.iter().filter(|kind| kind.role == MessageRole::Request) {
         let Some(message) = spec.messages.iter().find(|message| message.id == kind.id) else {
             continue;
@@ -91,7 +97,7 @@ pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Re
         };
         let mut candidate = spec.clone();
         candidate.tlv_keys.extend(keys);
-        if candidate.validate().is_ok() && confirmed(&candidate, flows, types, &bytes) {
+        if candidate.validate().is_ok() && confirmed(&candidate, flows, types) {
             spec = candidate;
         }
     }
@@ -100,7 +106,7 @@ pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Re
 
 /// Para cada tipo do grupo, o candidato que ele carrega quase sempre e os outros quase nunca; `None` se algum tipo
 /// não tem um (ou se dois tipos ficam com a mesma chave).
-fn keys_of(members: &[(String, Vec<Vec<Candidate>>)]) -> Option<Vec<TlvTypeKey>> {
+fn keys_of(members: &[Member]) -> Option<Vec<TlvTypeKey>> {
     let share = |messages: &[Vec<Candidate>], candidate: &Candidate| -> f32 {
         if messages.is_empty() {
             return 0.0;
@@ -137,9 +143,12 @@ fn keys_of(members: &[(String, Vec<Vec<Candidate>>)]) -> Option<Vec<TlvTypeKey>>
     (distinct == keys.len()).then_some(keys)
 }
 
-/// A conferência feita como o simulador a fará: sobre cada mensagem gravada de um tipo com chave, só a chave daquele
-/// tipo vale, para a maior parte delas.
-fn confirmed(spec: &Spec, _flows: &[Flow], types: &TypeAnalysis, bytes: &dyn Fn(usize) -> &[u8]) -> bool {
+/// A conferência feita como o simulador a fará: cada mensagem gravada de um tipo com chave cai nesse tipo (a primeira
+/// chave que vale, na ordem da especificação, é a do próprio tipo), para a maior parte delas.
+fn confirmed(spec: &Spec, flows: &[Flow], types: &TypeAnalysis) -> bool {
+    let keyed: Vec<usize> = (0..spec.messages.len())
+        .filter(|index| spec.tlv_key_of(*index).is_some())
+        .collect();
     types.types.iter().all(|kind| {
         let Some(index) = spec.messages.iter().position(|message| message.id == kind.id) else {
             return true;
@@ -150,7 +159,13 @@ fn confirmed(spec: &Spec, _flows: &[Flow], types: &TypeAnalysis, bytes: &dyn Fn(
         let own = kind
             .messages
             .iter()
-            .filter(|message| spec.tlv_key_holds(index, bytes(**message)) == Some(true))
+            .filter(|message| {
+                let bytes = message_bytes(flows, types, **message);
+                keyed
+                    .iter()
+                    .find(|other| spec.tlv_key_holds(**other, bytes) == Some(true))
+                    == Some(&index)
+            })
             .count();
         own as f32 >= MIN_COVERAGE * kind.messages.len() as f32
     })
@@ -159,10 +174,13 @@ fn confirmed(spec: &Spec, _flows: &[Flow], types: &TypeAnalysis, bytes: &dyn Fn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use camazotz_spec::{LengthForm, TagForm};
+    use camazotz_spec::{LengthForm, TagForm, read_leaf};
 
     const SHAPE: (TagForm, LengthForm) = (
-        TagForm::Fixed { width: 1, endianness: None },
+        TagForm::Fixed {
+            width: 1,
+            endianness: None,
+        },
         LengthForm::ShortLong,
     );
 

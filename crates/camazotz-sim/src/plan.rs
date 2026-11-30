@@ -1695,7 +1695,7 @@ pub(crate) fn answered_request<'a>(
     request: Option<&[u8]>,
 ) -> Option<&'a MessageType> {
     let classified = request
-        .and_then(|bytes| classify_in(&spec, Direction::ClientToDevice, bytes))
+        .and_then(|bytes| classify_in(spec, Direction::ClientToDevice, bytes))
         .map(|index| &spec.messages[index])
         .filter(|candidate| ty.answers(&candidate.id));
     classified.or_else(|| {

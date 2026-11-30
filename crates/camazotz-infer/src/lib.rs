@@ -46,6 +46,7 @@ mod json_offset;
 mod ktails;
 mod length_prefix;
 mod message_types;
+mod node_key;
 mod opcode;
 mod overrides;
 mod pairing;
@@ -56,7 +57,6 @@ mod selector;
 mod spec_build;
 mod structure_build;
 mod timing;
-mod node_key;
 mod tlv_key;
 mod type_key;
 
@@ -86,6 +86,7 @@ pub use json_fields::infer_json_bodies;
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
+pub use node_key::with_tlv_keys;
 pub use opcode::OpcodeField;
 pub use overrides::{OverrideError, OverrideWarning, apply_override, apply_overrides};
 pub use pairing::PairingMethod;
