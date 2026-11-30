@@ -144,7 +144,11 @@ pub fn generate_nom(spec: &Spec, options: &NomOptions) -> Result<Emitted, NomErr
 
 fn valid_crate_name(name: &str) -> Result<String, NomError> {
     let first = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
-    if !first || name.chars().any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))) {
+    if !first
+        || name
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+    {
         return Err(NomError::InvalidName(name.to_owned()));
     }
     Ok(name.to_owned())
@@ -1024,7 +1028,9 @@ impl<'a> Dispatch<'a> {
         let mut reference = None;
         let mut cases: Vec<(&str, &str)> = Vec::new();
         for (layout, type_name) in selected {
-            let Some(key) = layout.message.type_key.as_ref() else { continue };
+            let Some(key) = layout.message.type_key.as_ref() else {
+                continue;
+            };
             if *reference.get_or_insert((key.index, key.separator)) == (key.index, key.separator)
                 && !cases.iter().any(|(value, _)| *value == key.value)
             {
@@ -1050,11 +1056,7 @@ impl<'a> Dispatch<'a> {
     }
 }
 
-fn message_enum(
-    selected: &[&(&Layout<'_>, String)],
-    dispatch: &Dispatch<'_>,
-    top: Direction,
-) -> String {
+fn message_enum(selected: &[&(&Layout<'_>, String)], dispatch: &Dispatch<'_>, top: Direction) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -1062,7 +1064,11 @@ fn message_enum(
         direction_text(top)
     );
     for (layout, type_name) in selected {
-        let _ = writeln!(out, "    /// `{}`\n    {type_name}({type_name}<'a>),", layout.message.id);
+        let _ = writeln!(
+            out,
+            "    /// `{}`\n    {type_name}({type_name}<'a>),",
+            layout.message.id
+        );
     }
     out.push_str("}\n\nimpl Message<'_> {\n    /// The identifier of the message type.\n    pub fn name(&self) -> &'static str {\n        match self {\n");
     for (layout, type_name) in selected {
@@ -1103,7 +1109,11 @@ fn message_enum(
             let mut text = format!("match support::token(input, {index}, {separator}) {{\n");
             for (key, type_name) in cases {
                 let ident = ident_of(selected, type_name);
-                let _ = writeln!(text, "        Some({}) => try_{ident}(input),", byte_string(key.as_bytes()));
+                let _ = writeln!(
+                    text,
+                    "        Some({}) => try_{ident}(input),",
+                    byte_string(key.as_bytes())
+                );
             }
             text.push_str("        _ => None,\n    }");
             text

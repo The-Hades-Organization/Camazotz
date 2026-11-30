@@ -141,7 +141,10 @@ fn given_the_nesttlv_spec_when_emitting_then_the_block_reader_descends_at_least_
         })
         .expect("the nested protocol has a block depth constant");
     // Duas descidas em blocos construídos levam a folhas no terceiro nível.
-    assert!(depth >= 2, "the block reader allows {depth} descent(s), expected at least 2");
+    assert!(
+        depth >= 2,
+        "the block reader allows {depth} descent(s), expected at least 2"
+    );
 }
 
 /// Especificação de `crcframe` em que o campo constante `field_04` (4 bytes, não nulos na captura) do tipo `to_device.op_0x01` é marcado (ou não) como

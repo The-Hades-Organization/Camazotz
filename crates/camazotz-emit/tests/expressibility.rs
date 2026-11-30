@@ -27,7 +27,13 @@ fn field(name: &str, offset: usize, width: usize, class: Value, extra: Value) ->
 }
 
 fn constant(name: &str, offset: usize, hex: &str) -> Value {
-    field(name, offset, hex.len() / 2, json!({"class": "constant", "value": hex}), json!({}))
+    field(
+        name,
+        offset,
+        hex.len() / 2,
+        json!({"class": "constant", "value": hex}),
+        json!({}),
+    )
 }
 
 fn spec(messages: Vec<Value>, sensitive: Value) -> Spec {
@@ -167,7 +173,10 @@ fn given_a_type_with_neither_when_emitting_then_it_is_its_own_type_tried_after_t
     assert_has(&ksy, "to_device_plain:");
     assert_has(&ksy, "Has neither an opcode nor a type key");
     assert_has(&nom(&spec), ".or_else(|| try_to_device_plain(input))");
-    assert_has(&fuzz(&spec).0, r#""<message>": [["<to_device_text>"], ["<to_device_plain>"]]"#);
+    assert_has(
+        &fuzz(&spec).0,
+        r#""<message>": [["<to_device_text>"], ["<to_device_plain>"]]"#,
+    );
 }
 
 #[test]
@@ -197,7 +206,10 @@ fn given_a_delimiter_when_emitting_then_each_output_stops_at_it_without_consumin
     assert_has(&ksy, "terminator: 0");
     assert_has(&ksy, "include: false");
     assert_has(&ksy, "consume: false");
-    assert_has(&nom(&spec), "nom::bytes::complete::take_till::<_, _, ParseErr<'_>>(|byte: u8| byte == 0x00)");
+    assert_has(
+        &nom(&spec),
+        "nom::bytes::complete::take_till::<_, _, ParseErr<'_>>(|byte: u8| byte == 0x00)",
+    );
     // Bytes imprimíveis (o texto sem o delimitador) e depois o delimitador.
     assert_has(
         &fuzz(&spec).0,
@@ -222,7 +234,10 @@ fn given_an_enumeration_when_emitting_then_unknown_values_are_kept_not_rejected(
     // O inteiro fica como está (valor desconhecido não é recusado); cada valor vira constante.
     let lib = nom(&spec);
     assert_has(&lib, "pub const TO_DEVICE_A_MODE_2: u8 = 2;");
-    assert_has(&lib, "let (input, v_mode) = nom::number::complete::u8::<_, ParseErr<'_>>(input)?;");
+    assert_has(
+        &lib,
+        "let (input, v_mode) = nom::number::complete::u8::<_, ParseErr<'_>>(input)?;",
+    );
     // Um literal por valor, três vezes cada (peso 3), e um valor aleatório com peso 1 em 10.
     let grammar = fuzz(&spec).0;
     assert_has(
@@ -235,7 +250,10 @@ fn given_an_enumeration_when_emitting_then_unknown_values_are_kept_not_rejected(
 fn given_variants_when_emitting_then_each_value_is_listed() {
     let spec = text_spec();
     assert_has(&kaitai(&spec), "one of 0x6f6e00, 0x6f6666");
-    assert_has(&nom(&spec), "pub const TO_DEVICE_TEXT_SWITCH_VARIANT_1: &[u8] = &[0x6f, 0x66, 0x66];");
+    assert_has(
+        &nom(&spec),
+        "pub const TO_DEVICE_TEXT_SWITCH_VARIANT_1: &[u8] = &[0x6f, 0x66, 0x66];",
+    );
     assert_has(&fuzz(&spec).0, r#""<to_device_text_switch>": [["on\u0000"], ["off"]]"#);
 }
 
@@ -256,7 +274,10 @@ fn given_a_size_rule_when_emitting_then_the_measured_span_is_read_and_the_length
     assert_has(&ksy, "size: len");
     assert_has(&ksy, "The bytes measured by `len`.");
     assert_has(&nom(&spec), "support::span(u64::from(v_len), 1, 0, 0, input)?");
-    assert_has(&fuzz(&spec).1, r#"{"offset": 11, "width": 2, "endianness": "big", "rule": {"kind": "size""#);
+    assert_has(
+        &fuzz(&spec).1,
+        r#"{"offset": 11, "width": 2, "endianness": "big", "rule": {"kind": "size""#,
+    );
 }
 
 #[test]
@@ -264,20 +285,29 @@ fn given_a_counter_when_emitting_then_it_is_documented_and_fixed_after_generatio
     let spec = binary_spec();
     assert_has(&kaitai(&spec), "doc: 'counter, step varies'");
     assert_has(&nom(&spec), "/// counter, step varies");
-    assert_has(&fuzz(&spec).1, r#"{"offset": 13, "width": 2, "endianness": "big", "rule": {"kind": "counter""#);
+    assert_has(
+        &fuzz(&spec).1,
+        r#"{"offset": 13, "width": 2, "endianness": "big", "rule": {"kind": "counter""#,
+    );
 }
 
 #[test]
 fn given_a_checksum_when_emitting_then_it_is_documented_verifiable_and_fixed_last() {
     let spec = binary_spec();
-    assert_has(&kaitai(&spec), "checksum xor8, over bytes from 0 up to this field, at the end of the message");
+    assert_has(
+        &kaitai(&spec),
+        "checksum xor8, over bytes from 0 up to this field, at the end of the message",
+    );
     let lib = nom(&spec);
     assert_has(&lib, "pub fn verify_checksum(&self) -> bool");
     assert_has(&lib, "support::xor8(data)");
     let fixups = fuzz(&spec).1;
     let size = fixups.find(r#""kind": "size""#).expect("size fixup");
     let sum = fixups.find(r#""kind": "checksum""#).expect("checksum fixup");
-    assert!(size < sum, "the checksum goes last, so it covers the fixed lengths:\n{fixups}");
+    assert!(
+        size < sum,
+        "the checksum goes last, so it covers the fixed lengths:\n{fixups}"
+    );
 }
 
 #[test]

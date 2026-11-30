@@ -7,8 +7,8 @@ use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection}
 use camazotz_emit::{
     CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, Emitted,
     EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions, GeneratedFile, KaitaiError,
-    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorOptions, generate_fuzz, generate_kaitai,
-    generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
+    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorOptions, generate_fuzz,
+    generate_kaitai, generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
