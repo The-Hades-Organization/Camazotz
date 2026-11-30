@@ -1157,33 +1157,43 @@ fn diff_body(
 // ---------------------------------------------------------------------------------------------------------------
 // Transições
 
-/// Uma aresta da conversa: o tipo que chega a um estado e o que sai dele (`None` no início da conversa).
+/// Uma aresta da conversa: um pedido e o pedido seguinte (`None` no início da conversa). As respostas ficam de fora:
+/// a máquina do `infer` as tem como transições e funde estados, o que criaria arestas que nenhuma conversa percorreu.
 type Edge = (Option<TypeRef>, TypeRef);
+
+/// Pedidos que podem sair de `from` depois de seguir só transições que não são pedidos (as respostas).
+fn next_requests(machine: &StateMachine, from: &str, reference: &impl Fn(&str) -> Option<TypeRef>) -> Vec<TypeRef> {
+    let mut seen: BTreeSet<&str> = BTreeSet::from([from]);
+    let mut pending = vec![from];
+    let mut requests = Vec::new();
+    while let Some(state) = pending.pop() {
+        for transition in machine.transitions.iter().filter(|transition| transition.from == state) {
+            let Some(type_ref) = reference(&transition.message_type) else {
+                continue;
+            };
+            if type_ref.role == MessageRole::Request {
+                requests.push(type_ref);
+            } else if seen.insert(transition.to.as_str()) {
+                pending.push(transition.to.as_str());
+            }
+        }
+    }
+    requests
+}
 
 fn edges(machine: &StateMachine, matching: &Matching, side: Side) -> BTreeSet<Edge> {
     let reference = |id: &str| matching.ref_of(side, id).cloned();
     let mut found = BTreeSet::new();
-    for state in &machine.states {
-        let mut incoming: Vec<Option<TypeRef>> = machine
-            .transitions
-            .iter()
-            .filter(|transition| transition.to == state.id)
-            .map(|transition| reference(&transition.message_type))
-            .map(|found| found.or(None))
-            .collect();
-        if state.id == machine.initial {
-            incoming.push(None);
-        }
-        let outgoing: Vec<TypeRef> = machine
-            .transitions
-            .iter()
-            .filter(|transition| transition.from == state.id)
-            .filter_map(|transition| reference(&transition.message_type))
-            .collect();
-        for previous in &incoming {
-            for next in &outgoing {
-                found.insert((previous.clone(), next.clone()));
-            }
+    for next in next_requests(machine, &machine.initial, &reference) {
+        found.insert((None, next));
+    }
+    for transition in &machine.transitions {
+        let Some(previous) = reference(&transition.message_type).filter(|type_ref| type_ref.role == MessageRole::Request)
+        else {
+            continue;
+        };
+        for next in next_requests(machine, &transition.to, &reference) {
+            found.insert((Some(previous.clone()), next));
         }
     }
     found

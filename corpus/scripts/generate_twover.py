@@ -127,10 +127,12 @@ def generate_version(version, rng):
 
 
 def edges(cap):
-    """Pares (anterior, seguinte) de chaves de tipo vistos em sequência; o estado inicial conta como `start`."""
+    """Pares (pedido, pedido seguinte) de chaves de tipo vistos em sequência, sem as respostas; o início conta como
+    `start`."""
     found = set()
     for keys in cap.sessions:
-        found.update(zip(["start"] + keys, keys))
+        requests = [key for key in keys if key.startswith(CLIENT)]
+        found.update(zip(["start"] + requests, requests))
     return found
 
 

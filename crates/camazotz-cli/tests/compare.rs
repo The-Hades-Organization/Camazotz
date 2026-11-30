@@ -113,19 +113,14 @@ fn truth_keys() -> BTreeSet<ChangeKey> {
         .collect()
 }
 
-fn is_transition(key: &ChangeKey) -> bool {
-    key.0.starts_with("transition_")
-}
-
-/// Todas as mudanças do gabarito são reportadas; as que não são do gabarito só podem ser arestas de transição, que
-/// dependem de como o `infer` funde estados (limite registrado em `docs/v0.3.0/compare.md`).
+/// Todas as mudanças do gabarito são reportadas e nenhuma outra mudança não incerta aparece.
 fn assert_matches_truth(document: &Value) {
     let reported = keys(document, true);
     let truth = truth_keys();
     let missing: Vec<_> = truth.difference(&reported).collect();
     assert!(missing.is_empty(), "changes in truth.json that compare did not report: {missing:?}");
-    let extra: Vec<_> = reported.difference(&truth).filter(|key| !is_transition(key)).collect();
-    assert!(extra.is_empty(), "non-transition changes not in truth.json: {extra:?}");
+    let extra: Vec<_> = reported.difference(&truth).collect();
+    assert!(extra.is_empty(), "changes not in truth.json: {extra:?}");
 }
 
 #[test]
