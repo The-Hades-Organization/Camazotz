@@ -54,6 +54,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, fields: Vec<F
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }

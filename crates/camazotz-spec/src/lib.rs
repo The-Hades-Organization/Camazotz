@@ -23,6 +23,7 @@ mod selector;
 mod sensitive;
 mod spec;
 mod states;
+mod structure;
 mod timing;
 
 pub use actions::MessageActions;
@@ -44,7 +45,8 @@ pub use json_scan::{
     scan as scan_json, scan_prefix as scan_json_prefix,
 };
 pub use message::{
-    Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,
+    BoundaryProposer, Direction, DisputedBoundary, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode,
+    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey,
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
 pub use protocol::{DeviceRole, Protocol, Transport};
@@ -52,4 +54,8 @@ pub use selector::{Selector, SelectorSource, TypeSelectors};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
+pub use structure::{
+    BlockSpan, IdentifierEncoding, LengthForm, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure, StructureNode,
+    StructureShape, TagForm, ValueLengthRange, normalized_path, parent_path, path_steps, read_leaf, walk_blocks,
+};
 pub use timing::{DurationStats, TimingModel, TypeTiming};

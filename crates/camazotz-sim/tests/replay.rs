@@ -7,10 +7,14 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use camazotz_sim::{Frame, Options, Plan, RecordedMessage, Recording, SessionLog, SimError, Simulator};
+use camazotz_sim::{
+    DiffConfig, Expectation, Frame, LinkOptions, ListenConfig, Options, Plan, RecordedMessage, Recording,
+    ResponseFraming, ScriptStep, SessionLog, SimError, Simulator, Target, run_acceptance, run_diff,
+};
 use camazotz_spec::{
-    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, Initiative, InitiativeBasis,
-    MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SemanticClass, Spec, Transport,
+    Confidence, DeviceRole, Direction, EchoRule, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
+    Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SemanticClass, Spec,
+    Transport,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -70,6 +74,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -397,6 +402,249 @@ async fn udp_server_answers_each_datagram() {
 
     stop.send(()).unwrap();
     timeout(WAIT, task).await.unwrap().unwrap().unwrap();
+}
+
+/// Servidor UDP em loopback sobre o plano gravado; o resultado é o endereço, o log e o que para o servidor.
+async fn start_udp_server(plan: Plan) -> (std::net::SocketAddr, SharedBuffer, RunningServer) {
+    let (simulator, log) = simulator(plan, Options::default());
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        simulator
+            .serve_udp(socket, async {
+                stopped.await.ok();
+            })
+            .await
+    });
+    (address, log, RunningServer { address, stop, task })
+}
+
+/// O servidor não abre a conversa: a gravação do papel servidor não tem hello, a do cliente tem.
+fn udp_plan(device_role: DeviceRole) -> Plan {
+    let with_hello = device_role == DeviceRole::Client;
+    Plan::build(spec(device_role, Transport::Udp), &recording(1, 2, with_hello)).unwrap()
+}
+
+fn datagram_options() -> LinkOptions {
+    let mut options = LinkOptions::new(ResponseFraming::Datagram);
+    options.response_timeout = Duration::from_millis(500);
+    options
+}
+
+async fn receive(socket: &UdpSocket) -> Vec<u8> {
+    let mut buffer = [0u8; 64];
+    let length = timeout(WAIT, socket.recv(&mut buffer)).await.unwrap().unwrap();
+    buffer[..length].to_vec()
+}
+
+/// O mesmo plano UDP, com a resposta de estado ecoando um campo do pedido: o tipo passa a ter id de pedido ecoado.
+fn udp_plan_with_echo() -> Plan {
+    let mut spec = spec(DeviceRole::Server, Transport::Udp);
+    let response = spec
+        .messages
+        .iter_mut()
+        .find(|message| message.id == "status-response")
+        .unwrap();
+    response.fields[1].rule = Some(FieldRule::Echo(EchoRule { request_field: 0 }));
+    Plan::build(spec, &recording(1, 2, false)).unwrap()
+}
+
+fn retransmissions(log: &SharedBuffer) -> usize {
+    log.entries()
+        .iter()
+        .filter(|entry| entry["detail"] == "retransmission")
+        .count()
+}
+
+#[tokio::test]
+async fn udp_retransmitted_request_with_an_echoed_id_gets_the_same_bytes_and_is_logged_as_retransmission() {
+    let (address, log, server) = start_udp_server(udp_plan_with_echo()).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    let first = receive(&client).await;
+    // A retransmissão gravada chega 400 ms depois: dentro do piso de um segundo da janela.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    client.send(&STATUS_REQUEST).await.unwrap();
+    let repeated = receive(&client).await;
+    client.send(&STATUS_REQUEST).await.unwrap();
+    let third = receive(&client).await;
+    server.stop().await;
+
+    assert_eq!(repeated, first, "a retransmission repeats the response bytes");
+    assert_eq!(third, first, "a retransmission does not advance the counter");
+    assert_eq!(
+        retransmissions(&log),
+        4,
+        "two repeated requests, each logged as received and as sent"
+    );
+}
+
+#[tokio::test]
+async fn udp_identical_request_without_an_echoed_id_follows_the_rotation() {
+    let (address, log, server) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(receive(&client).await, status_response(1));
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(
+        receive(&client).await,
+        status_response(2),
+        "the next recorded exchange answers"
+    );
+    server.stop().await;
+
+    assert_eq!(retransmissions(&log), 0, "no echoed id, no retransmission");
+}
+
+#[tokio::test]
+async fn udp_retransmit_option_overrides_the_window() {
+    let options = Options {
+        udp_retransmit: Some(Duration::from_millis(50)),
+        ..Options::default()
+    };
+    let (simulator, log) = simulator(udp_plan_with_echo(), options);
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        simulator
+            .serve_udp(socket, async {
+                stopped.await.ok();
+            })
+            .await
+    });
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    receive(&client).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.send(&STATUS_REQUEST).await.unwrap();
+    receive(&client).await;
+    stop.send(()).unwrap();
+    timeout(WAIT, task).await.unwrap().unwrap().unwrap();
+
+    assert_eq!(retransmissions(&log), 0, "a repeat after the window is a new request");
+}
+
+#[tokio::test]
+async fn udp_different_request_after_a_response_advances_the_counter() {
+    let (address, _log, server) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(receive(&client).await, status_response(1));
+    client.send(&ACK_REQUEST).await.unwrap();
+    assert_eq!(receive(&client).await, ACK_RESPONSE);
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(receive(&client).await, status_response(2));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn udp_accept_with_a_script_from_the_recording_completes() {
+    let (address, _log, server) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let steps = vec![
+        ScriptStep {
+            request: ECHO_REQUEST.to_vec(),
+            expect: Expectation::Response(ECHO_RESPONSE.to_vec()),
+        },
+        ScriptStep {
+            request: STATUS_REQUEST.to_vec(),
+            expect: Expectation::Response(status_response(1).to_vec()),
+        },
+        ScriptStep {
+            request: ACK_REQUEST.to_vec(),
+            expect: Expectation::Response(ACK_RESPONSE.to_vec()),
+        },
+    ];
+    let target = Target {
+        address,
+        transport: Transport::Udp,
+    };
+    let report = run_acceptance(
+        &spec(DeviceRole::Server, Transport::Udp),
+        &steps,
+        target,
+        datagram_options(),
+    )
+    .await
+    .unwrap();
+    server.stop().await;
+
+    assert!(report.completed, "{:?}", report.failures);
+    assert_eq!((report.steps, report.passed), (3, 3));
+}
+
+#[tokio::test]
+async fn udp_diff_between_two_simulators_is_fully_equivalent() {
+    let (reference, _, first) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let (candidate, _, second) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let config = DiffConfig {
+        reference: Target {
+            address: reference,
+            transport: Transport::Udp,
+        },
+        candidate: Target {
+            address: candidate,
+            transport: Transport::Udp,
+        },
+        options: datagram_options(),
+    };
+    let requests = vec![
+        ECHO_REQUEST.to_vec(),
+        STATUS_REQUEST.to_vec(),
+        ACK_REQUEST.to_vec(),
+        STATUS_REQUEST.to_vec(),
+    ];
+    let report = run_diff(&spec(DeviceRole::Server, Transport::Udp), &requests, &config)
+        .await
+        .unwrap();
+    first.stop().await;
+    second.stop().await;
+
+    assert_eq!(report.equivalent_percent, Some(100.0));
+}
+
+#[tokio::test]
+async fn udp_listen_diff_between_two_client_role_simulators_is_fully_equivalent() {
+    let spec = spec(DeviceRole::Client, Transport::Udp);
+    let loopback: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let config = ListenConfig {
+        reference: loopback,
+        candidate: loopback,
+        options: datagram_options(),
+        accept_timeout: WAIT,
+        allow_active: true,
+    };
+    let pair = config.bind(&spec).await.unwrap();
+    let (reference, candidate) = pair.local_addrs().unwrap();
+
+    let mut dialers = Vec::new();
+    for address in [reference, candidate] {
+        // O cliente simulado encerra depois deste silêncio, o que libera o teste logo após o último pedido.
+        let options = Options {
+            idle_timeout: Duration::from_millis(400),
+            ..Options::default()
+        };
+        let (simulator, _log) = simulator(udp_plan(DeviceRole::Client), options);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket.connect(address).await.unwrap();
+        dialers.push(tokio::spawn(async move { simulator.dial_udp(socket).await }));
+    }
+    let requests = vec![ECHO_REQUEST.to_vec(), STATUS_REQUEST.to_vec(), ACK_REQUEST.to_vec()];
+    let outcome = timeout(WAIT, pair.run(&spec, &requests)).await.unwrap().unwrap();
+
+    assert_eq!(outcome.report.equivalent_percent, Some(100.0));
+    for dialer in dialers {
+        timeout(WAIT, dialer).await.unwrap().unwrap().unwrap();
+    }
 }
 
 #[test]

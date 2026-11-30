@@ -255,17 +255,27 @@ const FULL_HEADER_REPEAT: f32 = 4.0;
 /// Prefixo de tamanho que fecha em poucas mensagens, com a posição "regular" do cabeçalho tendo só 2 valores em 5
 /// mensagens, é acaso: um fluxo de comandos curtos sem campo de tamanho também fecha em algum deslocamento. A nota cai
 /// na proporção em que a regularidade fica abaixo de `FULL_HEADER_REPEAT` mensagens por valor distinto.
+///
+/// A penalidade vale só para estrutura fraca: quando a leitura fecha todos os fluxos sem sobra nem violação, o ajuste
+/// por acaso já foi descontado pela contagem de mensagens e um cabeçalho com poucos valores repetidos (tipo em 2
+/// valores, contador rotativo) não é motivo para cortar a nota de uma captura curta.
 fn weigh_length_prefix(streams: &[&[u8]], mut decision: Decision) -> Decision {
     let Framing::LengthPrefix(prefix) = decision.framing else {
         return decision;
     };
     let mut starts: Vec<(&[u8], usize)> = Vec::new();
     let mut min_total = usize::MAX;
+    let mut closes_every_flow = true;
     for stream in streams {
-        for range in split(&decision.framing, stream).messages {
+        let parts = split(&decision.framing, stream);
+        closes_every_flow &= parts.remainder.is_empty() && !parts.violated;
+        for range in parts.messages {
             min_total = min_total.min(range.len());
             starts.push((*stream, range.start));
         }
+    }
+    if closes_every_flow {
+        return decision;
     }
     let skipped = match prefix.encoding {
         LengthEncoding::Fixed { width, .. } => usize::from(width),

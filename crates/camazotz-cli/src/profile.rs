@@ -4,6 +4,7 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
 use camazotz_capture::{DeviceRole, Filter, Transport};
 use clap::{Args, ValueEnum};
@@ -79,7 +80,21 @@ pub struct TargetArgs {
     /// Device role when there is no manifest: `server` (the client connects to it) or `client` (it dials out).
     #[arg(long, value_enum, conflicts_with = "manifest")]
     pub role: Option<RoleArg>,
+    /// UDP captures: a gap above this many milliseconds between two datagrams of the same endpoint pair starts a new
+    /// session (1 to 3600000).
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_UDP_IDLE_MS,
+        value_parser = clap::value_parser!(u64).range(1..=MAX_UDP_IDLE_MS)
+    )]
+    pub udp_idle_ms: u64,
 }
+
+/// Silêncio padrão que separa duas sessões UDP do mesmo par de endpoints.
+pub const DEFAULT_UDP_IDLE_MS: u64 = 60_000;
+/// Maior valor aceito para o silêncio de sessão UDP: uma hora.
+pub const MAX_UDP_IDLE_MS: u64 = 3_600_000;
 
 /// O alvo já resolvido.
 #[derive(Debug, Clone)]
@@ -90,6 +105,8 @@ pub struct Profile {
     pub transport: Option<Transport>,
     pub port: Option<u16>,
     pub filter: Filter,
+    /// Silêncio que divide um par UDP de uma captura em sessões.
+    pub udp_idle: Duration,
 }
 
 impl TargetArgs {
@@ -103,6 +120,7 @@ impl TargetArgs {
                 transport: None,
                 port: None,
                 filter: Filter::new(),
+                udp_idle: Duration::from_millis(self.udp_idle_ms),
             },
         };
         if self.filter.is_empty() {
@@ -136,8 +154,15 @@ impl TargetArgs {
     }
 
     fn profile_from_manifest(&self, path: &Path) -> Result<Profile, CliError> {
+        profile_of_channel(path, self.channel.as_deref(), self.udp_idle_ms)
+    }
+}
+
+/// O alvo descrito por um canal do manifesto (o único, ou o que `channel` nomeia).
+pub fn profile_of_channel(path: &Path, channel: Option<&str>, udp_idle_ms: u64) -> Result<Profile, CliError> {
+    {
         let manifest = Manifest::from_path(path).map_err(|err| CliError::failure(err.to_string()))?;
-        let channel = pick_channel(&manifest, self.channel.as_deref())?;
+        let channel = pick_channel(&manifest, channel)?;
         let transport = match channel.transport {
             ManifestTransport::Tcp => Transport::Tcp,
             ManifestTransport::Udp => Transport::Udp,
@@ -151,6 +176,7 @@ impl TargetArgs {
             transport: Some(transport),
             port: Some(channel.port),
             filter: Filter::new().port(channel.port).transport(transport),
+            udp_idle: Duration::from_millis(udp_idle_ms),
         })
     }
 }

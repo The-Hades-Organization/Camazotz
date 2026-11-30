@@ -367,6 +367,7 @@ pub(crate) mod tests_support {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: vec![head, field("a", 1, 2), field("b", 3, 1)],
         };

@@ -32,6 +32,7 @@ mod control {
     pub(super) async fn serve(_stream: Stream, _clock: Clock, _records: mpsc::Sender<Entry>) {}
 }
 pub mod recording;
+mod udp;
 
 use std::fmt;
 use std::future::Future;
@@ -44,19 +45,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
 use crate::{DeviceRole, Direction};
-pub use recording::{Entry, MAX_ACTION, MAX_PAYLOAD, Mark, Record, RecordingError, RecordingReader, RecordingWriter};
+pub use recording::{
+    Entry, MAX_ACTION, MAX_PAYLOAD, Mark, Record, RecordingError, RecordingReader, RecordingTransport, RecordingWriter,
+};
 
 const READ_BLOCK: usize = 16 * 1024;
 const RECORD_QUEUE: usize = 1024;
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_SESSIONS: usize = 64;
+/// Silêncio que encerra a sessão UDP de um par (a spec pede 60 s por padrão).
+const DEFAULT_UDP_IDLE: Duration = Duration::from_secs(60);
 
 const _: () = assert!(READ_BLOCK <= MAX_PAYLOAD);
 
@@ -85,8 +90,13 @@ pub struct RelayConfig {
     pub connect_timeout: Duration,
     /// Tempo máximo sem nenhum byte em qualquer direção (e para uma escrita parada) antes de encerrar a sessão.
     pub idle_timeout: Duration,
-    /// Conexões simultâneas; as excedentes são fechadas na hora.
+    /// Conexões simultâneas; as excedentes são fechadas na hora (em UDP, o datagrama de um par novo é descartado).
     pub max_sessions: usize,
+    /// Transporte do canal relayado.
+    pub transport: RecordingTransport,
+    /// Só UDP: par calado por este tempo tem a sessão encerrada, e o próximo datagrama abre outra. Vale também como
+    /// vida do socket de saída do par.
+    pub udp_idle_timeout: Duration,
     /// Socket Unix em que o relay recebe `camazotz mark`; sem ele a gravação não tem marcas. Ver [`control`].
     #[cfg(unix)]
     pub control: Option<PathBuf>,
@@ -102,6 +112,8 @@ impl RelayConfig {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             max_sessions: DEFAULT_MAX_SESSIONS,
+            transport: RecordingTransport::Tcp,
+            udp_idle_timeout: DEFAULT_UDP_IDLE,
             #[cfg(unix)]
             control: None,
         }
@@ -152,7 +164,7 @@ pub struct RelayReport {
     pub sessions_accepted: u64,
     /// Sessões que terminaram em erro (upstream inalcançável, reset, inatividade).
     pub sessions_failed: u64,
-    /// Conexões fechadas por exceder `max_sessions`.
+    /// Conexões (ou, em UDP, datagramas de pares novos) recusados por exceder `max_sessions`.
     pub sessions_rejected: u64,
     /// Descrição do erro da última sessão que falhou, para diagnóstico.
     pub last_failure: Option<String>,
@@ -165,6 +177,8 @@ enum SessionError {
     ConnectTimeout,
     Io(io::Error),
     Idle,
+    /// UDP: datagrama maior que [`MAX_PAYLOAD`] (leitura truncada pelo buffer).
+    DatagramTooLarge,
     /// O escritor da gravação parou: erro fatal para o relay inteiro.
     RecordingClosed,
 }
@@ -176,14 +190,59 @@ impl fmt::Display for SessionError {
             Self::ConnectTimeout => write!(f, "connecting to upstream timed out"),
             Self::Io(e) => write!(f, "session I/O error: {e}"),
             Self::Idle => write!(f, "session idle timeout"),
+            Self::DatagramTooLarge => write!(f, "datagram larger than {MAX_PAYLOAD} bytes"),
             Self::RecordingClosed => write!(f, "recording writer stopped"),
+        }
+    }
+}
+
+/// Porta de entrada do relay, de acordo com o transporte.
+enum Listener {
+    Tcp(TcpListener),
+    Udp(Arc<UdpSocket>),
+}
+
+impl Listener {
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        match self {
+            Self::Tcp(listener) => listener.local_addr(),
+            Self::Udp(socket) => socket.local_addr(),
+        }
+    }
+}
+
+/// O que chega na porta de entrada.
+enum Incoming {
+    Connection(TcpStream),
+    Datagram {
+        peer: SocketAddr,
+        payload: Vec<u8>,
+        truncated: bool,
+    },
+}
+
+/// Próxima conexão (TCP) ou datagrama (UDP); cancelável dentro de um `select!`.
+async fn next_incoming(listener: &Listener, buf: &mut [u8]) -> io::Result<Incoming> {
+    match listener {
+        Listener::Tcp(listener) => listener
+            .accept()
+            .await
+            .map(|(stream, _peer)| Incoming::Connection(stream)),
+        Listener::Udp(socket) => {
+            let (len, peer) = socket.recv_from(buf).await?;
+            // O buffer tem um byte além do limite: ocupá-lo é a prova de que o datagrama não coube.
+            Ok(Incoming::Datagram {
+                peer,
+                payload: buf[..len.min(MAX_PAYLOAD)].to_vec(),
+                truncated: len > MAX_PAYLOAD,
+            })
         }
     }
 }
 
 /// Relay ligado a uma porta, pronto para [`run`](Relay::run).
 pub struct Relay {
-    listener: TcpListener,
+    listener: Listener,
     config: RelayConfig,
     clock: Clock,
     records: mpsc::Sender<Entry>,
@@ -197,7 +256,12 @@ impl Relay {
         if config.max_sessions == 0 {
             return Err(RelayError::NoSessionSlots);
         }
-        let listener = TcpListener::bind(config.listen).await.map_err(RelayError::Bind)?;
+        let listener = match config.transport {
+            RecordingTransport::Tcp => Listener::Tcp(TcpListener::bind(config.listen).await.map_err(RelayError::Bind)?),
+            RecordingTransport::Udp => Listener::Udp(Arc::new(
+                UdpSocket::bind(config.listen).await.map_err(RelayError::Bind)?,
+            )),
+        };
         #[cfg(unix)]
         let control = config
             .control
@@ -207,7 +271,8 @@ impl Relay {
             .map_err(RelayError::Control)?;
         #[cfg(not(unix))]
         let control: Option<control::ControlListener> = None;
-        let mut recording = RecordingWriter::new(out, config.role).map_err(RelayError::Recording)?;
+        let mut recording =
+            RecordingWriter::with_transport(out, config.role, config.transport).map_err(RelayError::Recording)?;
         let (records, mut queue) = mpsc::channel::<Entry>(RECORD_QUEUE);
         // Escrita síncrona fica fora das tarefas de rede, numa thread própria.
         let writer = tokio::task::spawn_blocking(move || {
@@ -250,6 +315,9 @@ impl Relay {
         } = self;
         let slots = Arc::new(Semaphore::new(config.max_sessions));
         let mut sessions: JoinSet<Result<(), SessionError>> = JoinSet::new();
+        let mut udp_peers = udp::Peers::default();
+        // Um byte além do limite para detectar o datagrama que não coube (só usado em UDP).
+        let mut datagram_buf = vec![0u8; MAX_PAYLOAD + 1];
         let mut report = RelayReport::default();
         let mut next_id: u64 = 0;
         let mut fatal: Option<RelayError> = None;
@@ -267,11 +335,28 @@ impl Relay {
                     writer_outcome = Some(finished);
                     break;
                 }
-                accepted = listener.accept() => {
-                    let stream = match accepted {
-                        Ok((stream, _peer)) => stream,
+                accepted = next_incoming(&listener, &mut datagram_buf) => {
+                    let incoming = match accepted {
+                        Ok(incoming) => incoming,
                         Err(e) => { fatal = Some(RelayError::Accept(e)); break; }
                     };
+                    if let Incoming::Datagram { peer, payload, truncated } = incoming {
+                        let Listener::Udp(socket) = &listener else { continue };
+                        let datagram = udp::Datagram { peer, payload, truncated };
+                        let mut env = udp::Env {
+                            config: &config,
+                            clock: &clock,
+                            records: &records,
+                            slots: &slots,
+                            socket,
+                            sessions: &mut sessions,
+                            report: &mut report,
+                            next_id: &mut next_id,
+                        };
+                        udp_peers.dispatch(&mut env, datagram);
+                        continue;
+                    }
+                    let Incoming::Connection(stream) = incoming else { continue };
                     let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
                         report.sessions_rejected += 1;
                         continue;

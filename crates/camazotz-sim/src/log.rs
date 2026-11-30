@@ -14,6 +14,9 @@ use crate::schedule::Spontaneous;
 /// Fonte de horário injetada, para o teste não depender do relógio.
 pub type Clock = Box<dyn Fn() -> SystemTime + Send + Sync>;
 
+/// Motivo do log para o pedido repetido dentro da janela de resposta.
+const RETRANSMISSION: &str = "retransmission";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Event {
@@ -26,6 +29,8 @@ enum Event {
     Seed,
     /// Um gancho de comportamento (N5) suprimiu uma mensagem ou teve a edição rejeitada.
     Hook,
+    /// Aviso da execução, sem sessão.
+    Note,
     /// O cliente vai discar de novo depois de a conexão cair.
     Reconnect,
 }
@@ -316,6 +321,51 @@ impl SessionLog {
             detail: detail.as_deref(),
             state_before: response.state_step.as_ref().map(|step| step.before.as_str()),
             state_after: response.state_step.as_ref().map(|step| step.after.as_str()),
+            ..Entry::default()
+        })
+    }
+
+    /// Pedido repetido dentro da janela de resposta: recebido e respondido de novo com os mesmos bytes (motivo
+    /// `retransmission`).
+    pub(crate) fn retransmission(&self, session: u64, request: &[u8], response: &Response) -> io::Result<()> {
+        self.write(Entry {
+            timestamp: String::new(),
+            instance: self.instance,
+            session,
+            event: Event::Received,
+            message_type: None,
+            hex: Some(hex::encode(request)),
+            level: None,
+            fallback_reason: None,
+            detail: Some(RETRANSMISSION),
+            ..Entry::default()
+        })?;
+        self.write(Entry {
+            timestamp: String::new(),
+            instance: self.instance,
+            session,
+            event: Event::Sent,
+            message_type: Some(&response.type_id),
+            hex: Some(hex::encode(&response.bytes)),
+            level: Some(response.fidelity.level),
+            fallback_reason: response.fidelity.fallback_reason,
+            detail: Some(RETRANSMISSION),
+            ..Entry::default()
+        })
+    }
+
+    /// Aviso da execução (`note: ...`), sem sessão.
+    pub(crate) fn note(&self, detail: &str) -> io::Result<()> {
+        self.write(Entry {
+            timestamp: String::new(),
+            instance: self.instance,
+            session: 0,
+            event: Event::Note,
+            message_type: None,
+            hex: None,
+            level: None,
+            fallback_reason: None,
+            detail: Some(&format!("note: {detail}")),
             ..Entry::default()
         })
     }

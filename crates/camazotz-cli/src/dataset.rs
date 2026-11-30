@@ -14,7 +14,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use camazotz_capture::{
-    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, SessionId, Stats, Transport,
+    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, RecordingTransport,
+    SessionId, Stats, Transport,
 };
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
 use camazotz_sim::{RecordedMessage, Recording};
@@ -130,7 +131,9 @@ impl Dataset {
 
     fn from_capture(path: &Path, profile: &Profile) -> Result<Self, CliError> {
         let capture = Capture::open(path).map_err(|err| CliError::context(path.display(), err))?;
-        let mut options = Options::new(profile.role).filter(profile.filter.clone());
+        let mut options = Options::new(profile.role)
+            .filter(profile.filter.clone())
+            .udp_idle(profile.udp_idle);
         if let Some(port) = profile.port {
             options = options.server_port(port);
         }
@@ -162,6 +165,7 @@ impl Dataset {
         let mut reader =
             RecordingReader::new(BufReader::new(file)).map_err(|err| CliError::context(path.display(), err))?;
         let role = reader.role();
+        let udp = reader.transport() == RecordingTransport::Udp;
         let mut arrivals = Arrivals::default();
         let mut labels = Labels::default();
         let mut tracker = LabelTracker::new();
@@ -186,7 +190,12 @@ impl Dataset {
             }
             let flow = arrivals.flow_for(SessionId(record.session), record.direction);
             if flow == flows.len() {
-                flows.push(Flow::stream(SessionId(record.session), record.direction, Vec::new()));
+                // Gravação UDP: cada registro é um datagrama e a fronteira dele se preserva (`Framing::Datagram`).
+                flows.push(if udp {
+                    Flow::datagrams(SessionId(record.session), record.direction, &[])
+                } else {
+                    Flow::stream(SessionId(record.session), record.direction, Vec::new())
+                });
             }
             let action = tracker.current().map(|name| labels.action_index(name));
             labels.record(flow, arrivals.offsets[flow], action);
@@ -194,7 +203,11 @@ impl Dataset {
             let target = &mut flows[flow];
             let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
             let take = record.payload.len().min(room);
+            let start = target.data.len();
             target.data.extend_from_slice(&record.payload[..take]);
+            if udp && take > 0 {
+                target.datagrams.push(start..target.data.len());
+            }
             target.truncated |= take < record.payload.len();
         }
         if let Some(wanted) = label

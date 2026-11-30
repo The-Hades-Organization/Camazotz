@@ -38,6 +38,7 @@ fn request() -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             field(
@@ -72,6 +73,7 @@ fn response() -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
+        segmentation: None,
         initiative: None,
         fields: vec![
             Field {

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::pcap::{Capture, CaptureError, Packets, Timestamp};
 use crate::pcap_decode::{DecodedPacket, Layer4, Skipped, TcpSegment, Transport, decode};
@@ -54,6 +55,7 @@ pub struct Options {
     device_role: DeviceRole,
     server_port: Option<u16>,
     max_buffered_bytes: usize,
+    udp_idle: Option<Duration>,
 }
 
 impl Options {
@@ -64,6 +66,7 @@ impl Options {
             device_role,
             server_port: None,
             max_buffered_bytes: DEFAULT_MAX_BUFFERED_BYTES,
+            udp_idle: None,
         }
     }
 
@@ -78,6 +81,14 @@ impl Options {
     #[must_use]
     pub fn server_port(mut self, port: u16) -> Self {
         self.server_port = Some(port);
+        self
+    }
+
+    /// Divide um par de endpoints UDP em sessões quando o intervalo entre dois datagramas do par passa de `idle`.
+    /// Sem isto o par é uma sessão só, do começo ao fim da captura.
+    #[must_use]
+    pub fn udp_idle(mut self, idle: Duration) -> Self {
+        self.udp_idle = Some(idle);
         self
     }
 
@@ -140,12 +151,18 @@ enum Hint {
     None,
 }
 
+/// Sessão UDP aberta de um par de endpoints e o instante do último datagrama dele.
+struct UdpPair {
+    info: Arc<SessionInfo>,
+    last: Timestamp,
+}
+
 pub struct Messages<'a> {
     packets: Packets<'a>,
     options: Options,
     queue: VecDeque<Message>,
     tcp: HashMap<FlowKey, TcpFlow>,
-    udp: HashMap<FlowKey, Arc<SessionInfo>>,
+    udp: HashMap<FlowKey, UdpPair>,
     next_session: u64,
     stats: Stats,
     finished: bool,
@@ -227,14 +244,24 @@ impl<'a> Messages<'a> {
 
     fn process_udp(&mut self, packet: &DecodedPacket<'_>, payload: &[u8], timestamp: Timestamp) {
         let key = FlowKey::new(Transport::Udp, packet.source, packet.destination);
-        let info = match self.udp.get(&key) {
-            Some(info) => Arc::clone(info),
-            None => {
-                let info = Arc::new(self.new_info(Transport::Udp, packet.source, packet.destination, Hint::None));
-                self.udp.insert(key, Arc::clone(&info));
-                info
-            }
+        let idle = self.options.udp_idle;
+        let open = self
+            .udp
+            .get(&key)
+            .filter(|pair| !idle.is_some_and(|limit| gap_nanos(pair.last, timestamp) > limit.as_nanos()))
+            .map(|pair| Arc::clone(&pair.info));
+        let info = match open {
+            Some(info) => info,
+            // Par novo, ou silêncio acima do limite: sessão nova.
+            None => Arc::new(self.new_info(Transport::Udp, packet.source, packet.destination, Hint::None)),
         };
+        self.udp.insert(
+            key,
+            UdpPair {
+                info: Arc::clone(&info),
+                last: timestamp,
+            },
+        );
         let direction = direction_of(&info, packet.source);
         self.queue.push_back(Message {
             timestamp,
@@ -353,4 +380,10 @@ fn orient(
     } else {
         (source, destination)
     }
+}
+
+/// Intervalo entre dois instantes em nanossegundos; captura fora de ordem não dá intervalo negativo.
+fn gap_nanos(earlier: Timestamp, later: Timestamp) -> u128 {
+    let to_nanos = |t: Timestamp| u128::from(t.seconds) * 1_000_000_000 + u128::from(t.nanos);
+    to_nanos(later).saturating_sub(to_nanos(earlier))
 }

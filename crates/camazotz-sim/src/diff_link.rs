@@ -256,6 +256,15 @@ impl Link {
         })
     }
 
+    /// Sessão sobre um socket UDP já conectado ao dispositivo que mandou o primeiro datagrama (modo de escuta).
+    pub(crate) fn from_connected_udp(socket: UdpSocket, options: LinkOptions) -> Self {
+        Self {
+            wire: Wire::Udp(socket),
+            options,
+            closed: false,
+        }
+    }
+
     /// Envia um pedido e espera uma resposta.
     pub async fn exchange(&mut self, request: &[u8]) -> Reply {
         if self.closed {

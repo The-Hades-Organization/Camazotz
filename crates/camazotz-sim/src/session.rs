@@ -33,9 +33,28 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_UDP_PEERS: usize = 1024;
+const DEFAULT_UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Janela de retransmissão quando o modelo não tem tempo de resposta.
+const RETRANSMISSION_WINDOW_DEFAULT: Duration = Duration::from_secs(1);
 const READ_CHUNK_BYTES: usize = 4096;
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_CAP: Duration = Duration::from_secs(30);
+
+/// Peer de um servidor UDP: a sessão dele e o último pedido respondido.
+struct UdpPeer {
+    session: u64,
+    state: SessionState,
+    runtime: Runtime,
+    last_seen: Instant,
+    last_exchange: Option<LastExchange>,
+}
+
+/// Último pedido respondido de um peer, para reconhecer a retransmissão.
+struct LastExchange {
+    request: Vec<u8>,
+    at: Instant,
+    response: Response,
+}
 
 /// Limites de uma sessão. Todo I/O que sai do processo tem timeout, e toda entrada tem teto.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +66,8 @@ pub struct Options {
     pub max_message_bytes: usize,
     /// Peers UDP distintos que o servidor atende ao mesmo tempo; o excedente é ignorado e registrado.
     pub max_udp_peers: usize,
+    /// Servidor UDP: peer calado por este tempo tem a sessão encerrada, quando a spec não traz `idle_timeout`.
+    pub udp_idle_timeout: Duration,
     /// Como tratar o tempo medido na captura (atraso de resposta, ritmo, silêncio, reconexão).
     pub timing: TimingMode,
     /// Semente do sorteio de tempo; sem ela, uma nova a cada execução (vai para o log).
@@ -54,6 +75,9 @@ pub struct Options {
     /// Papel cliente em TCP: disca de novo quando a conexão cai (no ritmo medido, ou com recuo exponencial). Desligado,
     /// a conexão que cai encerra o cliente, a menos que haja modelo de reconexão.
     pub reconnect: bool,
+    /// Servidor UDP: janela em que um pedido idêntico ao anterior é retransmissão; sem ela, vale
+    /// `max(2 × tempo de resposta gravado, 1 s)`.
+    pub udp_retransmit: Option<Duration>,
 }
 
 impl Default for Options {
@@ -63,9 +87,11 @@ impl Default for Options {
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             max_udp_peers: DEFAULT_MAX_UDP_PEERS,
+            udp_idle_timeout: DEFAULT_UDP_IDLE_TIMEOUT,
             timing: TimingMode::Recorded,
             seed: None,
             reconnect: true,
+            udp_retransmit: None,
         }
     }
 }
@@ -289,48 +315,181 @@ impl Simulator {
 
     /// Papel servidor em UDP: cada peer ganha uma sessão. Não há abertura, porque não há peer a quem mandá-la.
     pub async fn serve_udp(&self, socket: UdpSocket, shutdown: impl Future<Output = ()>) -> Result<(), SimError> {
-        let mut peers: HashMap<SocketAddr, (u64, SessionState, Runtime)> = HashMap::new();
+        let mut peers: HashMap<SocketAddr, UdpPeer> = HashMap::new();
         let result = self.udp_server_loop(&socket, &mut peers, shutdown).await;
         // Fecha as sessões dos peers ao sair, para os hooks verem o fim de cada uma.
         let mut open: Vec<_> = peers.into_values().collect();
-        open.sort_by_key(|(session, _, _)| *session);
-        for (session, state, _) in &open {
-            self.notify_closed(*session, state);
+        open.sort_by_key(|peer| peer.session);
+        for peer in &open {
+            self.notify_closed(peer.session, &peer.state);
         }
         result
+    }
+
+    /// Silêncio que encerra a sessão de um peer UDP: o `idle_timeout` gravado, ou o padrão das opções.
+    fn udp_idle_timeout(&self) -> Duration {
+        let mode = self.options.timing;
+        match self.plan.timing().idle_timeout {
+            Some(stats) if mode.follows_recording() => {
+                let measured =
+                    Duration::try_from_secs_f64(stats.mean_ms / 1000.0).unwrap_or(self.options.udp_idle_timeout);
+                mode.apply(measured).max(Duration::from_millis(1))
+            }
+            _ => self.options.udp_idle_timeout,
+        }
+    }
+
+    /// Janela em que um pedido idêntico ao anterior é retransmissão: a das opções, ou o dobro do tempo de resposta
+    /// gravado do tipo da resposta, nunca abaixo de um segundo (um cliente real retransmite bem depois do tempo médio
+    /// de resposta).
+    fn retransmission_window(&self, response: &Response) -> Duration {
+        if let Some(window) = self.options.udp_retransmit {
+            return window;
+        }
+        self.plan
+            .kind_of(&response.type_id)
+            .and_then(|kind| self.plan.timing().response.get(&kind))
+            .and_then(|stats| Duration::try_from_secs_f64(stats.mean_ms * 2.0 / 1000.0).ok())
+            .map_or(RETRANSMISSION_WINDOW_DEFAULT, |twice| {
+                twice.max(RETRANSMISSION_WINDOW_DEFAULT)
+            })
+    }
+
+    /// Fecha a sessão de um peer que ficou calado: resumo no log, gancho `SessionClosed`.
+    fn expire_udp_peers(
+        &self,
+        peers: &mut HashMap<SocketAddr, UdpPeer>,
+        now: Instant,
+        idle: Duration,
+    ) -> Result<(), SimError> {
+        let mut expired: Vec<SocketAddr> = peers
+            .iter()
+            .filter(|(_, peer)| now.saturating_duration_since(peer.last_seen) >= idle)
+            .map(|(addr, _)| *addr)
+            .collect();
+        expired.sort_by_key(|addr| peers.get(addr).map(|peer| peer.session));
+        for addr in expired {
+            if let Some(peer) = peers.remove(&addr) {
+                self.log_summary(peer.session, &peer.state)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Manda as mensagens sem pedido (gravadas, periódicas, de evento) que já estão devidas a cada peer vivo.
+    async fn send_udp_unprompted(
+        &self,
+        socket: &UdpSocket,
+        peers: &mut HashMap<SocketAddr, UdpPeer>,
+    ) -> Result<(), SimError> {
+        let mut order: Vec<SocketAddr> = peers.keys().copied().collect();
+        order.sort_by_key(|addr| peers.get(addr).map(|peer| peer.session));
+        for addr in order {
+            let Some(peer) = peers.get_mut(&addr) else { continue };
+            let session = peer.session;
+            for mut unprompted in self.plan.due_initiatives(&mut peer.state, Instant::now().into_std()) {
+                if self.shape_spontaneous(session, &peer.state, &mut unprompted.response)? {
+                    self.log.sent_unprompted(session, &unprompted)?;
+                    self.send_datagram(socket, Some(addr), &unprompted.response).await?;
+                }
+            }
+            for mut spontaneous in peer
+                .runtime
+                .due(&self.plan, &mut peer.state, &self.events, Instant::now())
+            {
+                if self.shape_spontaneous(session, &peer.state, &mut spontaneous.response)? {
+                    self.log.sent_spontaneous(session, &spontaneous)?;
+                    self.send_datagram(socket, Some(addr), &spontaneous.response).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn udp_server_loop(
         &self,
         socket: &UdpSocket,
-        peers: &mut HashMap<SocketAddr, (u64, SessionState, Runtime)>,
+        peers: &mut HashMap<SocketAddr, UdpPeer>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), SimError> {
         let mut buffer = vec![0u8; self.options.max_message_bytes];
         let mut next_session = 0u64;
+        let mut noted_series = false;
+        let idle = self.udp_idle_timeout();
         tokio::pin!(shutdown);
         loop {
-            let (length, peer) = tokio::select! {
+            self.expire_udp_peers(peers, Instant::now(), idle)?;
+            self.send_udp_unprompted(socket, peers).await?;
+            let wake = peers
+                .values()
+                .flat_map(|peer| [Some(peer.last_seen + idle), self.next_wake(&peer.state, &peer.runtime)])
+                .flatten()
+                .min();
+            let (length, peer_addr) = tokio::select! {
                 () = &mut shutdown => return Ok(()),
                 received = socket.recv_from(&mut buffer) => received?,
+                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => continue,
             };
-            if !peers.contains_key(&peer) {
+            let now = Instant::now();
+            // O peer que falou depois do silêncio limite abre sessão nova, mesmo que o ciclo ainda não o tenha fechado.
+            self.expire_udp_peers(peers, now, idle)?;
+            if !peers.contains_key(&peer_addr) {
                 if peers.len() >= self.options.max_udp_peers {
                     self.log
-                        .error(0, &format!("ignored datagram from {peer}: too many peers"))?;
+                        .error(0, &format!("ignored datagram from {peer_addr}: too many peers"))?;
                     continue;
                 }
                 next_session += 1;
                 let (state, runtime) = self.start_session(next_session)?;
-                peers.insert(peer, (next_session, state, runtime));
+                peers.insert(
+                    peer_addr,
+                    UdpPeer {
+                        session: next_session,
+                        state,
+                        runtime,
+                        last_seen: now,
+                        last_exchange: None,
+                    },
+                );
+                if peers.len() > 1 && !noted_series {
+                    noted_series = true;
+                    self.log.note("UDP peers are served in series")?;
+                }
             }
-            if let Some((session, state, runtime)) = peers.get_mut(&peer)
-                && let Some(response) = self.answer(*session, state, &buffer[..length])?
+            let Some(peer) = peers.get_mut(&peer_addr) else {
+                continue;
+            };
+            peer.last_seen = now;
+            let datagram = &buffer[..length];
+            let session = peer.session;
+            // Pedido idêntico ao anterior dentro da janela: o cliente retransmitiu, e a resposta se repete sem
+            // andar a máquina de estados, os contadores nem os dados guardados. Só vale para tipo com id de pedido
+            // ecoado; sem eco, o pedido idêntico é novo e segue o rodízio da spec.
+            if let Some(last) = &peer.last_exchange
+                && last.request == datagram
+                && self
+                    .plan
+                    .request_type_of(datagram)
+                    .is_some_and(|id| self.plan.request_has_echo(id))
+                && now.saturating_duration_since(last.at) <= self.retransmission_window(&last.response)
             {
+                let response = last.response.clone();
+                self.log.retransmission(session, datagram, &response)?;
+                self.send_datagram(socket, Some(peer_addr), &response).await?;
+                continue;
+            }
+            if let Some(response) = self.answer(session, &mut peer.state, datagram)? {
                 // O servidor UDP atende os peers em série: a espera do tempo de resposta atrasa os demais.
-                sleep(runtime.response_delay(&self.plan, &response)).await;
-                self.log.sent(*session, &response)?;
-                self.send_datagram(socket, Some(peer), &response).await?;
+                sleep(peer.runtime.response_delay(&self.plan, &response)).await;
+                self.log.sent(session, &response)?;
+                self.send_datagram(socket, Some(peer_addr), &response).await?;
+                peer.last_exchange = Some(LastExchange {
+                    request: datagram.to_vec(),
+                    at: now,
+                    response,
+                });
+            } else {
+                peer.last_exchange = None;
             }
         }
     }

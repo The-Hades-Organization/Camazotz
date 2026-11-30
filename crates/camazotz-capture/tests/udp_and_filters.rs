@@ -211,3 +211,55 @@ fn given_pcapng_input_when_reading_messages_then_it_behaves_like_pcap() {
     assert_eq!(summary(&messages), vec![to_device(b"ng")]);
     assert_eq!((messages[0].timestamp.seconds, messages[0].timestamp.nanos), (1, 1));
 }
+
+fn idle_options(millis: u64) -> camazotz_capture::Options {
+    server_options().udp_idle(std::time::Duration::from_millis(millis))
+}
+
+/// Duas trocas do mesmo par separadas por `gap_ms`; devolve quantas sessões distintas saíram.
+fn sessions_after_gap(name: &str, gap_ms: u32, idle_ms: u64) -> usize {
+    let (seconds, fraction) = (1 + gap_ms / 1000, (gap_ms % 1000) * 1000);
+    let bytes = pcap_file(
+        false,
+        false,
+        &[
+            record(1, 0, udp_frame(CLIENT, DEVICE, b"req")),
+            record(1, 1, udp_frame(DEVICE, CLIENT, b"resp")),
+            record(seconds, fraction, udp_frame(CLIENT, DEVICE, b"req2")),
+            record(seconds, fraction + 1, udp_frame(DEVICE, CLIENT, b"resp2")),
+        ],
+    );
+    let messages = messages_of(name, &bytes, idle_options(idle_ms));
+    let mut ids: Vec<_> = messages.iter().map(|message| message.session.id).collect();
+    ids.dedup();
+    ids.len()
+}
+
+#[test]
+fn given_a_gap_above_the_udp_idle_when_reading_then_the_pair_splits_in_two_sessions() {
+    assert_eq!(sessions_after_gap("udp-idle-above", 1_500, 1_000), 2);
+}
+
+#[test]
+fn given_a_gap_below_the_udp_idle_when_reading_then_the_pair_stays_one_session() {
+    assert_eq!(sessions_after_gap("udp-idle-below", 500, 1_000), 1);
+}
+
+#[test]
+fn given_a_gap_equal_to_the_udp_idle_when_reading_then_the_pair_stays_one_session() {
+    assert_eq!(sessions_after_gap("udp-idle-equal", 1_000, 1_000), 1);
+}
+
+#[test]
+fn given_no_udp_idle_when_reading_a_long_gap_then_the_pair_is_one_session() {
+    let bytes = pcap_file(
+        false,
+        false,
+        &[
+            record(1, 0, udp_frame(CLIENT, DEVICE, b"a")),
+            record(500, 0, udp_frame(CLIENT, DEVICE, b"b")),
+        ],
+    );
+    let messages = messages_of("udp-no-idle", &bytes, server_options());
+    assert_eq!(messages[0].session.id, messages[1].session.id);
+}

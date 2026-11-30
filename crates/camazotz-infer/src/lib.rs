@@ -23,11 +23,13 @@ mod detect_constant;
 mod detect_counter;
 mod detect_echo;
 mod detect_enumeration;
+mod detect_records;
 mod detect_sensitive;
 mod detect_session;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;
+mod detect_tlv;
 mod detect_variants;
 mod detect_volatile;
 mod entropy;
@@ -48,9 +50,13 @@ mod opcode;
 mod overrides;
 mod pairing;
 mod rw_link;
+mod segment_consensus;
+mod segment_delta;
 mod selector;
 mod spec_build;
+mod structure_build;
 mod timing;
+mod tlv_key;
 mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
@@ -67,7 +73,7 @@ pub use entropy::{
     EntropySpan, POOLED_MIN_BYTES, RELATIVE_THRESHOLD, WINDOW_BYTES, expected_uniform_entropy, find_high_entropy,
     shannon_entropy,
 };
-pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
+pub use fields::{FieldAnalysis, FieldLength, InferredField, Segmenter, TypeFields, infer_fields, infer_fields_with};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
     AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
@@ -87,4 +93,5 @@ pub use spec_build::{
     InitiativeEvidence, build_spec, build_spec_with_evidence, build_spec_with_states, infer_spec, with_json_bodies,
     with_overrides, with_timing,
 };
+pub use structure_build::with_structures;
 pub use timing::{MIN_INTERVAL_SAMPLES, SessionClose, infer_timing};

@@ -100,6 +100,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
@@ -128,6 +129,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),

@@ -13,6 +13,9 @@ const N1_FLOOR_PERCENT: f64 = 90.0;
 /// sobe quando a inferência melhorar.
 const TEXTRPC_REAL_N1_FLOOR_PERCENT: f64 = 50.0;
 
+/// O `bannerbin` mede 22,6% de N1 hoje; o piso fixa o que existe para a medida não regredir.
+const BANNERBIN_N1_FLOOR_PERCENT: f64 = 20.0;
+
 fn corpus(protocol: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
@@ -144,8 +147,10 @@ fn crcframe_reaches_the_n1_floor() {
     assert_floor("crcframe", N1_FLOOR_PERCENT);
 }
 
-/// Dispositivo que fala primeiro: os pedidos são os do cliente, e a gravação tem o que reproduzir. N1 não é medido aqui
-/// (a ligação de respostas depende de outras unidades); o que fica fixo é o papel de cada sentido e o ritmo do reporte.
+/// Dispositivo que fala primeiro: os pedidos são os do cliente, e a gravação tem o que reproduzir. N1 mede 22,6% hoje
+/// (a abertura de cada rajada de pedidos acerta; o campo de opcode com máscara junta o estado e a leitura num tipo só) e
+/// o piso fixa isso. O N4 mede só o que sobra sem pedido (saudação, reporte e as respostas que o pareamento não ligou),
+/// por isso mede 58,3% e não mais os 100% de quando toda resposta estava marcada como iniciativa.
 #[test]
 fn bannerbin_keeps_the_client_direction_as_the_request_direction() {
     let (spec, capture) = infer("bannerbin");
@@ -163,6 +168,8 @@ fn bannerbin_keeps_the_client_direction_as_the_request_direction() {
     let (output, json) = report(&spec, &capture, &[]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(json["mode"], "simulator");
+    let n1 = percent(&json, "n1").unwrap_or_else(|| panic!("bannerbin: N1 was not measured"));
+    assert!(n1 >= BANNERBIN_N1_FLOOR_PERCENT, "bannerbin: N1 is {n1:.1}%");
     let n4 = percent(&json, "n4").unwrap_or_else(|| panic!("bannerbin: N4 was not measured"));
     assert!(n4 >= 50.0, "bannerbin: N4 is {n4:.1}%");
 }

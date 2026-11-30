@@ -1,9 +1,10 @@
-//! Formato de gravação do `relay` (versão 2; a versão 1 continua sendo lida).
+//! Formato de gravação do `relay` (versão 3; as versões 1 e 2 continuam sendo lidas, sempre como TCP).
 //!
 //! Todos os inteiros são big-endian. O arquivo é um cabeçalho seguido de registros, sem preenchimento:
 //!
 //! ```text
-//! cabeçalho  magic "CMZRELAY" (8 bytes) | versão u8 (=2) | papel u8 (0 = servidor, 1 = cliente)
+//! cabeçalho  magic "CMZRELAY" (8 bytes) | versão u8 (=3) | papel u8 (0 = servidor, 1 = cliente)
+//!            | transporte u8 (0 = tcp, 1 = udp; só na versão 3)
 //! registro   sessão u64 | instante u64 | direção u8 | tamanho u32 | payload (tamanho bytes)
 //! ```
 //!
@@ -12,6 +13,8 @@
 //! - `direção`: 0 = `ToDevice`, 1 = `FromDevice`, 2 = marca de ação (só na versão 2).
 //! - `payload`: um bloco de bytes como saiu de um `read`; não é uma mensagem do protocolo, e o limite
 //!   por bloco é [`MAX_PAYLOAD`]. Os blocos de uma direção, concatenados na ordem, reproduzem o fluxo.
+//!   Numa gravação UDP cada registro é um datagrama inteiro e `sessão` é a sessão que o relay deu ao par
+//!   (número novo depois que o par expira por inatividade).
 //!
 //! # Marcas de ação (versão 2)
 //!
@@ -27,9 +30,14 @@ use std::io::{self, Read, Write};
 use crate::{DeviceRole, Direction};
 
 const MAGIC: [u8; 8] = *b"CMZRELAY";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const OLDEST_READABLE_VERSION: u8 = 1;
+/// Cabeçalho comum às versões 1 e 2; a versão 3 acrescenta o byte de transporte.
 const HEADER_LEN: usize = MAGIC.len() + 2;
+/// Primeira versão com o byte de transporte no cabeçalho.
+const FIRST_VERSION_WITH_TRANSPORT: u8 = 3;
+const TRANSPORT_TCP: u8 = 0;
+const TRANSPORT_UDP: u8 = 1;
 const RECORD_HEAD_LEN: usize = 8 + 8 + 1 + 4;
 
 const ROLE_SERVER: u8 = 0;
@@ -45,6 +53,15 @@ pub const MAX_PAYLOAD: usize = 64 * 1024;
 
 /// Maior nome de ação aceito numa marca, em bytes.
 pub const MAX_ACTION: usize = 256;
+
+/// Transporte do canal gravado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingTransport {
+    /// Fluxo de bytes: os blocos de uma direção, concatenados, reproduzem o fluxo.
+    Tcp,
+    /// Cada registro de dados é um datagrama.
+    Udp,
+}
 
 /// Rótulo posto pelo operador durante a gravação.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +113,8 @@ pub enum RecordingError {
     UnsupportedVersion(u8),
     /// Byte de papel fora dos valores definidos.
     BadRole(u8),
+    /// Byte de transporte fora dos valores definidos.
+    BadTransport(u8),
     /// Byte de direção fora dos valores definidos.
     BadDirection(u8),
     /// O arquivo termina no meio do cabeçalho ou de um registro.
@@ -113,6 +132,7 @@ impl fmt::Display for RecordingError {
             Self::BadMagic => write!(f, "not a relay recording (bad magic)"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported recording version {v}"),
             Self::BadRole(b) => write!(f, "invalid device role byte {b}"),
+            Self::BadTransport(b) => write!(f, "invalid transport byte {b}"),
             Self::BadDirection(b) => write!(f, "invalid direction byte {b}"),
             Self::Truncated => write!(f, "recording is truncated"),
             Self::PayloadTooLarge(n) => write!(f, "record payload of {n} bytes exceeds {MAX_PAYLOAD}"),
@@ -145,14 +165,23 @@ pub struct RecordingWriter<W: Write> {
 }
 
 impl<W: Write> RecordingWriter<W> {
-    /// Grava o cabeçalho com o papel do dispositivo.
-    pub fn new(mut out: W, role: DeviceRole) -> Result<Self, RecordingError> {
+    /// Grava o cabeçalho com o papel do dispositivo, para um canal TCP.
+    pub fn new(out: W, role: DeviceRole) -> Result<Self, RecordingError> {
+        Self::with_transport(out, role, RecordingTransport::Tcp)
+    }
+
+    /// Grava o cabeçalho com o papel do dispositivo e o transporte do canal.
+    pub fn with_transport(mut out: W, role: DeviceRole, transport: RecordingTransport) -> Result<Self, RecordingError> {
         let role_byte = match role {
             DeviceRole::Server => ROLE_SERVER,
             DeviceRole::Client => ROLE_CLIENT,
         };
         out.write_all(&MAGIC)?;
-        out.write_all(&[VERSION, role_byte])?;
+        let transport_byte = match transport {
+            RecordingTransport::Tcp => TRANSPORT_TCP,
+            RecordingTransport::Udp => TRANSPORT_UDP,
+        };
+        out.write_all(&[VERSION, role_byte, transport_byte])?;
         Ok(Self { out })
     }
 
@@ -219,6 +248,7 @@ impl<W: Write> RecordingWriter<W> {
 pub struct RecordingReader<R: Read> {
     input: R,
     role: DeviceRole,
+    transport: RecordingTransport,
     version: u8,
 }
 
@@ -240,16 +270,36 @@ impl<R: Read> RecordingReader<R> {
             ROLE_CLIENT => DeviceRole::Client,
             other => return Err(RecordingError::BadRole(other)),
         };
+        // Versões 1 e 2 não têm o byte de transporte: eram sempre TCP.
+        let transport = if header[8] >= FIRST_VERSION_WITH_TRANSPORT {
+            let mut byte = [0u8; 1];
+            if !read_exact_or_eof(&mut input, &mut byte)? {
+                return Err(RecordingError::Truncated);
+            }
+            match byte[0] {
+                TRANSPORT_TCP => RecordingTransport::Tcp,
+                TRANSPORT_UDP => RecordingTransport::Udp,
+                other => return Err(RecordingError::BadTransport(other)),
+            }
+        } else {
+            RecordingTransport::Tcp
+        };
         Ok(Self {
             input,
             role,
+            transport,
             version: header[8],
         })
     }
 
-    /// Versão do formato do arquivo (1 ou 2).
+    /// Versão do formato do arquivo (1, 2 ou 3).
     pub fn version(&self) -> u8 {
         self.version
+    }
+
+    /// Transporte do canal gravado (as versões 1 e 2 são TCP).
+    pub fn transport(&self) -> RecordingTransport {
+        self.transport
     }
 
     /// Papel do dispositivo na sessão gravada.
