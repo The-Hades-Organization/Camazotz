@@ -72,6 +72,8 @@ impl Peers {
             },
             None => payload,
         };
+        // Sessões expiradas saem do mapa aqui: sem isso cada endereço visto deixaria um remetente morto.
+        self.open.retain(|_, queue| !queue.is_closed());
         self.open.remove(&peer);
         let Ok(permit) = Arc::clone(env.slots).try_acquire_owned() else {
             env.report.sessions_rejected += 1;
@@ -146,10 +148,25 @@ async fn run_peer(ctx: PeerContext, first: Vec<u8>, mut inbox: mpsc::Receiver<Ve
     out.send(&first).await.map_err(SessionError::Io)?;
     let mut deadline = Instant::now() + ctx.idle;
     let mut buf = vec![0u8; MAX_PAYLOAD + 1];
+    let mut open = true;
     loop {
         tokio::select! {
-            () = sleep_until(deadline) => return Ok(()),
-            datagram = inbox.recv() => {
+            () = sleep_until(deadline) => {
+                // Fecha a fila e esvazia o que chegou no limite: um datagrama aceito por `try_send` não se perde.
+                inbox.close();
+                open = false;
+                let mut late = false;
+                while let Ok(datagram) = inbox.try_recv() {
+                    ctx.record(from_peer, &datagram).await?;
+                    out.send(&datagram).await.map_err(SessionError::Io)?;
+                    late = true;
+                }
+                if !late {
+                    return Ok(());
+                }
+                deadline = Instant::now() + ctx.idle;
+            }
+            datagram = inbox.recv(), if open => {
                 let Some(datagram) = datagram else { return Ok(()) };
                 ctx.record(from_peer, &datagram).await?;
                 out.send(&datagram).await.map_err(SessionError::Io)?;
@@ -165,5 +182,69 @@ async fn run_peer(ctx: PeerContext, first: Vec<u8>, mut inbox: mpsc::Receiver<Ve
                 deadline = Instant::now() + ctx.idle;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(upstream: SocketAddr, listen: Arc<UdpSocket>, records: mpsc::Sender<Entry>) -> PeerContext {
+        PeerContext {
+            id: 1,
+            role: DeviceRole::Server,
+            peer: listen.local_addr().expect("local address"),
+            upstream,
+            idle: Duration::ZERO,
+            clock: Arc::new(|| 0),
+            records,
+            listen,
+        }
+    }
+
+    #[tokio::test]
+    async fn given_a_datagram_queued_at_the_idle_limit_when_the_peer_expires_then_it_is_recorded_and_forwarded() {
+        // Com prazo zero o ramo do fim por inatividade e o da fila ficam prontos juntos; qualquer um que ganhe, o
+        // segundo datagrama tem de ser gravado e encaminhado.
+        for _ in 0..20 {
+            let upstream = UdpSocket::bind("127.0.0.1:0").await.expect("bind upstream");
+            let listen = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("bind listener"));
+            let (records, mut recorded) = mpsc::channel(8);
+            let ctx = context(upstream.local_addr().expect("address"), listen, records);
+            let (queue, inbox) = mpsc::channel(PEER_QUEUE);
+            queue.try_send(b"second".to_vec()).expect("queue");
+
+            run_peer(ctx, b"first".to_vec(), inbox)
+                .await
+                .expect("peer ends normally");
+
+            let mut buf = [0u8; 16];
+            for expected in [&b"first"[..], &b"second"[..]] {
+                let len = upstream.recv(&mut buf).await.expect("forwarded");
+                assert_eq!(&buf[..len], expected);
+            }
+            let mut payloads = Vec::new();
+            while let Ok(Entry::Data(record)) = recorded.try_recv() {
+                payloads.push(record.payload);
+            }
+            assert_eq!(payloads, [b"first".to_vec(), b"second".to_vec()]);
+        }
+    }
+
+    #[test]
+    fn given_an_expired_peer_when_another_peer_opens_then_the_dead_sender_leaves_the_map() {
+        let dead: SocketAddr = "192.0.2.1:1000".parse().expect("address");
+        let live: SocketAddr = "192.0.2.2:1000".parse().expect("address");
+        let mut peers = Peers::default();
+        let (gone, inbox) = mpsc::channel(1);
+        drop(inbox);
+        let (kept, _inbox) = mpsc::channel(1);
+        peers.open.insert(dead, gone);
+        peers.open.insert(live, kept);
+
+        peers.open.retain(|_, queue| !queue.is_closed());
+
+        assert!(!peers.open.contains_key(&dead));
+        assert!(peers.open.contains_key(&live));
     }
 }
