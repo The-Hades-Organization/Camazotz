@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{
-    Confidence, Endianness, Field, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure, StructureNode,
-    StructureShape, TagForm, ValueLengthRange,
+    Confidence, Endianness, Field, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure,
+    StructureNode, StructureShape, TagForm, ValueLengthRange,
 };
 
 use crate::detect_records::Records;
@@ -438,6 +438,11 @@ fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str, opens_every_messag
         return;
     };
     let (direction, role) = (first.direction, first.role);
+    // A única resposta de vários tipos de pedido é reconhecida pela chave TLV: se a tag abre toda mensagem da captura,
+    // nos dois sentidos, ela não vira opcode. Com outros tipos de resposta o opcode fica, pois é o que os classifica.
+    let keyed_by_node = role == MessageRole::Response
+        && !first.responds_to_also.is_empty()
+        && spec.messages.iter().filter(|other| other.role == role).count() == 1;
     // Outro tipo da mesma direção e papel sem assinatura própria dividiria a tag com este: ela não os separa.
     let taken = spec.messages.iter().any(|other| {
         other.id != id
@@ -448,8 +453,7 @@ fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str, opens_every_messag
                     opcode.offset == 0 && opcode.mask.is_none() && opcode.value == u64::from(tag)
                 }))
     });
-    // Uma tag que toda mensagem da captura abre, nos dois sentidos, não é opcode de resposta: não separa nada.
-    if taken || (role == camazotz_spec::MessageRole::Response && opens_every_message(tag)) {
+    if taken || (keyed_by_node && opens_every_message(tag)) {
         return;
     }
     if let Some(message) = spec.messages.iter_mut().find(|message| message.id == id) {
