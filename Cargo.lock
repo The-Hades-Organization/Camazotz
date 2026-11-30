@@ -118,6 +118,7 @@ name = "camazotz-emit"
 version = "0.2.2"
 dependencies = [
  "camazotz-spec",
+ "serde_json",
 ]
 
 [[package]]
