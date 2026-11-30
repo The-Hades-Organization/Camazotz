@@ -10,6 +10,7 @@ fn protocol(transport: Transport) -> Protocol {
         transport,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     }
 }
 
