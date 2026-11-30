@@ -577,6 +577,30 @@ mod tests {
     }
 
     #[test]
+    fn a_field_that_gives_a_width_does_not_change_shape() {
+        let mut spec = spec();
+        spec.messages[0].fields[3].width_from = Some(2);
+        let before = spec.clone();
+        for action in [
+            OverrideAction::Merge,
+            OverrideAction::Split { at: 1 },
+            OverrideAction::Resize { width: 1 },
+        ] {
+            let err = apply_override(&mut spec, &at(2, action)).expect_err("width source");
+            assert!(matches!(err, OverrideError::Rejected(_)), "{err}");
+        }
+        assert_eq!(spec, before);
+    }
+
+    #[test]
+    fn a_merge_before_a_sized_field_shifts_its_width_from() {
+        let mut spec = spec();
+        spec.messages[0].fields[3].width_from = Some(2);
+        apply_override(&mut spec, &at(0, OverrideAction::Merge)).expect("applies");
+        assert_eq!(spec.messages[0].fields[2].width_from, Some(1));
+    }
+
+    #[test]
     fn a_token_key_finds_the_field_by_position() {
         let mut spec = spec();
         let ov = Override {

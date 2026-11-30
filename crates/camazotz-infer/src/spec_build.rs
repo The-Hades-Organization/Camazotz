@@ -328,13 +328,12 @@ pub fn build_spec_with_evidence(
     let (initiatives, neighbours) = initiatives(types, evidence);
     for kind in &types.types {
         let mut message = kind.to_message_type();
-        message.initiative = initiatives.get(kind.id.as_str()).cloned();
+        // Resposta ligada por valor repete o pedido, então não é iniciativa; sem a ordem de chegada ela pareceria uma, e
+        // o eco achado por esse pareamento ficaria sem pedido.
+        let linked = detections.linked.get(kind.id.as_str());
+        message.initiative = initiatives.get(kind.id.as_str()).filter(|_| linked.is_none()).cloned();
         if message.responds_to.is_none() && message.initiative.is_none() && message.role == MessageRole::Response {
-            message.responds_to = detections
-                .linked
-                .get(kind.id.as_str())
-                .or_else(|| neighbours.get(kind.id.as_str()))
-                .cloned();
+            message.responds_to = linked.or_else(|| neighbours.get(kind.id.as_str())).cloned();
         }
         let analysed = fields.types.iter().find(|candidate| candidate.type_id == kind.id);
         let detected = detections.types.iter().find(|candidate| candidate.type_id == kind.id);
@@ -588,4 +587,48 @@ pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError>
     let spec = crate::node_key::with_tlv_keys(spec, flows, &types)?;
     let spec = crate::data::with_data(spec, flows, &types, None)?;
     crate::selector::with_selectors(spec, flows, &types)
+}
+
+#[cfg(test)]
+mod tests {
+    use camazotz_spec::{ChecksumAlgorithm, ChecksumRule, Endianness};
+
+    use super::*;
+
+    fn field(offset: usize, width: usize, width_from: Option<usize>) -> Field {
+        Field {
+            name: format!("field_at_{offset}"),
+            offset,
+            width,
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Unknown,
+            confidence: Confidence::new(0.5).expect("valid"),
+            evidence: Vec::new(),
+            rule: None,
+            delimiter: None,
+            width_from,
+        }
+    }
+
+    #[test]
+    fn given_a_checksum_carved_before_a_sized_field_when_indexes_shift_then_width_from_follows_the_length() {
+        let mut fields = vec![field(0, 4, None), field(4, 2, None), field(6, 3, Some(1))];
+        let finding = ChecksumFinding {
+            rule: ChecksumRule {
+                algorithm: ChecksumAlgorithm::Sum { bits: 8 },
+                start: 0,
+                position: ChecksumPosition::Fixed,
+                endianness: Endianness::Big,
+            },
+            width: 1,
+            offset: 1,
+            confidence: 0.9,
+            evidence: Vec::new(),
+            messages: Vec::new(),
+        };
+        carve_checksum(&mut fields, &finding).expect("carves");
+        let sized = fields.iter().find(|field| field.offset == 6).expect("the sized field");
+        let source = sized.width_from.expect("still sized");
+        assert_eq!((fields[source].offset, fields[source].width), (4, 2));
+    }
 }
