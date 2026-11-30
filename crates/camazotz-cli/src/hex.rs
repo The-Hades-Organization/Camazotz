@@ -5,10 +5,12 @@ pub fn encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 /// Lê hexadecimal; espaços são ignorados.
 pub fn decode(text: &str) -> Result<Vec<u8>, String> {
     let digits: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
-    if !digits.len().is_multiple_of(2) {
+    if digits.len() % 2 != 0 {
         return Err("odd number of hex digits".to_string());
     }
     digits

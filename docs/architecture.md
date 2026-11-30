@@ -64,6 +64,7 @@ Added when the feature that needs them is built, never ahead of time.
 | Graphs and states | `petgraph` |
 | CLI and UI | `clap`, `ratatui` |
 | Serialization | `serde` |
-| v0.3.0 | `aya` (eBPF), `nom` |
+| v0.3.0 | `nom` |
+| v0.4.0 | `aya` (eBPF) |
 
 `relay`, `simulate` and `diff` run on `tokio`; the specification is JSON. See [decisions.md](decisions.md).

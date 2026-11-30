@@ -9,6 +9,7 @@ fn spec(with_states: bool) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     });
     if with_states {
         spec.states = Some(StateMachine {

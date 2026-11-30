@@ -34,6 +34,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, fields: Vec<F
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -45,6 +46,7 @@ fn spec_with_echo(request_field: usize) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     });
     spec.messages = vec![
         message(

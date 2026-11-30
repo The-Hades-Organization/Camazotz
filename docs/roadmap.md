@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage and handles harder targets. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -77,19 +77,30 @@ Fix release. The simulator answered by conversation order when requests of one t
 | Simulator | Candidates restricted to exchanges with the same selector values, nearest exchange for unseen parameters, rotation among equivalent recordings |
 | Fidelity | `request_keyed`: recorded requests replayed in a shuffled order (`--shuffle=SEED`); new corpus protocol `textrpc-keyed`, with an end-to-end floor of 95% |
 
-## v0.3.0: coverage and hard targets
+## v0.3.0: coverage and hard targets, offline, delivered 2026-11-30
+
+Everything works on captures and relay recordings that already exist. Implementation specifications: [v0.3.0/](v0.3.0/README.md).
+
+| Area | Feature |
+|---|---|
+| Capture | **UDP**: `relay` over UDP, sessions split by idle time, `diff`/`fidelity` listen mode over UDP, retransmitted requests answered once by the simulator ([udp.md](v0.3.0/udp.md)) |
+| Fields | Nested structures: record lists and TLV blocks (short and long lengths, base-128 identifiers), every nested length rebuilt by the simulator ([nested.md](v0.3.0/nested.md)) |
+| Fields | Alignment-free segmentation (NEMESYS) and consensus between segmenters ([segment.md](v0.3.0/segment.md)) |
+| Encryption | Decryption with a known key: TLS via `SSLKEYLOGFILE`, proprietary ciphers via plugin ([decrypt.md](v0.3.0/decrypt.md)) |
+| Output | Kaitai `.ksy`, Rust parser (`nom`), fuzzing grammar ([emit.md](v0.3.0/emit.md)) |
+| Review | Compare two versions of a protocol, from two captures or two specifications ([compare.md](v0.3.0/compare.md)) |
+| Simulator | Fixes to the choice of the recorded response |
+
+Left out of v0.3.0 and moved to v0.4.0: active learning (L*), mutated resend, non-IP buses and eBPF capture. Known limits are listed in the [changelog](../CHANGELOG.md).
+
+## v0.4.0: active modes and other buses
 
 | Area | Feature |
 |---|---|
 | Coverage | **Active learning** (L*): probe the target to find states and responses absent from captures. Only with a declared target and an explicit flag |
-| Coverage | Mutated resend to confirm what each field does |
-| Encryption | Decryption plugins with a known key (TLS via `SSLKEYLOGFILE`, proprietary ciphers via plugin) |
-| Fields | Nested structures: record lists and TLV blocks |
-| Fields | Alignment-free segmentation (NEMESYS) and consensus between segmenters |
+| Coverage | Mutated resend to confirm what each field does, behind the same flag |
 | Capture | Non-IP buses: serial, CAN, USB |
 | Capture | Live capture with eBPF, filtered by process |
-| Output | Kaitai `.ksy`, Rust parser (`nom`), fuzzing grammar |
-| Review | Compare two versions of a protocol (what changed between captures) |
 
 ## Out of scope
 

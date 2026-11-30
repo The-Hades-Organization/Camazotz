@@ -23,11 +23,13 @@ mod detect_constant;
 mod detect_counter;
 mod detect_echo;
 mod detect_enumeration;
+mod detect_records;
 mod detect_sensitive;
 mod detect_session;
 mod detect_size;
 mod detect_string;
 mod detect_timestamp;
+mod detect_tlv;
 mod detect_variants;
 mod detect_volatile;
 mod entropy;
@@ -44,13 +46,18 @@ mod json_offset;
 mod ktails;
 mod length_prefix;
 mod message_types;
+mod node_key;
 mod opcode;
 mod overrides;
 mod pairing;
 mod rw_link;
+mod segment_consensus;
+mod segment_delta;
 mod selector;
 mod spec_build;
+mod structure_build;
 mod timing;
+mod tlv_key;
 mod type_key;
 
 pub use analyze::{FlowAnalysis, analyze};
@@ -67,7 +74,7 @@ pub use entropy::{
     EntropySpan, POOLED_MIN_BYTES, RELATIVE_THRESHOLD, WINDOW_BYTES, expected_uniform_entropy, find_high_entropy,
     shannon_entropy,
 };
-pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
+pub use fields::{FieldAnalysis, FieldLength, InferredField, Segmenter, TypeFields, infer_fields, infer_fields_with};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
     AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
@@ -79,12 +86,14 @@ pub use json_fields::infer_json_bodies;
 pub use message_types::{
     InferredType, MessageRef, OpcodeDecision, OpcodeValue, Pairing, PairingSummary, TypeAnalysis, infer_types,
 };
+pub use node_key::with_tlv_keys;
 pub use opcode::OpcodeField;
 pub use overrides::{OverrideError, OverrideWarning, apply_override, apply_overrides};
-pub use pairing::PairingMethod;
+pub use pairing::{NodeSteps, PairingMethod};
 pub use selector::with_selectors;
 pub use spec_build::{
     InitiativeEvidence, build_spec, build_spec_with_evidence, build_spec_with_states, infer_spec, with_json_bodies,
     with_overrides, with_timing,
 };
+pub use structure_build::with_structures;
 pub use timing::{MIN_INTERVAL_SAMPLES, SessionClose, infer_timing};

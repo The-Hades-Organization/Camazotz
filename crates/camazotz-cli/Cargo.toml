@@ -9,9 +9,11 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = []
+default = ["tls"]
 # Captura ao vivo (`camazotz capture`): exige a libpcap no build.
 live = ["camazotz-capture/live"]
+# Decifração TLS com key log (`--tls-keylog`); sem ela a flag sai com erro.
+tls = ["camazotz-capture/tls"]
 
 [lints]
 workspace = true
@@ -36,3 +38,6 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 toml.workspace = true
+
+[dev-dependencies]
+nom = "8"

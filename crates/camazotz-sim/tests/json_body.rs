@@ -52,6 +52,7 @@ fn message(id: &str, direction: Direction, role: MessageRole, fields: Vec<Field>
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -82,6 +83,7 @@ fn spec(response_fields: Vec<JsonField>) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let body_width = RECORDED_BODY.len();
     spec.messages = vec![

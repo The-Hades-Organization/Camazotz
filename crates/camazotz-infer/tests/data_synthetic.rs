@@ -11,6 +11,7 @@ fn protocol() -> Protocol {
         transport: Transport::Udp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     }
 }
 

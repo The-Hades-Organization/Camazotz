@@ -18,6 +18,7 @@ fn textrpc_spec() -> Spec {
         transport: Transport::Tcp,
         device_role: SpecRole::Client,
         port: Some(7400),
+        decryption: None,
     };
     infer_spec(protocol, &flows).expect("especificação válida")
 }

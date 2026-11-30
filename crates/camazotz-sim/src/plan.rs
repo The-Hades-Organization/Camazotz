@@ -4,14 +4,15 @@
 //! gravada contra si mesmo; o tipo de resposta que não sai idêntico perde os campos dinâmicos e passa a ser repetido
 //! como gravado, com o motivo `plan_did_not_reproduce`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
-    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
-    SemanticClass, SessionOrigin, Spec, StreamFraming,
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, NodeClass,
+    ResponseFidelity, SemanticClass, SessionOrigin, Spec, StreamFraming, StructureShape,
 };
 
 use crate::checksum;
@@ -24,16 +25,24 @@ use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
-use crate::matcher::{classify, is_answered, signature_len};
+use crate::matcher::{classify_in, is_answered, signature_len};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
-    NEAREST, SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+    NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+    similarity,
 };
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
+use crate::tlv_body::{RequestKey, TlvPlan};
 use crate::wire::{NumberFormat, Place};
+
+/// Parecença mínima (fração dos tokens do maior pedido em comum) para responder com a troca mais próxima.
+const MIN_SIMILARITY: f32 = 0.6;
+
+/// Quantos pedidos gravados precisam abrir com o byte de preenchimento para ele valer como tal.
+const MIN_PADDED_REQUESTS: usize = 2;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +73,10 @@ struct TypePlan {
     rules: Vec<Rule>,
     /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
     json: Option<JsonBodyPlan>,
+    /// Folhas dinâmicas dentro de uma estrutura TLV, quando o tipo tem uma.
+    tlv: Option<TlvPlan>,
+    /// Chave do pedido sem as folhas TLV que as respostas ecoam, quando o tipo tem uma.
+    request_key: Option<RequestKey>,
     frame: FrameRule,
     /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
     frame_fallback: FrameRule,
@@ -258,6 +271,9 @@ pub struct Plan {
     identity: Option<Arc<IdentitySwap>>,
     /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
     request_starts: Option<Vec<u8>>,
+    /// Byte de preenchimento que o cliente de um fluxo de texto por linha deixa depois do fim de linha; na gravação
+    /// enquadrada ele abre a mensagem seguinte, e o simulador alinha o pedido recebido a esse formato.
+    line_padding: Option<u8>,
 }
 
 impl Plan {
@@ -267,7 +283,7 @@ impl Plan {
         let classified: Vec<Option<usize>> = recording
             .messages()
             .iter()
-            .map(|message| classify(&spec.messages, message.direction, &message.bytes))
+            .map(|message| classify_in(&spec, message.direction, &message.bytes))
             .collect();
 
         let mut samples: Vec<Vec<&[u8]>> = vec![Vec::new(); spec.messages.len()];
@@ -323,9 +339,40 @@ impl Plan {
                             .and_then(|parent| spec.bodies.iter().find(|candidate| candidate.message == parent.id));
                         JsonBodyPlan::build(body, message, samples, request.zip(parent_body))
                     });
+                let tlv = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        // O eco de nó vale para vários pedidos: o caminho acha a folha em cada um.
+                        let parents: Option<Vec<_>> = message
+                            .request_ids()
+                            .map(|target| {
+                                let parent = spec.messages.iter().find(|candidate| candidate.id == target)?;
+                                let found = spec.structures.iter().find(|candidate| candidate.message == target)?;
+                                Some((parent, found))
+                            })
+                            .collect();
+                        TlvPlan::build(structure, message, samples, &parents.unwrap_or_default())
+                    });
+                let request_key = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        let answers = spec.structures.iter().filter(|candidate| {
+                            spec.messages
+                                .iter()
+                                .find(|ty| ty.id == candidate.message)
+                                .is_some_and(|ty| ty.request_ids().any(|target| target == message.id))
+                        });
+                        RequestKey::build(structure, message, answers)
+                    });
                 TypePlan {
                     rules,
                     json,
+                    tlv,
+                    request_key,
                     frame,
                     frame_fallback,
                     mode,
@@ -335,7 +382,7 @@ impl Plan {
 
         let states = recorded_states(&spec, &classified);
         let selectors = SelectorPlans::build(&spec);
-        let (mut exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
+        let (mut exchanges, initiated) = pair_up(&spec, &types, recording, &classified, &states);
         for exchange in &mut exchanges {
             let ty = &spec.messages[exchange.request_type];
             exchange.selector = selectors.values(exchange.request_type, ty, &exchange.request);
@@ -368,9 +415,11 @@ impl Plan {
             initial_last,
             identity: None,
             request_starts: None,
+            line_padding: None,
         };
         plan.check_framing();
         plan.request_starts = plan.leading_bytes();
+        plan.line_padding = derive_line_padding(&plan.spec, recording, &classified);
         plan.check_reproduction();
         Ok(plan)
     }
@@ -430,6 +479,11 @@ impl Plan {
         exchanged.chain(initiated)
     }
 
+    /// Avisos da montagem do plano que não impedem a simulação: ligações de dados que o simulador descarta.
+    pub fn warnings(&self) -> Vec<String> {
+        DataPlan::dropped_tlv_links(&self.spec)
+    }
+
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
     pub fn unreproduced_types(&self) -> Vec<&str> {
         self.types
@@ -450,7 +504,7 @@ impl Plan {
 
     /// `id` do tipo de pedido que `request` casa, sem mexer em sessão nenhuma (o mesmo critério de `respond`).
     pub(crate) fn request_type_of(&self, request: &[u8]) -> Option<&str> {
-        classify(&self.spec.messages, Direction::ClientToDevice, request)
+        classify_in(&self.spec, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request)
             .map(|index| self.spec.messages[index].id.as_str())
     }
@@ -592,7 +646,17 @@ impl Plan {
     /// `enforce` liga a consulta à máquina (desvio, recusa e avanço); desligado, só a escolha da gravação pelo estado
     /// da sessão vale. A autoconferência do plano usa o desligado para repetir a gravação inteira.
     fn respond_checked(&self, state: &mut SessionState, request: &[u8], enforce: bool) -> Reply {
-        let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
+        // Um buffer só de preenchimento não é pedido: o espaço que sobra entre duas linhas não conta como desconhecido.
+        if self.is_only_padding(request) {
+            return Reply {
+                request_type: None,
+                response: None,
+                trace: None,
+            };
+        }
+        let aligned = self.align_padding(request);
+        let request = aligned.as_ref();
+        let kind = classify_in(&self.spec, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
         // Sessão que terminou e pedido que abre outra: o cursor recomeça antes de o estado ser lido.
@@ -803,6 +867,9 @@ impl Plan {
             // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
             // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
             let comparable = |bytes: &[u8]| {
+                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed) {
+                    return content;
+                }
                 let layout = ty.resolved(bytes)?;
                 let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
                 let written = self
@@ -829,10 +896,26 @@ impl Plan {
                 .map(|(_, exchange)| exchange)
                 .collect();
             if closest.is_empty() {
+                // Nenhuma troca com o cabeçalho igual: o pedido pode só diferir em valores que mudam sozinhos dentro
+                // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
+                // Só tipos de texto: os tokens da parecença são separadores de texto, e num pedido binário ou TLV
+                // eles casariam por acaso.
+                let similar = if self.is_text_request(kind, request, &of_kind) {
+                    most_similar(&of_kind, request)
+                } else {
+                    Vec::new()
+                };
+                let (pool, dependent) = state_pool(&similar, state);
+                // Sem candidata o rodízio não anda: o contador é do tipo e também serve ao caminho `nearest`.
+                let turn = if pool.is_empty() {
+                    0
+                } else {
+                    session.selector_turns.next(kind, &Vec::new(), pool.len())
+                };
                 return Found {
-                    exchange: None,
-                    dependent: false,
-                    selection: None,
+                    exchange: pool.get(turn).copied(),
+                    dependent,
+                    selection: (!pool.is_empty()).then_some(SIMILAR),
                 };
             }
             let (pool, dependent) = state_pool(&closest, state);
@@ -858,6 +941,23 @@ impl Plan {
         }
     }
 
+    /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
+    /// muda sozinho) e a árvore com as folhas ecoadas vazias. `None` quando o tipo não tem essa chave; `Some(None)`
+    /// quando o pedido não fecha como a estrutura.
+    fn tlv_request_content(&self, kind: usize, bytes: &[u8], echoed: &[usize]) -> Option<Option<Vec<u8>>> {
+        let key = self.types[kind].request_key.as_ref()?;
+        let content = || {
+            let prefix = bytes.get(..key.offset())?;
+            let mut head = self.spec.messages[kind].clone();
+            head.fields.retain(|field| field.offset + field.width <= key.offset());
+            let layout = head.resolved(prefix)?;
+            let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
+            out.extend(key.neutral(bytes)?);
+            Some(out)
+        };
+        Some(content())
+    }
+
     /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
     /// sozinhos (nem o eco, nem o que o pedido escreve no estado) iguais.
     fn content_candidates<'a>(
@@ -880,12 +980,24 @@ impl Plan {
                 .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
             without_dynamic_and(layout, bytes, &echoed, &written)
         };
-        let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
+        let tlv = self.types[kind].request_key.is_some();
+        let wanted = if tlv {
+            self.tlv_request_content(kind, request, &echoed).flatten()
+        } else {
+            ty.resolved(request).map(|layout| comparable(&layout, request))
+        };
         pool.filter(|exchange| {
             exchange.request_type == kind
                 && wanted.as_ref().is_some_and(|wanted| {
-                    ty.resolved(&exchange.request)
-                        .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    if tlv {
+                        self.tlv_request_content(kind, &exchange.request, &echoed)
+                            .flatten()
+                            .as_ref()
+                            == Some(wanted)
+                    } else {
+                        ty.resolved(&exchange.request)
+                            .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    }
                 })
         })
         .collect()
@@ -904,6 +1016,60 @@ impl Plan {
             .filter(|(score, _)| *score == best)
             .map(|(_, exchange)| exchange)
             .collect()
+    }
+
+    /// O tipo de pedido tem campo que alguma resposta ecoa (id do pedido): só nele um pedido idêntico em seguida é
+    /// retransmissão.
+    pub(crate) fn request_has_echo(&self, request_id: &str) -> bool {
+        !self.echoed_request_fields(request_id).is_empty() || self.echoes_request_node(request_id)
+    }
+
+    /// A resposta gravada do tipo devolve, em um bloco TLV, o id que `request` mandou.
+    pub(crate) fn echoes_request_block(&self, response_kind: usize, request: &[u8], response: &[u8]) -> bool {
+        self.types[response_kind]
+            .tlv
+            .as_ref()
+            .is_some_and(|plan| plan.echoes_request(request, response) == Some(true))
+    }
+
+    /// Alguma resposta ao pedido copia um nó da estrutura dele.
+    fn echoes_request_node(&self, request_id: &str) -> bool {
+        self.spec
+            .structures
+            .iter()
+            .filter(|structure| {
+                self.spec
+                    .messages
+                    .iter()
+                    .any(|message| message.id == structure.message && message.answers(request_id))
+            })
+            .any(|structure| match &structure.shape {
+                StructureShape::Tlv { nodes, .. } => nodes.iter().any(|node| {
+                    matches!(
+                        node.class,
+                        Some(NodeClass::Echo {
+                            request_path: Some(_),
+                            ..
+                        })
+                    )
+                }),
+                StructureShape::Records { .. } => false,
+            })
+    }
+
+    /// O pedido é de um tipo de texto: sem opcode, sem estrutura TLV, e o pedido e os gravados do tipo só têm bytes
+    /// imprimíveis (mais tabulação e fim de linha).
+    fn is_text_request(&self, kind: usize, request: &[u8], of_kind: &[&Exchange]) -> bool {
+        let ty = &self.spec.messages[kind];
+        let printable = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .all(|byte| matches!(byte, b'\t' | b'\r' | b'\n' | 0x20..=0x7e))
+        };
+        ty.opcode.is_none()
+            && self.types[kind].request_key.is_none()
+            && printable(request)
+            && of_kind.iter().all(|exchange| printable(&exchange.request))
     }
 
     /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.
@@ -967,7 +1133,9 @@ impl Plan {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() && !self.reads_state(kind) => {
+            Mode::Dynamic
+                if plan.rules.is_empty() && plan.json.is_none() && plan.tlv.is_none() && !self.reads_state(kind) =>
+            {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
@@ -996,13 +1164,18 @@ impl Plan {
                 };
                 let applied = rules.ok_or(RuleError).and_then(|rules| {
                     // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
-                    match &plan.json {
-                        Some(json) => {
+                    match (&plan.json, &plan.tlv) {
+                        (Some(json), _) => {
                             let patched = json.apply(base, request, emitted, context.now)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
-                        None => assemble(&rules, &self.spec.messages[kind], base, &context),
+                        (None, Some(tlv)) => {
+                            let patched = tlv.apply(base, request, emitted)?;
+                            let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
+                            assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
+                        }
+                        (None, None) => assemble(&rules, &self.spec.messages[kind], base, &context),
                     }
                 });
                 match applied {
@@ -1069,12 +1242,65 @@ impl Plan {
         Some(parts.join("; "))
     }
 
-    /// Tipo casado e enquadramento do início do buffer.
+    /// Tipo casado e enquadramento do início do buffer, já com o preenchimento de linha alinhado.
     fn frame_of(&self, buffer: &[u8]) -> (Option<usize>, Frame) {
+        let Some(pad) = self.line_padding else {
+            return self.frame_of_aligned(buffer);
+        };
+        if self.is_only_padding(buffer) {
+            return (None, Frame::Incomplete);
+        }
+        // Pedido que chega sem o espaço que a gravação põe na frente: o enquadramento vale para o buffer com ele, e o
+        // espaço acrescentado não conta no tamanho devolvido.
+        if buffer.first().is_some_and(|first| *first != pad) && !self.is_request(buffer) {
+            let prefixed = [&[pad][..], buffer].concat();
+            let (kind, frame) = self.frame_of_aligned(&prefixed);
+            if kind.is_some() {
+                let frame = match frame {
+                    Frame::Complete(length) => Frame::Complete(length.saturating_sub(1).max(1)),
+                    other => other,
+                };
+                return (kind, frame);
+            }
+        }
+        self.frame_of_aligned(buffer)
+    }
+
+    fn is_request(&self, bytes: &[u8]) -> bool {
+        classify_in(&self.spec, Direction::ClientToDevice, bytes)
+            .is_some_and(|index| self.spec.messages[index].role == MessageRole::Request)
+    }
+
+    fn is_only_padding(&self, bytes: &[u8]) -> bool {
+        self.line_padding
+            .is_some_and(|pad| !bytes.is_empty() && bytes.iter().all(|byte| *byte == pad))
+    }
+
+    /// O pedido no formato gravado: sem o espaço da mensagem seguinte no fim e com o que abre a linha na frente. Fica
+    /// como veio quando nenhuma das formas é um pedido conhecido.
+    fn align_padding<'a>(&self, request: &'a [u8]) -> Cow<'a, [u8]> {
+        let Some(pad) = self.line_padding else {
+            return Cow::Borrowed(request);
+        };
+        let trimmed = match request {
+            [.., b'\n', last] if *last == pad => &request[..request.len() - 1],
+            _ => request,
+        };
+        if self.is_request(trimmed) {
+            return Cow::Borrowed(trimmed);
+        }
+        let prefixed = [&[pad][..], trimmed].concat();
+        if self.is_request(&prefixed) {
+            return Cow::Owned(prefixed);
+        }
+        Cow::Borrowed(request)
+    }
+
+    fn frame_of_aligned(&self, buffer: &[u8]) -> (Option<usize>, Frame) {
         if buffer.is_empty() {
             return (None, Frame::Incomplete);
         }
-        let matched = classify(&self.spec.messages, Direction::ClientToDevice, buffer)
+        let matched = classify_in(&self.spec, Direction::ClientToDevice, buffer)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
@@ -1221,6 +1447,14 @@ impl Plan {
                 let blank = |bytes: &[u8]| self.blanked(kind, recorded, bytes);
                 json.neutralize(&blank(generated)) == json.neutralize(&blank(recorded))
                     && self.checksums_hold(kind, generated, recorded)
+            }
+            // Folhas TLV que ecoam ou contam mudam de valor e de largura: compara sem elas (o resto igual, byte a byte).
+            None if self.types[kind].tlv.is_some() => {
+                let tlv = self.types[kind].tlv.as_ref().expect("conferido acima");
+                match (tlv.masked(generated), tlv.masked(recorded)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => self.reproduces_flat(kind, generated, recorded),
+                }
             }
             None => self.reproduces_flat(kind, generated, recorded),
         }
@@ -1386,6 +1620,47 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
     (primary, fallback)
 }
 
+/// Espaço (ou tabulação) que abre a maior parte dos pedidos gravados de um fluxo de texto por linha: todos os pedidos
+/// acabam em `\n` e mais da metade começa com o byte, o que mostra um preenchimento que o cliente manda depois do fim de
+/// linha e não parte da mensagem. Protocolo binário ou de pedido que não termina em linha fica de fora.
+fn derive_line_padding(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> Option<u8> {
+    let requests: Vec<&[u8]> = recording
+        .messages()
+        .iter()
+        .zip(classified)
+        .filter(|(message, kind)| {
+            message.direction == Direction::ClientToDevice
+                && kind.is_some_and(|index| spec.messages[index].role == MessageRole::Request)
+        })
+        .map(|(message, _)| message.bytes.as_slice())
+        .collect();
+    if requests.iter().any(|request| request.last() != Some(&b'\n')) {
+        return None;
+    }
+    b" \t".iter().copied().find(|pad| {
+        let padded = requests.iter().filter(|request| request.first() == Some(pad)).count();
+        padded >= MIN_PADDED_REQUESTS && padded * 2 > requests.len()
+    })
+}
+
+/// As trocas de `of_kind` cujo pedido mais se parece com `request`, com a parecença de pelo menos `MIN_SIMILARITY`;
+/// vazio quando nenhuma chega lá.
+fn most_similar<'a>(of_kind: &[&'a Exchange], request: &[u8]) -> Vec<&'a Exchange> {
+    let scored: Vec<(f32, &Exchange)> = of_kind
+        .iter()
+        .map(|exchange| (similarity(request, &exchange.request), *exchange))
+        .collect();
+    let best = scored.iter().map(|(score, _)| *score).fold(0.0_f32, f32::max);
+    if best < MIN_SIMILARITY {
+        return Vec::new();
+    }
+    scored
+        .into_iter()
+        .filter(|(score, _)| (*score - best).abs() < f32::EPSILON)
+        .map(|(_, exchange)| exchange)
+        .collect()
+}
+
 /// Marcadores de início e de fim de mensagens curtas e de tamanhos diferentes: todas as amostras abrem com o mesmo byte,
 /// fecham com o mesmo (outro) byte e nenhum dos dois aparece no meio. Com tamanhos iguais o `Fixed` já separa; o
 /// tamanho variável sem campo de tamanho é o que só os marcadores resolvem.
@@ -1456,7 +1731,7 @@ pub(crate) fn answered_request<'a>(
     request: Option<&[u8]>,
 ) -> Option<&'a MessageType> {
     let classified = request
-        .and_then(|bytes| classify(&spec.messages, Direction::ClientToDevice, bytes))
+        .and_then(|bytes| classify_in(spec, Direction::ClientToDevice, bytes))
         .map(|index| &spec.messages[index])
         .filter(|candidate| ty.answers(&candidate.id));
     classified.or_else(|| {
@@ -1520,6 +1795,7 @@ fn correlation(
 /// nunca é tomado como resposta.
 fn pair_up(
     spec: &Spec,
+    types: &[TypePlan],
     recording: &Recording,
     classified: &[Option<usize>],
     states: &[Option<String>],
@@ -1563,6 +1839,13 @@ fn pair_up(
                                 &messages[request_index].bytes,
                                 link.request_field,
                             ) == Some(echoed)
+                    })
+                });
+                // O mesmo para o id que volta num bloco TLV.
+                let correlated = correlated.or_else(|| {
+                    let plan = types[kind].tlv.as_ref()?;
+                    pending.iter().position(|entry| {
+                        matches(entry) && plan.echoes_request(&messages[entry.0].bytes, &message.bytes) == Some(true)
                     })
                 });
                 // Sem id correspondente (resposta truncada, id desconhecido) vale o pareamento por ordem.

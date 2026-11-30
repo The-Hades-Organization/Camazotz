@@ -90,6 +90,7 @@ fn request_type(id: &str, path: &str) -> MessageType {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
@@ -113,6 +114,7 @@ fn response_type(id: &str, answers: &str, body: &[u8]) -> MessageType {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
@@ -151,6 +153,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("status-request", "/Dev/Status"),

@@ -18,6 +18,9 @@ use crate::dataset::Dataset;
 use crate::error::CliError;
 use crate::profile::TargetArgs;
 
+/// Maior janela de retransmissão UDP aceita: uma hora.
+const MAX_UDP_RETRANSMIT_MS: u64 = 3_600_000;
+
 #[derive(Debug, Args)]
 pub struct SimulateArgs {
     /// Specification (JSON) produced by `infer`.
@@ -74,6 +77,11 @@ pub struct SimulateArgs {
     /// from the listen port up).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     pub instances: Option<u16>,
+    /// UDP server role: an identical request within this many milliseconds of the previous one is a retransmission
+    /// and gets the same response (1 to 3600000). Only request types whose responses echo the request id count.
+    /// Without it the window is twice the recorded response time, and never under 1 s.
+    #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u64).range(1..=MAX_UDP_RETRANSMIT_MS))]
+    pub udp_retransmit_ms: Option<u64>,
     /// Client role (`--connect`): do not dial again when the connection ends. By default the simulator redials after
     /// the recorded reconnect delay or, without a timing model, with a 1 s to 30 s exponential backoff, until Ctrl-C.
     #[arg(long)]
@@ -142,6 +150,9 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
     }
     let spec = load_spec(&args.spec)?;
     refuse_silent_spec(&spec)?;
+    if spec.protocol.decryption.is_some() {
+        eprintln!("note: the specification comes from decrypted traffic; the simulator serves plaintext");
+    }
     let role = match spec.protocol.device_role {
         camazotz_spec::DeviceRole::Server => camazotz_capture::DeviceRole::Server,
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
@@ -162,6 +173,9 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
             .with_store(Arc::new(store))
             .map_err(|err| CliError::failure(err.to_string()))?;
     }
+    for warning in plan.warnings() {
+        eprintln!("warning: {warning}");
+    }
     let unreproduced = plan.unreproduced_types();
     if !unreproduced.is_empty() {
         eprintln!(
@@ -180,6 +194,8 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         timing: args.timing,
         seed: args.seed,
         reconnect: !args.no_reconnect,
+        udp_idle_timeout: std::time::Duration::from_millis(args.target.udp_idle_ms),
+        udp_retransmit: args.udp_retransmit_ms.map(std::time::Duration::from_millis),
         ..Options::default()
     };
     let events = match &args.events {
@@ -416,6 +432,7 @@ mod silent_spec_tests {
             fidelity: None,
             initiative,
             fields: Vec::new(),
+            segmentation: None,
         }
     }
 
@@ -425,6 +442,7 @@ mod silent_spec_tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages.push(message);
         spec

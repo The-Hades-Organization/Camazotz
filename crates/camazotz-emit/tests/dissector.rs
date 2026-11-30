@@ -43,6 +43,7 @@ fn message(id: &str, direction: Direction, fields: Vec<Field>) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -54,6 +55,7 @@ fn protocol(transport: Transport, port: Option<u16>) -> Protocol {
         transport,
         device_role: DeviceRole::Server,
         port,
+        decryption: None,
     }
 }
 

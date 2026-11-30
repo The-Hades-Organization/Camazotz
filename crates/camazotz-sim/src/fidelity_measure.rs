@@ -17,7 +17,7 @@ use crate::fidelity::{
 };
 use crate::fidelity_keyed::measure_request_keyed;
 use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
-use crate::matcher::classify;
+use crate::matcher::classify_in;
 use crate::plan::{Plan, answered_request};
 use crate::recording::Recording;
 use crate::state::StatePolicy;
@@ -98,8 +98,16 @@ fn pending_by_echo(spec: &Spec, exchanges: &[Exchange], response_kind: usize, re
         .map(|(_, index)| index)
 }
 
+/// O pedido ainda sem resposta (o mais recente) cujo id a resposta devolve num bloco TLV.
+fn pending_by_block_echo(plan: &Plan, exchanges: &[Exchange], response_kind: usize, response: &[u8]) -> Option<usize> {
+    exchanges.iter().rposition(|exchange| {
+        exchange.response.is_none() && plan.echoes_request_block(response_kind, &exchange.request, response)
+    })
+}
+
 /// Separa a gravação em trocas (pedido e resposta) e mensagens que o dispositivo mandou por conta própria.
-pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
+fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
+    let spec = plan.spec();
     let mut exchanges: Vec<Exchange> = Vec::new();
     let mut unprompted = Vec::new();
     let mut elapsed = Duration::ZERO;
@@ -113,20 +121,23 @@ pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<U
             });
             continue;
         }
-        let kind = classify(&spec.messages, Direction::DeviceToClient, &message.bytes);
+        let kind = classify_in(spec, Direction::DeviceToClient, &message.bytes);
         let answers = kind.is_some_and(|kind| {
             spec.messages[kind].role == MessageRole::Response && spec.messages[kind].initiative.is_none()
         });
         // Com respostas fora de ordem (rajada), o eco liga a resposta ao pedido dela; sem eco vale o último pedido.
         let target = answers
             .then(|| {
-                kind.and_then(|kind| pending_by_echo(spec, &exchanges, kind, &message.bytes))
-                    .or_else(|| {
-                        exchanges
-                            .len()
-                            .checked_sub(1)
-                            .filter(|last| exchanges[*last].response.is_none())
-                    })
+                kind.and_then(|kind| {
+                    pending_by_echo(spec, &exchanges, kind, &message.bytes)
+                        .or_else(|| pending_by_block_echo(plan, &exchanges, kind, &message.bytes))
+                })
+                .or_else(|| {
+                    exchanges
+                        .len()
+                        .checked_sub(1)
+                        .filter(|last| exchanges[*last].response.is_none())
+                })
             })
             .flatten();
         match target {
@@ -164,7 +175,7 @@ pub fn measure_simulator(
     // seguintes.
     let plan = Plan::build(spec, recording)?.with_state_policy(StatePolicy::Lenient);
     let spec = plan.spec();
-    let (exchanges, unprompted) = split(spec, recording);
+    let (exchanges, unprompted) = split(&plan, recording);
     let data = DataPlan::build(spec);
     let mut tally = Tally::default();
     let mut comparer = Comparer::new(spec).skipping_timestamps();
@@ -206,14 +217,14 @@ pub fn measure_simulator(
             *fallbacks.entry((name.clone(), reason_text(reason))).or_default() += 1;
         }
         if let Some(data) = &data {
-            let request_kind = classify(&spec.messages, Direction::ClientToDevice, &exchange.request);
+            let request_kind = classify_in(spec, Direction::ClientToDevice, &exchange.request);
             if let Some(kind) = request_kind {
                 written.extend(data.written(kind, &exchange.request).into_keys());
             }
             let recorded_kind = exchange
                 .response
                 .as_deref()
-                .and_then(|bytes| classify(&spec.messages, Direction::DeviceToClient, bytes).map(|kind| (kind, bytes)));
+                .and_then(|bytes| classify_in(spec, Direction::DeviceToClient, bytes).map(|kind| (kind, bytes)));
             if let Some((kind, recorded)) = recorded_kind.filter(|(kind, _)| data.reads(*kind)) {
                 let expected = data.shown(kind, recorded);
                 // Só conta como leitura depois de escrita a que mostra um valor que alguma escrita anterior tocou.

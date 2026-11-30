@@ -38,6 +38,7 @@ fn request() -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             field(
@@ -72,6 +73,7 @@ fn response() -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: Some(ResponseFidelity::fallback(FallbackReason::UnlinkedWrite)),
+        segmentation: None,
         initiative: None,
         fields: vec![
             Field {
@@ -103,6 +105,7 @@ fn sample() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     });
     spec.messages = vec![request(), response()];
     spec
@@ -157,6 +160,7 @@ fn given_an_empty_spec_when_round_tripped_then_it_is_identical() {
         transport: Transport::Udp,
         device_role: DeviceRole::Client,
         port: None,
+        decryption: None,
     });
     assert_eq!(Spec::from_json(&spec.to_json().unwrap()).unwrap(), spec);
 }

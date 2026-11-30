@@ -38,6 +38,8 @@ fn json_body(rng: &mut Lcg, size: usize) -> String {
     body
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 /// Mensagem do dispositivo para o servidor: token extra (serial), campos de largura variável e tamanho ASCII.
 fn device_message(rng: &mut Lcg, index: usize, body_size: usize, with_length: bool) -> Vec<u8> {
     let mut message = vec![0x01];
@@ -55,7 +57,7 @@ fn device_message(rng: &mut Lcg, index: usize, body_size: usize, with_length: bo
         .bytes(),
     );
     message.push(0);
-    if index.is_multiple_of(3) {
+    if index % 3 == 0 {
         message.push(b'0');
     }
     message.push(0);

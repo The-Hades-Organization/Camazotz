@@ -1,6 +1,7 @@
 //! Um módulo por subcomando.
 
 pub mod capture;
+pub mod compare;
 pub mod emit;
 pub mod fidelity;
 pub mod infer;

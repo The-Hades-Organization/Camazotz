@@ -4,12 +4,15 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
-use camazotz_capture::{DeviceRole, Filter, Transport};
+use camazotz_capture::{
+    DEFAULT_PLUGIN_TIMEOUT_MS, DeviceRole, Filter, MAX_PLUGIN_TIMEOUT_MS, MIN_PLUGIN_TIMEOUT_MS, Transport,
+};
 use clap::{Args, ValueEnum};
 
 use crate::error::CliError;
-use crate::manifest::{Channel, Manifest, Role, Transport as ManifestTransport};
+use crate::manifest::{Channel, ChannelDecryption, Manifest, Role, Transport as ManifestTransport};
 
 /// Papel do dispositivo na linha de comando.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -79,7 +82,52 @@ pub struct TargetArgs {
     /// Device role when there is no manifest: `server` (the client connects to it) or `client` (it dials out).
     #[arg(long, value_enum, conflicts_with = "manifest")]
     pub role: Option<RoleArg>,
+    /// UDP captures: a gap above this many milliseconds between two datagrams of the same endpoint pair starts a new
+    /// session (1 to 3600000).
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_UDP_IDLE_MS,
+        value_parser = clap::value_parser!(u64).range(1..=MAX_UDP_IDLE_MS)
+    )]
+    pub udp_idle_ms: u64,
+    /// Decrypt TLS sessions with this key log (`SSLKEYLOGFILE` format).
+    #[arg(long, value_name = "FILE")]
+    pub tls_keylog: Option<PathBuf>,
+    /// Decrypt with this cipher plugin (a program that talks JSON lines on its standard input and output).
+    #[arg(long, value_name = "EXECUTABLE", conflicts_with = "tls_keylog")]
+    pub decrypt_plugin: Option<PathBuf>,
+    /// One argument for the plugin, in order; repeat for several.
+    #[arg(long, value_name = "ARG", requires = "decrypt_plugin", allow_hyphen_values = true)]
+    pub decrypt_plugin_arg: Vec<String>,
+    /// Longest wait for one plugin answer, in milliseconds (100 to 600000).
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_PLUGIN_TIMEOUT_MS,
+        requires = "decrypt_plugin",
+        value_parser = clap::value_parser!(u64).range(MIN_PLUGIN_TIMEOUT_MS..=MAX_PLUGIN_TIMEOUT_MS)
+    )]
+    pub decrypt_plugin_timeout_ms: u64,
 }
+
+/// De onde vêm os segredos ou a cifra que decifra a captura.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecryptionSource {
+    /// Key log de TLS.
+    TlsKeylog(PathBuf),
+    /// Plugin de cifra.
+    Plugin {
+        path: PathBuf,
+        args: Vec<String>,
+        timeout: Duration,
+    },
+}
+
+/// Silêncio padrão que separa duas sessões UDP do mesmo par de endpoints.
+pub const DEFAULT_UDP_IDLE_MS: u64 = 60_000;
+/// Maior valor aceito para o silêncio de sessão UDP: uma hora.
+pub const MAX_UDP_IDLE_MS: u64 = 3_600_000;
 
 /// O alvo já resolvido.
 #[derive(Debug, Clone)]
@@ -90,6 +138,10 @@ pub struct Profile {
     pub transport: Option<Transport>,
     pub port: Option<u16>,
     pub filter: Filter,
+    /// Silêncio que divide um par UDP de uma captura em sessões.
+    pub udp_idle: Duration,
+    /// Decifração pedida por flag ou pelo manifesto; `None` lê a captura como está.
+    pub decryption: Option<DecryptionSource>,
 }
 
 impl TargetArgs {
@@ -103,8 +155,19 @@ impl TargetArgs {
                 transport: None,
                 port: None,
                 filter: Filter::new(),
+                udp_idle: Duration::from_millis(self.udp_idle_ms),
+                decryption: None,
             },
         };
+        if let Some(from_flags) = self.decryption_from_flags() {
+            // Como `--role` com manifesto: a flag não convive com a chave do manifesto.
+            if profile.decryption.is_some() {
+                return Err(CliError::usage(
+                    "--tls-keylog and --decrypt-plugin conflict with `tls_keylog` and `decrypt_plugin` in the manifest",
+                ));
+            }
+            profile.decryption = Some(from_flags);
+        }
         if self.filter.is_empty() {
             return Ok(profile);
         }
@@ -135,9 +198,27 @@ impl TargetArgs {
         Ok(profile)
     }
 
+    fn decryption_from_flags(&self) -> Option<DecryptionSource> {
+        if let Some(path) = &self.tls_keylog {
+            return Some(DecryptionSource::TlsKeylog(path.clone()));
+        }
+        self.decrypt_plugin.as_ref().map(|path| DecryptionSource::Plugin {
+            path: path.clone(),
+            args: self.decrypt_plugin_arg.clone(),
+            timeout: Duration::from_millis(self.decrypt_plugin_timeout_ms),
+        })
+    }
+
     fn profile_from_manifest(&self, path: &Path) -> Result<Profile, CliError> {
+        profile_of_channel(path, self.channel.as_deref(), self.udp_idle_ms)
+    }
+}
+
+/// O alvo descrito por um canal do manifesto (o único, ou o que `channel` nomeia).
+pub fn profile_of_channel(path: &Path, channel: Option<&str>, udp_idle_ms: u64) -> Result<Profile, CliError> {
+    {
         let manifest = Manifest::from_path(path).map_err(|err| CliError::failure(err.to_string()))?;
-        let channel = pick_channel(&manifest, self.channel.as_deref())?;
+        let channel = pick_channel(&manifest, channel)?;
         let transport = match channel.transport {
             ManifestTransport::Tcp => Transport::Tcp,
             ManifestTransport::Udp => Transport::Udp,
@@ -151,7 +232,30 @@ impl TargetArgs {
             transport: Some(transport),
             port: Some(channel.port),
             filter: Filter::new().port(channel.port).transport(transport),
+            udp_idle: Duration::from_millis(udp_idle_ms),
+            decryption: channel
+                .decryption
+                .as_ref()
+                .map(|decryption| decryption_of_channel(path, decryption)),
         })
+    }
+}
+
+/// Caminhos do manifesto valem em relação à pasta dele.
+fn decryption_of_channel(manifest_path: &Path, decryption: &ChannelDecryption) -> DecryptionSource {
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new(""));
+    match decryption {
+        ChannelDecryption::TlsKeylog(path) => DecryptionSource::TlsKeylog(base.join(path)),
+        ChannelDecryption::Plugin { path, args } => DecryptionSource::Plugin {
+            // Nome sem diretório e sem pasta de manifesto: `./` evita a busca no PATH.
+            path: if base.as_os_str().is_empty() && path.components().count() == 1 && path.is_relative() {
+                Path::new(".").join(path)
+            } else {
+                base.join(path)
+            },
+            args: args.clone(),
+            timeout: Duration::from_millis(DEFAULT_PLUGIN_TIMEOUT_MS),
+        },
     }
 }
 

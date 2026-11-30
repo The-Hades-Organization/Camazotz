@@ -33,6 +33,10 @@ pub struct Spec {
     /// Corpos estruturados dos tipos (hoje JSON por caminho); ausente quando nenhum tipo traz corpo estruturado.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<MessageBody>,
+    /// Estruturas aninhadas (blocos tag-comprimento-valor, listas de registros) dos tipos; ausente quando nenhum campo
+    /// tem estrutura interna. Um leitor que não a conhece trata o campo como ele está em `fields`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures: Vec<crate::structure::Structure>,
     /// Campos marcados como sensíveis (credenciais, seriais, MACs, IPs): `mask` e o relatório não mostram os valores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitive: Vec<SensitiveMark>,
@@ -55,6 +59,10 @@ pub struct Spec {
     /// quando nenhum campo seleciona a resposta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selectors: Vec<TypeSelectors>,
+    /// Chave de tipo por nó TLV de segundo nível, nos tipos de pedido que dividem a tag externa e não têm assinatura
+    /// própria, e na resposta comum a vários deles; ausente quando nenhum tipo precisa dela.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tlv_keys: Vec<crate::tlv_key::TlvTypeKey>,
     /// Enquadramento por sentido quando os tipos sozinhos não dizem onde cada mensagem termina (bloco de cabeçalhos
     /// de texto com corpo de tamanho declarado); ausente quando cada tipo traz o seu tamanho ou marcadores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,12 +85,14 @@ impl Spec {
             messages: Vec::new(),
             states: None,
             bodies: Vec::new(),
+            structures: Vec::new(),
             sensitive: Vec::new(),
             timing: None,
             data: None,
             actions: Vec::new(),
             overrides: Vec::new(),
             selectors: Vec::new(),
+            tlv_keys: Vec::new(),
             framing: None,
         }
     }
@@ -115,6 +125,9 @@ impl Spec {
                 supported: SCHEMA_VERSION,
             });
         }
+        if let Some(decryption) = &self.protocol.decryption {
+            decryption.validate()?;
+        }
         let mut ids = HashSet::new();
         for message in &self.messages {
             if !ids.insert(message.id.as_str()) {
@@ -128,7 +141,9 @@ impl Spec {
             states.validate(&self.messages)?;
         }
         validate_bodies(&self.bodies, &self.messages)?;
+        crate::structure::validate(&self.structures, &self.messages)?;
         crate::selector::validate(&self.selectors, &self.messages, &self.bodies)?;
+        crate::tlv_key::validate(&self.tlv_keys, &self.messages, &self.structures)?;
         for mark in &self.sensitive {
             let known = self
                 .messages
@@ -146,7 +161,7 @@ impl Spec {
             timing.validate(|id| ids.contains(id))?;
         }
         if let Some(data) = &self.data {
-            validate_data(data, &self.messages, &self.bodies)?;
+            validate_data(data, &self.messages, &self.bodies, &self.structures)?;
         }
         validate_actions(&self.actions, &ids)?;
         validate_overrides(&self.overrides)?;
@@ -288,6 +303,9 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
             "`{id}` has an initiative but is not sent by the device"
         )));
     }
+    if let Some(segmentation) = &message.segmentation {
+        segmentation.validate(id, &message.fields)?;
+    }
     for field in &message.fields {
         let name = &field.name;
         if field.width == 0 {
@@ -398,7 +416,12 @@ fn validate_bodies(bodies: &[MessageBody], messages: &[MessageType]) -> Result<(
 }
 
 /// Cada referência de `data` aponta para um tipo, campo ou caminho que existe; a escrita é pedido e a leitura, resposta.
-fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBody]) -> Result<(), SpecError> {
+fn validate_data(
+    data: &DataModel,
+    messages: &[MessageType],
+    bodies: &[MessageBody],
+    structures: &[crate::structure::Structure],
+) -> Result<(), SpecError> {
     let check = |reference: &DataRef, role: MessageRole| -> Result<(), SpecError> {
         let id = &reference.message;
         let Some(message) = messages.iter().find(|candidate| &candidate.id == id) else {
@@ -421,6 +444,22 @@ fn validate_data(data: &DataModel, messages: &[MessageType], bodies: &[MessageBo
                 } else {
                     Err(invalid(format!(
                         "data section points at path `{path}` of `{id}`, which is not in its body"
+                    )))
+                }
+            }
+            DataTarget::Tlv { path } => {
+                let known = structures
+                    .iter()
+                    .filter(|structure| &structure.message == id)
+                    .any(|structure| {
+                        matches!(&structure.shape, crate::structure::StructureShape::Tlv { nodes, .. }
+                        if nodes.iter().any(|node| &node.path == path))
+                    });
+                if known {
+                    Ok(())
+                } else {
+                    Err(invalid(format!(
+                        "data section points at node `{path}` of `{id}`, which is not in its structures"
                     )))
                 }
             }

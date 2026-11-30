@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use crate::framing::confidence_from_count;
+use crate::tlv_key;
 use crate::type_key::{self, KeyField};
 
 /// Quantos bytes do início da mensagem podem conter o campo ecoado.
@@ -29,6 +30,12 @@ const MIN_ECHO_DISTINCT: f32 = 0.2;
 /// Mínimo de respostas para aceitar um eco.
 const MIN_ECHO_PAIRS: usize = 4;
 
+/// Profundidade máxima (em blocos descendo a partir do bloco externo) do campo ecoado dentro de um TLV.
+const MAX_NODE_STEPS: usize = 4;
+
+/// Quantos filhos de cada bloco são candidatos a carregar o id: o id vem junto da tag de tipo, nos primeiros blocos.
+const MAX_NODE_CHILD: u8 = 4;
+
 /// Teto da confiança do pareamento só por ordem.
 const ORDER_CONFIDENCE_CAP: f32 = 0.6;
 
@@ -39,8 +46,25 @@ pub enum PairingMethod {
     Echo { offset: usize, width: usize },
     /// Um token do cabeçalho do pedido (dividido por `separator`) volta igual na resposta.
     TokenEcho { separator: u8, index: usize },
+    /// O valor de um bloco TLV do pedido volta igual na resposta. `steps` são os índices dos filhos, do bloco externo
+    /// até a folha; o campo se acha pela posição do bloco, não por deslocamento, então vale com qualquer forma de
+    /// comprimento (curta, `0x81`, `0x82`).
+    NodeEcho { steps: NodeSteps },
     /// O n-ésimo pedido da sessão com a n-ésima resposta.
     Order,
+}
+
+/// O caminho de índices de filhos até um bloco TLV, no máximo `MAX_NODE_STEPS` passos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeSteps {
+    indexes: [u8; MAX_NODE_STEPS],
+    len: u8,
+}
+
+impl NodeSteps {
+    pub fn as_slice(&self) -> &[u8] {
+        &self.indexes[..usize::from(self.len)]
+    }
 }
 
 /// As mensagens de uma sessão, por papel, como índices globais de mensagem.
@@ -71,6 +95,33 @@ fn ordinal_pairs(sessions: &[SessionMessages]) -> Vec<(usize, usize)> {
 enum Extract {
     Window { offset: usize, width: usize },
     Token(KeyField),
+    Node(NodeSteps),
+}
+
+/// O conteúdo do `index`-ésimo bloco (tag de um byte, comprimento curto ou longo) de uma sequência de blocos.
+fn nth_block(sequence: &[u8], index: usize) -> Option<&[u8]> {
+    let mut at = 0;
+    for position in 0.. {
+        let (header, size) = tlv_key::read_length(sequence, at + 1)?;
+        let start = at + 1 + header;
+        let content = sequence.get(start..start + size)?;
+        if position == index {
+            return Some(content);
+        }
+        at = start + size;
+    }
+    None
+}
+
+/// A folha que o caminho de índices alcança dentro do bloco externo da mensagem.
+fn node_value<'a>(message: &'a [u8], steps: &NodeSteps) -> Option<&'a [u8]> {
+    steps
+        .as_slice()
+        .iter()
+        .try_fold(tlv_key::outer_value(message)?, |value, step| {
+            nth_block(value, usize::from(*step))
+        })
+        .filter(|leaf| !leaf.is_empty())
 }
 
 impl Extract {
@@ -78,6 +129,7 @@ impl Extract {
         match self {
             Extract::Window { offset, width } => message.get(*offset..*offset + *width),
             Extract::Token(field) => type_key::token(message, *field).filter(|found| !found.is_empty()),
+            Extract::Node(steps) => node_value(message, steps),
         }
     }
 }
@@ -97,6 +149,34 @@ fn window_candidates() -> Vec<Extract> {
                 .map(move |width| Extract::Window { offset, width })
         })
         .collect()
+}
+
+/// Os caminhos candidatos a id dentro de um bloco TLV: o primeiro passo é sempre 0 (o bloco de segundo nível, que
+/// carrega o tipo do pedido) e os demais ficam entre os primeiros filhos.
+fn node_candidates() -> Vec<Extract> {
+    let mut all: Vec<Vec<u8>> = vec![vec![0]];
+    let mut found = Vec::new();
+    for _ in 1..MAX_NODE_STEPS {
+        all = all
+            .iter()
+            .flat_map(|path| {
+                (0..MAX_NODE_CHILD).map(move |child| {
+                    let mut next = path.clone();
+                    next.push(child);
+                    next
+                })
+            })
+            .collect();
+        found.extend(all.iter().map(|path| {
+            let mut indexes = [0u8; MAX_NODE_STEPS];
+            indexes[..path.len()].copy_from_slice(path);
+            Extract::Node(NodeSteps {
+                indexes,
+                len: path.len() as u8,
+            })
+        }));
+    }
+    found
 }
 
 /// Os tokens candidatos a identificador de transação, menos o que já é a chave de tipo (que repete por construção).
@@ -199,6 +279,7 @@ fn echo_description(extract: &Extract) -> String {
     match extract {
         Extract::Window { offset, width } => format!("bytes {offset}..{}", offset + width),
         Extract::Token(field) => format!("token {} (separator {:#04x})", field.index, field.separator),
+        Extract::Node(steps) => format!("TLV block at child path {:?}", steps.as_slice()),
     }
 }
 
@@ -212,6 +293,7 @@ fn echo_method(extract: &Extract) -> PairingMethod {
             separator: field.separator,
             index: field.index,
         },
+        Extract::Node(steps) => PairingMethod::NodeEcho { steps: *steps },
     }
 }
 
@@ -233,6 +315,8 @@ pub(crate) fn pair(
         candidates.extend(token_candidates(key_field));
     }
     candidates.extend(window_candidates());
+    // Depois das janelas: um eco que uma janela fixa já acha continua sendo dela (empate fica com a primeira).
+    candidates.extend(node_candidates());
     if let Some(echo) = detect_echo(sessions, bytes, &candidates) {
         let (pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
         if !pairs.is_empty() {

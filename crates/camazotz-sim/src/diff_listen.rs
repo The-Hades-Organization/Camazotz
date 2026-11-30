@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use camazotz_spec::{DeviceRole, Direction, MessageRole, SemanticClass, Spec, Transport};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::timeout;
 
 use crate::diff::{DiffError, DiffReport, collect_replies, compare_peer_replies};
@@ -39,9 +39,33 @@ pub struct ListenConfig {
 /// porta 0 e descobrir a escolhida).
 #[derive(Debug)]
 pub struct ListenedPair {
-    reference: TcpListener,
-    candidate: TcpListener,
+    reference: Listening,
+    candidate: Listening,
     config: ListenConfig,
+}
+
+/// Porta à espera do dispositivo: em TCP ele conecta; em UDP o primeiro datagrama dele o declara.
+#[derive(Debug)]
+enum Listening {
+    Tcp(TcpListener),
+    Udp(UdpSocket),
+}
+
+impl Listening {
+    async fn bind(transport: Transport, address: SocketAddr) -> Result<Self, DiffError> {
+        match transport {
+            Transport::Tcp => TcpListener::bind(address).await.map(Self::Tcp),
+            Transport::Udp => UdpSocket::bind(address).await.map(Self::Udp),
+        }
+        .map_err(DiffError::Listen)
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        match self {
+            Self::Tcp(listener) => listener.local_addr(),
+            Self::Udp(socket) => socket.local_addr(),
+        }
+    }
 }
 
 /// Quem discou em cada porta.
@@ -71,11 +95,9 @@ impl ListenConfig {
         if spec.protocol.device_role != DeviceRole::Client {
             return Err(DiffError::ListenNeedsDialingDevice);
         }
-        if spec.protocol.transport != Transport::Tcp {
-            return Err(DiffError::ListenNeedsTcp);
-        }
-        let reference = TcpListener::bind(self.reference).await.map_err(DiffError::Listen)?;
-        let candidate = TcpListener::bind(self.candidate).await.map_err(DiffError::Listen)?;
+        let transport = spec.protocol.transport;
+        let reference = Listening::bind(transport, self.reference).await?;
+        let candidate = Listening::bind(transport, self.candidate).await?;
         Ok(ListenedPair {
             reference,
             candidate,
@@ -99,7 +121,7 @@ impl ListenedPair {
             candidate,
             config,
         } = self;
-        let (reference, candidate) = tokio::join!(accept_link(&reference, &config), accept_link(&candidate, &config));
+        let (reference, candidate) = tokio::join!(accept_link(reference, &config), accept_link(candidate, &config));
         let (reference, reference_peer) = reference.map_err(DiffError::Reference)?;
         let (candidate, candidate_peer) = candidate.map_err(DiffError::Candidate)?;
         let requests = renew_counters(spec, requests);
@@ -127,12 +149,26 @@ impl ListenedPair {
     }
 }
 
-async fn accept_link(listener: &TcpListener, config: &ListenConfig) -> Result<(Link, SocketAddr), LinkError> {
-    let (stream, peer) = timeout(config.accept_timeout, listener.accept())
-        .await
-        .map_err(|_| LinkError::AcceptTimeout)?
-        .map_err(LinkError::Accept)?;
-    Ok((Link::from_accepted(stream, config.options.clone())?, peer))
+async fn accept_link(listening: Listening, config: &ListenConfig) -> Result<(Link, SocketAddr), LinkError> {
+    match listening {
+        Listening::Tcp(listener) => {
+            let (stream, peer) = timeout(config.accept_timeout, listener.accept())
+                .await
+                .map_err(|_| LinkError::AcceptTimeout)?
+                .map_err(LinkError::Accept)?;
+            Ok((Link::from_accepted(stream, config.options.clone())?, peer))
+        }
+        Listening::Udp(socket) => {
+            // O primeiro datagrama só declara o dispositivo (o endereço de origem): não é pedido e não se compara.
+            let mut first = vec![0u8; config.options.max_message_len];
+            let (_, peer) = timeout(config.accept_timeout, socket.recv_from(&mut first))
+                .await
+                .map_err(|_| LinkError::AcceptTimeout)?
+                .map_err(LinkError::Accept)?;
+            socket.connect(peer).await.map_err(LinkError::Accept)?;
+            Ok((Link::from_connected_udp(socket, config.options.clone()), peer))
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -235,6 +271,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Client,
             port: None,
+            decryption: None,
         });
         spec.messages = vec![MessageType {
             id: "ping".to_string(),
@@ -252,6 +289,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: vec![counter_field(rule)],
         }];

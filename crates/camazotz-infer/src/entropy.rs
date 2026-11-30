@@ -70,9 +70,27 @@ pub fn expected_uniform_entropy(size: usize) -> f64 {
     symbols * total
 }
 
-/// A amostra se parece com bytes uniformes: entropia a pelo menos `RELATIVE_THRESHOLD` do esperado para o tamanho.
+/// Fração mínima de bytes no alfabeto base64 (que contém o hexadecimal) para a amostra valer como texto codificado.
+/// Um campo codificado dentro de uma mensagem JSON traz as aspas e as chaves do entorno, então o piso é folgado. Cifra
+/// de fluxo sobre texto fica longe: o XOR de dois caracteres ASCII cai em controle ou pontuação, e só cerca de metade
+/// dos bytes (45% no XOR autokey do corpus) cai no alfabeto.
+const MIN_ENCODED_TEXT_SHARE: f64 = 0.75;
+
+/// Byte do alfabeto base64 (padrão e URL-safe), do preenchimento `=` ou da quebra de linha que o MIME põe no texto.
+fn is_base64_alphabet(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=' | b'\r' | b'\n')
+}
+
+/// A amostra é texto base64 ou hexadecimal: entropia alta de um alfabeto imprimível, não de cifra.
+fn is_encoded_text(sample: &[u8]) -> bool {
+    let inside = sample.iter().filter(|byte| is_base64_alphabet(**byte)).count();
+    inside as f64 >= MIN_ENCODED_TEXT_SHARE * sample.len() as f64
+}
+
+/// A amostra se parece com bytes uniformes: entropia a pelo menos `RELATIVE_THRESHOLD` do esperado para o tamanho, e
+/// fora do alfabeto base64 (um campo codificado atinge ~6 bits por byte, acima do limiar, sem ser cifra).
 fn looks_random(sample: &[u8]) -> bool {
-    shannon_entropy(sample) >= RELATIVE_THRESHOLD * expected_uniform_entropy(sample.len())
+    shannon_entropy(sample) >= RELATIVE_THRESHOLD * expected_uniform_entropy(sample.len()) && !is_encoded_text(sample)
 }
 
 /// Marca os trechos de `data` com entropia alta. `units` são as mensagens (em coordenadas de `data`): a janela

@@ -49,6 +49,7 @@ fn message(id: &str, op: u64, request: Option<&str>) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: Vec::new(),
     }
@@ -97,6 +98,7 @@ fn base_spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("hello-request", 0x01, None),

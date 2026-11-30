@@ -33,6 +33,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, also: &[&str]
         responds_to_also: also.iter().map(|id| (*id).to_owned()).collect(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![field("a", 0)],
     }
@@ -44,6 +45,7 @@ fn spec(messages: Vec<MessageType>) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = messages;
     spec

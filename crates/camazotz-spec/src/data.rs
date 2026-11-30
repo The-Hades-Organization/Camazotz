@@ -12,6 +12,8 @@ use crate::field::Confidence;
 pub enum DataTarget {
     /// Caminho JSON dentro do corpo do tipo (`MessageBody`).
     Json { path: String },
+    /// Caminho de um nó de uma estrutura TLV do tipo (`Structure`).
+    Tlv { path: String },
     /// Posição do campo na lista de campos do tipo.
     Field { index: usize },
 }

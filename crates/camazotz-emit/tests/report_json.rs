@@ -12,6 +12,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![MessageType {
         id: "status".to_owned(),
@@ -23,6 +24,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![Field {
             name: "body".to_owned(),

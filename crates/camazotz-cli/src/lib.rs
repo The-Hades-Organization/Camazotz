@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod commands;
 pub mod dataset;
+pub mod decryption;
 pub mod describe;
 pub mod error;
 pub mod hex;

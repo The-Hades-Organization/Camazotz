@@ -59,6 +59,7 @@ fn request_type(id: &str, code: &str) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             field("start", 0, 1, SemanticClass::Constant { value: vec![0x01] }),
@@ -105,6 +106,7 @@ fn response_type(id: &str, answers: &str, bytes: &[u8]) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![field(
             "all",
@@ -121,6 +123,7 @@ fn plan(role: DeviceRole) -> Plan {
         transport: Transport::Tcp,
         device_role: role,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("read", "000"),

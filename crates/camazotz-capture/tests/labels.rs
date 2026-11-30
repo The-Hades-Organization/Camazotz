@@ -19,6 +19,15 @@ use tokio::sync::oneshot;
 const TICK_NS: u64 = 1_000;
 /// Posição do byte de versão no cabeçalho da gravação (depois dos 8 bytes de assinatura).
 const VERSION_OFFSET: usize = 8;
+/// Posição do byte de transporte, que só existe a partir da versão 3.
+const TRANSPORT_OFFSET: usize = 10;
+
+/// Reescreve o arquivo como versão 1: troca a versão e tira o byte de transporte, que a versão 1 não tem.
+fn as_version_1(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes[VERSION_OFFSET] = 1;
+    bytes.remove(TRANSPORT_OFFSET);
+    bytes
+}
 
 #[derive(Clone, Default)]
 struct SharedBuf(Arc<Mutex<Vec<u8>>>);
@@ -163,8 +172,7 @@ fn given_a_version_1_recording_when_read_then_it_loads_without_marks() {
             payload: b"old".to_vec(),
         })
         .expect("record");
-    let mut bytes = writer.into_inner();
-    bytes[VERSION_OFFSET] = 1;
+    let bytes = as_version_1(writer.into_inner());
 
     let reader = RecordingReader::new(bytes.as_slice()).expect("v1 header");
     assert_eq!(reader.version(), 1);
@@ -181,8 +189,7 @@ fn given_a_mark_in_a_version_1_recording_when_read_then_the_direction_is_rejecte
             action: Some("a".into()),
         })
         .expect("mark");
-    let mut bytes = writer.into_inner();
-    bytes[VERSION_OFFSET] = 1;
+    let bytes = as_version_1(writer.into_inner());
 
     let mut reader = RecordingReader::new(bytes.as_slice()).expect("header");
     assert!(matches!(reader.next_entry(), Err(RecordingError::BadDirection(2))));

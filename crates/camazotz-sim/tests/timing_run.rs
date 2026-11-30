@@ -66,6 +66,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -81,6 +82,7 @@ fn spec(timing: TimingModel) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Client,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("echo-request", 0x01, None, vec![length()]),

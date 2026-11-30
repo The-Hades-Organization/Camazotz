@@ -5,18 +5,39 @@ use std::path::{Path, PathBuf};
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction, Transport as CaptureTransport};
 use camazotz_infer::{
-    OverrideWarning, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields, infer_types,
+    OverrideWarning, Segmenter, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields_with, infer_types,
 };
 use camazotz_spec::{DeviceRole, MessageRole, Override, Protocol, SemanticClass, Spec, Transport};
-use clap::Args;
+use clap::{Args, ValueEnum};
 
 use crate::dataset::Dataset;
 use crate::describe;
 use crate::error::CliError;
-use crate::profile::TargetArgs;
+use crate::profile::{Profile, TargetArgs};
 
 /// Nome do protocolo quando nem `--name` nem o manifesto dão um.
 const DEFAULT_PROTOCOL_NAME: &str = "unnamed";
+
+/// Como os tipos binários são divididos em campos (`--segmenter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SegmenterArg {
+    /// Alinhamento e segmentação por congruência de bits, com as fronteiras em disputa no relatório (opt-in).
+    Consensus,
+    /// Só o alinhamento (a especificação de antes do consenso; padrão).
+    Alignment,
+    /// Só a segmentação por congruência de bits; os campos conhecidos continuam como estão.
+    Delta,
+}
+
+impl From<SegmenterArg> for Segmenter {
+    fn from(arg: SegmenterArg) -> Self {
+        match arg {
+            SegmenterArg::Consensus => Segmenter::Consensus,
+            SegmenterArg::Alignment => Segmenter::Alignment,
+            SegmenterArg::Delta => Segmenter::Delta,
+        }
+    }
+}
 
 #[derive(Debug, Args)]
 pub struct InferArgs {
@@ -37,26 +58,51 @@ pub struct InferArgs {
     /// Manual adjustments to reapply over the fresh inference (default: those already in the `--output` file).
     #[arg(long, value_name = "FILE")]
     pub overrides: Option<PathBuf>,
+    /// How binary types are split into fields.
+    #[arg(long, value_enum, default_value_t = SegmenterArg::Alignment)]
+    pub segmenter: SegmenterArg,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
 }
 
-pub fn run(args: &InferArgs) -> Result<(), CliError> {
-    let profile = args.target.resolve(CaptureRole::Server)?;
-    let dataset = Dataset::load_labelled(&args.capture, &profile, args.label.as_deref())?;
+/// O que a inferência produz antes dos ajustes do humano: a especificação e a análise de tipos que a sustenta.
+pub struct Inferred {
+    pub spec: Spec,
+    pub types: TypeAnalysis,
+}
 
+/// Opções da inferência que não dependem de ajustes do humano nem de arquivo de saída.
+pub struct InferOptions<'a> {
+    pub name: Option<&'a str>,
+    pub states_k: Option<usize>,
+    pub segmenter: Segmenter,
+}
+
+impl Default for InferOptions<'_> {
+    fn default() -> Self {
+        Self {
+            name: None,
+            states_k: None,
+            segmenter: Segmenter::Alignment,
+        }
+    }
+}
+
+/// Infere a especificação de um conjunto de dados já carregado, sem rótulos nem ajustes. É o miolo de `infer` e o que
+/// `compare` chama para ler uma captura.
+pub fn infer_spec(dataset: &Dataset, profile: &Profile, options: &InferOptions<'_>) -> Result<Inferred, CliError> {
     let types = infer_types(&dataset.flows, &dataset.analyses);
-    let fields = infer_fields(&dataset.flows, &dataset.analyses, &types);
+    let fields = infer_fields_with(&dataset.flows, &dataset.analyses, &types, options.segmenter);
     let detections = detect_fields(&dataset.flows, &types, &fields);
     let transport = match profile.transport.or_else(|| dataset.transport()) {
         Some(CaptureTransport::Udp) => Transport::Udp,
         Some(CaptureTransport::Tcp) | None => Transport::Tcp,
     };
     let protocol = Protocol {
-        name: args
+        name: options
             .name
-            .clone()
+            .map(str::to_string)
             .or(profile.name.clone())
             .unwrap_or_else(|| DEFAULT_PROTOCOL_NAME.to_string()),
         transport,
@@ -65,20 +111,23 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
             CaptureRole::Client => DeviceRole::Client,
         },
         port: profile.port.or(dataset.service_port),
+        decryption: dataset.decryption.clone(),
     };
-    let options = match args.states_k {
+    let states_options = match options.states_k {
         Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,
         None => StatesOptions::default(),
     };
     // Ordem real de chegada quando a captura a dá; senão o infer reconstrói por alternância.
     let arrival = (!dataset.arrival_order.is_empty()).then_some(dataset.arrival_order.as_slice());
-    let states = camazotz_infer::infer_states(&types, arrival, options);
+    let states = camazotz_infer::infer_states(&types, arrival, states_options);
     let evidence = camazotz_infer::InitiativeEvidence {
         arrival,
         times_ns: &dataset.flow_times_ns,
     };
     let spec = camazotz_infer::build_spec_with_evidence(protocol, &types, &fields, &detections, states, evidence)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
+        .and_then(|spec| camazotz_infer::with_structures(spec, &dataset.flows, &types))
+        .and_then(|spec| camazotz_infer::with_tlv_keys(spec, &dataset.flows, &types))
         .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
         .and_then(|spec| camazotz_infer::with_answered_opcodes(spec, &dataset.flows, &types, arrival))
         .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))
@@ -92,6 +141,18 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
             )
         })
         .map_err(|err| CliError::context("the inferred specification is not valid", err))?;
+    Ok(Inferred { spec, types })
+}
+
+pub fn run(args: &InferArgs) -> Result<(), CliError> {
+    let profile = args.target.resolve(CaptureRole::Server)?;
+    let dataset = Dataset::load_labelled(&args.capture, &profile, args.label.as_deref())?;
+    let options = InferOptions {
+        name: args.name.as_deref(),
+        states_k: args.states_k,
+        segmenter: args.segmenter.into(),
+    };
+    let Inferred { spec, types } = infer_spec(&dataset, &profile, &options)?;
     // Ajustes do humano entram antes de marcar o que é sensível, para valer sobre a inferência já montada.
     let overrides = load_overrides(args)?;
     let (mut spec, override_warnings) = camazotz_infer::with_overrides(spec, &overrides)
@@ -102,7 +163,34 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 
     print!("{}", summary(&spec, &dataset, &types, &args.output, &override_warnings));
+    let disputed = spec
+        .messages
+        .iter()
+        .filter(|message| message.segmentation.is_some())
+        .count();
+    if disputed > 0 {
+        eprintln!("segmentation: {disputed} type(s) with disputed boundaries (see the report)");
+    }
     check_pairs(&spec, &types)
+}
+
+/// O erro de uma captura sem nenhum tipo de pedido; `written` diz se a especificação chegou a ser gravada (`infer`
+/// grava, `compare` não tem o que gravar).
+pub fn no_request_type_error(written: bool) -> CliError {
+    let tail = if written { " (it was still written)" } else { "" };
+    CliError::nothing_to_do(format!(
+        "no request type was found: no message of the client was paired with a response, so the specification \
+         cannot answer anything{tail}; check the framing and the type key of the capture"
+    ))
+}
+
+/// A captura tem mensagens dos dois lados e a especificação não tem nenhum tipo de pedido.
+pub fn lacks_request_type(spec: &Spec, types: &TypeAnalysis) -> bool {
+    let has_requests = spec.messages.iter().any(|message| message.role == MessageRole::Request);
+    let both_sides = [Direction::ToDevice, Direction::FromDevice]
+        .iter()
+        .all(|side| types.messages.iter().any(|message| message.direction == *side));
+    !has_requests && both_sides
 }
 
 /// Há par pedido/resposta quando alguma resposta da especificação montada cita o seu tipo de pedido, venha o vínculo
@@ -114,15 +202,8 @@ fn has_paired_response(spec: &Spec) -> bool {
 /// Avisa em stderr quando nenhum par pedido/resposta foi achado; sem nenhum tipo de pedido num alvo com mensagens dos
 /// dois lados, falha com o código `EXIT_NOTHING_TO_DO`.
 fn check_pairs(spec: &Spec, types: &TypeAnalysis) -> Result<(), CliError> {
-    let has_requests = spec.messages.iter().any(|message| message.role == MessageRole::Request);
-    let both_sides = [Direction::ToDevice, Direction::FromDevice]
-        .iter()
-        .all(|side| types.messages.iter().any(|message| message.direction == *side));
-    if !has_requests && both_sides {
-        return Err(CliError::nothing_to_do(
-            "no request type was found: no message of the client was paired with a response, so the specification \
-             cannot answer anything (it was still written); check the framing and the type key of the capture",
-        ));
+    if lacks_request_type(spec, types) {
+        return Err(no_request_type_error(true));
     }
     if !has_paired_response(spec) {
         eprintln!("warning: no request/response pair was found; the simulator would have nothing to answer");
@@ -311,6 +392,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: Vec::new(),
         }
@@ -322,6 +404,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         };
         let mut spec = Spec::new(protocol);
         spec.messages = types;

@@ -1,15 +1,18 @@
-//! `camazotz emit`: relatório em Markdown, diagrama de estados e dissector Lua da especificação.
+//! `camazotz emit`: relatório em Markdown, diagrama de estados, dissector Lua, simulador, gramática de fuzz, descrição
+//! Kaitai e crate de parser `nom` da especificação.
 
 use std::path::PathBuf;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, EntropyFlag,
-    ReportContext, SimulatorOptions, generate_simulator, render_diagram, render_dissector, render_report,
+    CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, Emitted,
+    EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions, GeneratedFile, KaitaiError,
+    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorOptions, generate_fuzz,
+    generate_kaitai, generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
-use camazotz_spec::DeviceRole;
+use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::commands::simulate::load_spec;
@@ -29,6 +32,68 @@ pub enum EmitCommand {
     Simulator(SimulatorArgs),
     /// Generate a Wireshark dissector (Lua) from the specification.
     Dissector(DissectorArgs),
+    /// Write a grammar for grammar-based fuzzers (`grammar.json`, `fixups.json`, `README.md`) from the specification.
+    Fuzz(FuzzArgs),
+    /// Write a Kaitai Struct description (`.ksy`) of the specification.
+    Kaitai(KaitaiArgs),
+    /// Generate a standalone Rust crate with a `nom` parser of the specification.
+    Nom(NomArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NomArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Directory to write the crate into.
+    #[arg(short, long, value_name = "DIR")]
+    pub output: PathBuf,
+    /// Crate name (default: `<protocol>-parser`). Letters, digits, `-` and `_`, starting with a letter.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Capture to take the crate's recorded test messages from (sensitive fields are zeroed).
+    #[arg(long, value_name = "FILE")]
+    pub capture: Option<PathBuf>,
+    #[command(flatten)]
+    pub target: TargetArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct KaitaiArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Kaitai id of the top-level type (default: the protocol name). Letters, digits and `_`, starting with a letter.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Where to write the `.ksy` (default: standard output).
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum FuzzDirectionArg {
+    #[value(alias = "client-to-device")]
+    ClientToDevice,
+    #[value(alias = "device-to-client")]
+    DeviceToClient,
+}
+
+#[derive(Debug, Args)]
+pub struct FuzzArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Directory of the grammar. Created if missing; files the generator does not write are left alone.
+    #[arg(short, long, value_name = "DIR")]
+    pub output: PathBuf,
+    /// Direction of the messages to generate.
+    #[arg(long, value_enum, default_value = "client_to_device")]
+    pub direction: FuzzDirectionArg,
+    /// Depth of nested blocks, 1 to 64.
+    #[arg(long, value_name = "N", default_value_t = FUZZ_DEFAULT_MAX_DEPTH)]
+    pub max_depth: usize,
 }
 
 #[derive(Debug, Args)]
@@ -129,7 +194,134 @@ pub fn run(command: &EmitCommand) -> Result<(), CliError> {
         EmitCommand::Diagram(args) => diagram(args),
         EmitCommand::Simulator(args) => simulator(args),
         EmitCommand::Dissector(args) => dissector(args),
+        EmitCommand::Fuzz(args) => fuzz(args),
+        EmitCommand::Kaitai(args) => kaitai(args),
+        EmitCommand::Nom(args) => nom(args),
     }
+}
+
+/// Escreve os arquivos gerados sob `output`, sem tocar no que o usuário acrescentou.
+fn write_generated(output: &std::path::Path, files: Vec<GeneratedFile>) -> Result<(), CliError> {
+    for file in files {
+        let path = output.join(&file.path);
+        if file.write_once && path.exists() {
+            println!("Kept {} (yours)", path.display());
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| CliError::context(parent.display(), err))?;
+        }
+        std::fs::write(&path, file.contents).map_err(|err| CliError::context(path.display(), err))?;
+        println!("Wrote {}", path.display());
+    }
+    Ok(())
+}
+
+/// A linha de stderr de cada gerador: quantas partes ficaram só como documentação. As chaves de segundo nível TLV
+/// entram na conta porque os geradores não as leem: tipos que dividem a tag externa saem como o primeiro deles.
+fn report_kept(command: &str, spec: &Spec, emitted: &Emitted) {
+    let machines = match emitted.machines_kept {
+        0 => String::new(),
+        1 => " and 1 state machine".to_owned(),
+        n => format!(" and {n} state machines"),
+    };
+    let tlv_keys = match spec.tlv_keys.len() {
+        0 => String::new(),
+        1 => " and 1 second-level TLV key".to_owned(),
+        n => format!(" and {n} second-level TLV keys"),
+    };
+    eprintln!(
+        "{command}: {} rule(s){machines}{tlv_keys} kept as documentation only",
+        emitted.rules_kept
+    );
+}
+
+fn kaitai(args: &KaitaiArgs) -> Result<(), CliError> {
+    let spec = load_spec(&args.spec)?;
+    let options = KaitaiOptions {
+        name: args.name.clone(),
+    };
+    let emitted = generate_kaitai(&spec, &options).map_err(|err| match err {
+        KaitaiError::InvalidName(_) => CliError::usage(err.to_string()),
+        KaitaiError::NoMessage => CliError::failure(err.to_string()),
+    })?;
+    report_kept("kaitai", &spec, &emitted);
+    let Some(file) = emitted.files.into_iter().next() else {
+        return Err(CliError::failure("kaitai: no file generated".to_owned()));
+    };
+    match &args.output {
+        Some(path) => {
+            std::fs::write(path, file.contents).map_err(|err| CliError::context(path.display(), err))?;
+            println!("Wrote {}", path.display());
+        }
+        None => print!("{}", file.contents),
+    }
+    Ok(())
+}
+
+fn nom(args: &NomArgs) -> Result<(), CliError> {
+    let spec = load_spec(&args.spec)?;
+    let recorded = match &args.capture {
+        Some(capture) => recorded_messages(&spec, capture, &args.target)?,
+        None => Vec::new(),
+    };
+    let options = NomOptions {
+        name: args.name.clone(),
+        recorded,
+    };
+    let emitted = generate_nom(&spec, &options).map_err(|err| match err {
+        NomError::InvalidName(_) => CliError::usage(err.to_string()),
+        NomError::NoMessage | NomError::UnknownType(_) => CliError::failure(err.to_string()),
+    })?;
+    report_kept("nom", &spec, &emitted);
+    write_generated(&args.output, emitted.files)
+}
+
+/// Mensagens da captura que a especificação explica, cada uma com o tipo que lhe cabe; as demais ficam de fora.
+fn recorded_messages(
+    spec: &camazotz_spec::Spec,
+    capture: &std::path::Path,
+    target: &TargetArgs,
+) -> Result<Vec<RecordedMessage>, CliError> {
+    let role = match spec.protocol.device_role {
+        DeviceRole::Server => CaptureRole::Server,
+        DeviceRole::Client => CaptureRole::Client,
+    };
+    let profile = target.resolve(role)?;
+    let dataset = Dataset::load(capture, &profile)?;
+    let mut recorded = Vec::new();
+    for observed in &dataset.timeline {
+        let message = CapturedMessage {
+            direction: observed.direction,
+            bytes: observed.bytes.clone(),
+        };
+        let coverage = measure_coverage(spec, std::slice::from_ref(&message));
+        if let Some(entry) = coverage.by_type.first() {
+            recorded.push(RecordedMessage {
+                direction: message.direction,
+                type_id: entry.message_type.clone(),
+                bytes: message.bytes,
+            });
+        }
+    }
+    Ok(recorded)
+}
+
+fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
+    if !FUZZ_MAX_DEPTH_RANGE.contains(&args.max_depth) {
+        return Err(CliError::usage(FuzzError::MaxDepth(args.max_depth).to_string()));
+    }
+    let spec = load_spec(&args.spec)?;
+    let options = FuzzOptions {
+        direction: match args.direction {
+            FuzzDirectionArg::ClientToDevice => SpecDirection::ClientToDevice,
+            FuzzDirectionArg::DeviceToClient => SpecDirection::DeviceToClient,
+        },
+        max_depth: args.max_depth,
+    };
+    let emitted = generate_fuzz(&spec, &options).map_err(|err| CliError::failure(err.to_string()))?;
+    report_kept("fuzz", &spec, &emitted);
+    write_generated(&args.output, emitted.files)
 }
 
 fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {

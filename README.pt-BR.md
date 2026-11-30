@@ -18,7 +18,7 @@ O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um es
 
 ## Como funciona
 
-1. **Captura.** Lê `pcap`/`pcapng` ou grava uma conversa ao vivo com o `relay`, um proxy TCP entre o cliente e o dispositivo que sabe a direção de cada mensagem.
+1. **Captura.** Lê `pcap`/`pcapng` ou grava uma conversa ao vivo com o `relay`, um proxy TCP ou UDP entre o cliente e o dispositivo que sabe a direção de cada mensagem.
 2. **Inferência.** Acha as fronteiras das mensagens, agrupa por tipo, divide em campos e classifica cada campo (constante, tamanho, contador, enumeração, string, checksum, timestamp, ID de sessão, eco). Toda inferência tem nota de confiança.
 3. **Simulação.** Serve a especificação como um dispositivo falso, ou como um cliente falso quando é o dispositivo que disca.
 4. **Medição.** Envia a mesma sequência ao alvo real e ao simulador e compara, nível a nível.
@@ -49,6 +49,9 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 camazotz mark "login" -o session.rec
 camazotz infer session.rec --label login -o login.json
 
+# Dispositivo que fala UDP: mesma rotina, um datagrama por registro (--udp-idle-ms encerra a sessão de um peer calado)
+camazotz relay --transport udp --listen 127.0.0.1:5683 --upstream 192.0.2.10:5683 --role server -o udp.rec
+
 # Captura de uma interface de rede sem eBPF (exige build com `--features live` e libpcap)
 camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
 
@@ -74,6 +77,8 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Igual, para dispositivos que discam para o servidor: escuta em duas portas e um dispositivo disca em cada uma (modo ativo, exige --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# O que mudou entre duas versões de um protocolo (especificações ou capturas); saída 3 com --fail-on-change
+camazotz compare --old v1.json --new v2.pcap [--json] [--fail-on-change breaking]
 # Fidelidade por nível (N0 a N4) do simulador contra uma gravação; compara com uma execução anterior
 camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline anterior.json --fail-on-regression] [--min-percent 90]
 
@@ -92,12 +97,19 @@ camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz
 # Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+# Descrição Kaitai Struct, crate Rust com parser `nom` e gramática de fuzzing (ver docs/emit.md)
+camazotz emit kaitai --spec spec.json [--name NOME] [-o protocol.ksy]
+camazotz emit nom --spec spec.json -o ./protocol-parser [--name NOME] [--capture capture.pcap]
+camazotz emit fuzz --spec spec.json -o ./grammar [--direction client_to_device|device_to_client] [--max-depth 16]
 # Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
+# Tráfego cifrado com uma chave que você tem: TLS por key log (SSLKEYLOGFILE), ou qualquer cifra por plugin
+camazotz infer capture.pcap --tls-keylog keys.log -o spec.json
+camazotz infer capture.pcap --decrypt-plugin ./cipher.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=k -o spec.json
 ```
 
-`--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+`--tls-keylog` e `--decrypt-plugin` (com `--decrypt-plugin-arg`, repetível, e `--decrypt-plugin-timeout-ms`) valem em todo comando que lê captura ou gravação; as duas flags não convivem, e um canal do manifesto pode trazê-las como `tls_keylog` e `decrypt_plugin`. O protocolo de plugin está em [docs/v0.3.0/decrypt.md](docs/v0.3.0/decrypt.md#cipher-plugins). `--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`). No `compare`, a key log ou o plugin vale para as duas capturas, então precisa cobrir ambas. `infer --label` não combina com decifração.
 
 Códigos de saída: `0` sucesso; `1` falha (entrada ilegível ou inválida, rede, arquivo de saída); `2` uso incorreto; `3` o comando rodou, mas o resultado não passou (sessão do `accept` incompleta ou resultado abaixo de `--min-percent`); `4` nada a fazer: o `fidelity` não mediu nada (nenhuma troca ou nível se aplicou), ou o `infer` não achou nenhum tipo de pedido numa captura com mensagens dos dois lados (a especificação é gravada mesmo assim).
 

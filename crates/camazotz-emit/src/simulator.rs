@@ -356,6 +356,7 @@ mod tests {
             transport: camazotz_spec::Transport::Tcp,
             device_role: camazotz_spec::DeviceRole::Server,
             port: None,
+            decryption: None,
         })
         .to_json()
         .unwrap();

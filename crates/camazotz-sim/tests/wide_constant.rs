@@ -62,6 +62,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }
@@ -81,6 +82,7 @@ async fn given_a_constant_longer_than_its_width_when_the_recorded_request_arrive
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("query", 0x01, None, vec![wide_constant()]),

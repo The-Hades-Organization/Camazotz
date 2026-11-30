@@ -24,21 +24,32 @@ const MIN_COVERAGE: f32 = 0.8;
 /// Valores distintos mínimos entre os pares: um valor único pode ser acaso.
 const MIN_DISTINCT: usize = 2;
 
-/// Quantos pares iguais o campo do pedido tem, se todos os pares comparáveis são iguais.
+/// Fração mínima dos pares comparáveis que precisam casar quando o pareamento tem divergências: respostas fora de
+/// ordem trocam pares vizinhos sem que o campo deixe de ser eco.
+const MIN_MATCH_SHARE: f32 = 0.9;
+
+/// Mínimo de pares comparáveis para tolerar divergência; abaixo disso um par trocado é indistinguível de acaso, e
+/// todos os pares precisam casar.
+const MIN_PAIRS_TO_TOLERATE: usize = 20;
+
+/// Quantos pares iguais o campo do pedido tem, se os pares comparáveis são iguais (ou quase todos, com amostra
+/// suficiente para a divergência ser reordenação e não acaso).
 fn matches_all(field: &FieldSamples<'_>, source: &RequestField<'_>) -> Option<(usize, usize)> {
     let mut paired = 0;
+    let mut comparable = 0;
     let mut distinct = std::collections::BTreeSet::new();
     for (sample, request) in field.samples.iter().zip(&source.values) {
         let Some(request) = request else {
             continue;
         };
-        if *request != sample.bytes {
-            return None;
+        comparable += 1;
+        if *request == sample.bytes {
+            paired += 1;
+            distinct.insert(*request);
         }
-        paired += 1;
-        distinct.insert(*request);
     }
-    Some((paired, distinct.len()))
+    let tolerated = comparable >= MIN_PAIRS_TO_TOLERATE && paired as f32 >= MIN_MATCH_SHARE * comparable as f32;
+    (paired == comparable || tolerated).then_some((paired, distinct.len()))
 }
 
 fn is_endpoint_column(field: &FieldSamples<'_>) -> bool {
@@ -196,6 +207,39 @@ mod tests {
             None,
         ];
         let field = with_requests(build(&bytes, &[8; 5], &[0; 5], Endianness::Big), 1, &requests);
+        assert!(detect(&field).is_none());
+    }
+
+    /// `total` ids de 6 dígitos nas respostas e, nos pedidos, os mesmos com `swapped` pares vizinhos trocados.
+    fn reordered(total: usize, swapped: usize) -> (Vec<Vec<u8>>, Vec<Option<Vec<u8>>>) {
+        let responses: Vec<String> = (0..total).map(|n| format!("{:06}", 100 + n)).collect();
+        let mut requests = responses.clone();
+        for pair in 0..swapped {
+            requests.swap(pair * 2, pair * 2 + 1);
+        }
+        let bytes = responses.iter().map(|item| item.as_bytes().to_vec()).collect();
+        let requests = requests.iter().map(|item| Some(item.as_bytes().to_vec())).collect();
+        (bytes, requests)
+    }
+
+    #[test]
+    fn given_a_few_swapped_pairs_in_a_large_sample_when_detecting_then_the_field_is_still_an_echo() {
+        let (bytes, requests) = reordered(40, 2);
+        let field = with_requests(build(&bytes, &[8; 40], &[0; 40], Endianness::Big), 1, &requests);
+        assert_eq!(detect(&field).expect("echo").semantics, SemanticClass::Echo);
+    }
+
+    #[test]
+    fn given_many_swapped_pairs_when_detecting_then_the_field_is_not_an_echo() {
+        let (bytes, requests) = reordered(40, 10);
+        let field = with_requests(build(&bytes, &[8; 40], &[0; 40], Endianness::Big), 1, &requests);
+        assert!(detect(&field).is_none());
+    }
+
+    #[test]
+    fn given_a_swapped_pair_in_a_small_sample_when_detecting_then_the_field_is_not_an_echo() {
+        let (bytes, requests) = reordered(10, 1);
+        let field = with_requests(build(&bytes, &[8; 10], &[0; 10], Endianness::Big), 1, &requests);
         assert!(detect(&field).is_none());
     }
 

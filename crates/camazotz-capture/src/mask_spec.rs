@@ -115,6 +115,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: camazotz_spec::DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages.push(MessageType {
             id: "ident".to_string(),
@@ -126,6 +127,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: vec![
                 field(

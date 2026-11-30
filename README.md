@@ -26,7 +26,7 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
                                           diff ──► fidelity report                report, dissector
 ```
 
-1. **Capture.** Read a `pcap`/`pcapng`, or record a live conversation with `relay`, a TCP proxy between the client and the device that knows the direction of every message.
+1. **Capture.** Read a `pcap`/`pcapng`, or record a live conversation with `relay`, a TCP or UDP proxy between the client and the device that knows the direction of every message.
 2. **Infer.** Find message boundaries, group messages into types, split them into fields and classify each field (constant, length, counter, enumeration, string, checksum, timestamp, session id, echo). Every inference carries a confidence score.
 3. **Simulate.** Serve the specification as a fake device, or as a fake client when the device is the one that dials out.
 4. **Measure.** Send the same sequence to the real target and to the simulator and compare, level by level.
@@ -70,6 +70,9 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 camazotz mark "login" -o session.rec
 camazotz infer session.rec --label login -o login.json
 
+# A device that speaks UDP: same routine, one datagram per record (--udp-idle-ms ends the session of a silent peer)
+camazotz relay --transport udp --listen 127.0.0.1:5683 --upstream 192.0.2.10:5683 --role server -o udp.rec
+
 # Capture from a network interface without eBPF (needs a build with `--features live` and libpcap)
 camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
 
@@ -95,6 +98,8 @@ camazotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests 
 # Same, for devices that dial the server: listen on two ports, one device dials each (active mode, needs --allow-active)
 camazotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
 camazotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
+# What changed between two versions of a protocol (specifications or captures); exit 3 with --fail-on-change
+camazotz compare --old v1.json --new v2.pcap [--json] [--fail-on-change breaking]
 # Fidelity per level (N0 to N4) of the simulator against a recording; compare with an earlier run
 camazotz fidelity --spec spec.json capture.pcap [--json] [--baseline previous.json --fail-on-regression] [--min-percent 90]
 
@@ -113,12 +118,19 @@ camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /path/to/camazotz
 # Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+# Kaitai Struct description, Rust `nom` parser crate and fuzzing grammar (see docs/emit.md)
+camazotz emit kaitai --spec spec.json [--name NAME] [-o protocol.ksy]
+camazotz emit nom --spec spec.json -o ./protocol-parser [--name NAME] [--capture capture.pcap]
+camazotz emit fuzz --spec spec.json -o ./grammar [--direction client_to_device|device_to_client] [--max-depth 16]
 # Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
+# Traffic encrypted with a key you hold: TLS from a key log (SSLKEYLOGFILE), or any cipher through a plugin
+camazotz infer capture.pcap --tls-keylog keys.log -o spec.json
+camazotz infer capture.pcap --decrypt-plugin ./cipher.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=k -o spec.json
 ```
 
-`--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+`--tls-keylog` and `--decrypt-plugin` (with `--decrypt-plugin-arg`, repeatable, and `--decrypt-plugin-timeout-ms`) work on every command that reads a capture or recording; they conflict with each other, and a manifest channel can carry them as `tls_keylog` and `decrypt_plugin`. The plugin protocol is in [docs/v0.3.0/decrypt.md](docs/v0.3.0/decrypt.md#cipher-plugins). `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`). With `compare`, the key log or plugin applies to both captures, so it has to cover both. `infer --label` does not combine with decryption.
 
 Exit codes: `0` success; `1` failure (unreadable or invalid input, network, output file); `2` invalid usage; `3` the command ran but the result did not pass (an `accept` session that did not complete, or a result below `--min-percent`); `4` nothing to do: `fidelity` measured nothing (no exchange or level applied), or `infer` found no request type in a capture with messages on both sides (the specification is still written).
 

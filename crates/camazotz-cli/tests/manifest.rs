@@ -1,6 +1,6 @@
 //! Testes do manifesto de alvo com manifestos sintéticos.
 
-use camazotz_cli::manifest::{Manifest, ManifestError, Role, Transport};
+use camazotz_cli::manifest::{ChannelDecryption, Manifest, ManifestError, Role, Transport};
 
 const VALID: &str = r#"
 id = "target-01"
@@ -216,4 +216,72 @@ fn missing_file_is_an_io_error() {
         .join("camazotz-does-not-exist")
         .join("manifest.toml");
     assert!(matches!(Manifest::from_path(&path), Err(ManifestError::Io { .. })));
+}
+
+fn channel_with(extra: &str) -> String {
+    manifest_with(
+        "target-01",
+        &[format!("{}{extra}\n", channel("bus", "client", "tcp", 21000, "N4"))],
+    )
+}
+
+#[test]
+fn given_a_channel_with_a_key_log_when_parsing_then_the_path_is_kept() {
+    let manifest = Manifest::parse(&channel_with("tls_keylog = \"keys/session.log\"")).unwrap();
+    assert_eq!(
+        manifest.channels[0].decryption,
+        Some(ChannelDecryption::TlsKeylog("keys/session.log".into()))
+    );
+}
+
+#[test]
+fn given_a_channel_with_a_plugin_when_parsing_then_the_path_and_arguments_are_kept() {
+    let manifest = Manifest::parse(&channel_with(
+        "decrypt_plugin = { path = \"plugins/cipher.py\", args = [\"--key\", \"k\"] }",
+    ))
+    .unwrap();
+    assert_eq!(
+        manifest.channels[0].decryption,
+        Some(ChannelDecryption::Plugin {
+            path: "plugins/cipher.py".into(),
+            args: vec!["--key".into(), "k".into()],
+        })
+    );
+}
+
+#[test]
+fn given_a_channel_without_decryption_keys_when_parsing_then_there_is_no_decryption() {
+    let manifest = Manifest::parse(&channel_with("")).unwrap();
+    assert_eq!(manifest.channels[0].decryption, None);
+}
+
+#[test]
+fn given_a_channel_with_both_decryption_keys_when_parsing_then_it_is_rejected() {
+    let error = error_of(&channel_with(
+        "tls_keylog = \"k.log\"\ndecrypt_plugin = { path = \"p.py\" }",
+    ));
+    assert!(
+        matches!(error, ManifestError::BothDecryptions { ref channel } if channel == "bus"),
+        "{error}"
+    );
+}
+
+#[test]
+fn given_an_empty_decryption_path_when_parsing_then_the_key_is_named() {
+    let keylog = error_of(&channel_with("tls_keylog = \" \""));
+    assert!(
+        matches!(keylog, ManifestError::EmptyDecryptionPath { key: "tls_keylog", .. }),
+        "{keylog}"
+    );
+    let plugin = error_of(&channel_with("decrypt_plugin = { path = \"\" }"));
+    assert!(
+        matches!(
+            plugin,
+            ManifestError::EmptyDecryptionPath {
+                key: "decrypt_plugin.path",
+                ..
+            }
+        ),
+        "{plugin}"
+    );
 }

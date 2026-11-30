@@ -1,6 +1,6 @@
 //! Montagem da especificação a partir do encadeamento enquadramento, tipos, campos e detectores.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use camazotz_capture::Direction;
 use camazotz_spec::{
@@ -69,20 +69,34 @@ impl<'a> Timeline<'a> {
                     type_of.insert(index, kind.id.as_str());
                 }
             }
-            // Pares (mensagem do cliente, mensagem do dispositivo logo depois) na mesma sessão, na ordem de chegada.
-            let mut last: BTreeMap<_, (Direction, usize)> = BTreeMap::new();
+            // Pares (mensagem do cliente, mensagem do dispositivo que a atende) na mesma sessão, na ordem de chegada.
+            // O cliente pode mandar vários pedidos de uma vez: a rajada forma uma fila e as próximas mensagens do
+            // dispositivo a consomem em ordem, em vez de só a primeira contar como resposta. Uma mensagem do cliente
+            // que chega depois de uma do dispositivo começa uma rajada nova.
+            let mut burst: BTreeMap<_, (Direction, VecDeque<usize>)> = BTreeMap::new();
             let mut follows: Vec<(usize, usize)> = Vec::new();
             for (at, &index) in order.iter().enumerate() {
                 let Some(message) = types.messages.get(index) else {
                     continue;
                 };
                 position.insert(index, at);
-                if message.direction == Direction::FromDevice
-                    && let Some(&(Direction::ToDevice, client)) = last.get(&message.session)
-                {
-                    follows.push((client, index));
+                let (last, owed) = burst
+                    .entry(message.session)
+                    .or_insert_with(|| (message.direction, VecDeque::new()));
+                match message.direction {
+                    Direction::ToDevice => {
+                        if *last == Direction::FromDevice {
+                            owed.clear();
+                        }
+                        owed.push_back(index);
+                    }
+                    Direction::FromDevice => {
+                        if let Some(client) = owed.pop_front() {
+                            follows.push((client, index));
+                        }
+                    }
                 }
-                last.insert(message.session, (message.direction, index));
+                *last = message.direction;
             }
             // Só é resposta a que o tipo do pedido costuma ter: o tipo do cliente é seguido por esse tipo do
             // dispositivo em metade das ocorrências ou mais. Seguir o cliente por coincidência (um empurrão do
@@ -549,6 +563,8 @@ pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError>
     let detections = detect_fields(flows, &types, &fields);
     let spec = build_spec(protocol, &types, &fields, &detections)?;
     let spec = with_json_bodies(spec, flows, &types, &fields)?;
+    let spec = crate::structure_build::with_structures(spec, flows, &types)?;
+    let spec = crate::node_key::with_tlv_keys(spec, flows, &types)?;
     let spec = crate::data::with_data(spec, flows, &types, None)?;
     crate::selector::with_selectors(spec, flows, &types)
 }

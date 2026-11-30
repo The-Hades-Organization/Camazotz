@@ -83,6 +83,7 @@ fn spec(with_selectors: bool) -> Spec {
         transport: Transport::Udp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let start = field("start", 0, 1, SemanticClass::Constant { value: vec![0x01] }, None);
     let item_request = MessageType {
@@ -95,6 +96,7 @@ fn spec(with_selectors: bool) -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             start.clone(),
@@ -124,6 +126,7 @@ fn spec(with_selectors: bool) -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             start,

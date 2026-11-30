@@ -12,6 +12,7 @@ fn spec(with_selectors: bool) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     });
     spec.messages = vec![MessageType {
         id: "item-request".into(),
@@ -23,6 +24,7 @@ fn spec(with_selectors: bool) -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![Field {
             name: "path".into(),

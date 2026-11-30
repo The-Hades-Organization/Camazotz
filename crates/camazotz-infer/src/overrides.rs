@@ -363,6 +363,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields,
         }
@@ -375,6 +376,7 @@ mod tests {
             transport: Transport::Udp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages.push(message(
             "req",

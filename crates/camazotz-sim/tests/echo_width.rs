@@ -87,6 +87,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let mut endpoint = field("endpoint", 18, 5, SemanticClass::Volatile, None);
     endpoint.delimiter = Some(0);
@@ -100,6 +101,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
@@ -128,6 +130,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             constant("start", 0, &[0x01]),
