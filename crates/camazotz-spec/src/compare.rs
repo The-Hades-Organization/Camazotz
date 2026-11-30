@@ -98,11 +98,38 @@ impl ChangeKind {
 }
 
 /// A identidade de um tipo entre versões: sentido, papel e a chave (`op=0x03`, `key=/a`, `layout=<id>`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeRef {
     pub direction: Direction,
     pub role: MessageRole,
     pub key: String,
+}
+
+impl TypeRef {
+    /// Chave de ordenação: o sentido e o papel entram pela posição no enum, sem exigir `Ord` nos tipos da mensagem.
+    fn sort_key(&self) -> (u8, u8, &str) {
+        let direction = match self.direction {
+            Direction::ClientToDevice => 0,
+            Direction::DeviceToClient => 1,
+        };
+        let role = match self.role {
+            MessageRole::Request => 0,
+            MessageRole::Response => 1,
+        };
+        (direction, role, self.key.as_str())
+    }
+}
+
+impl Ord for TypeRef {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sort_key().cmp(&other.sort_key())
+    }
+}
+
+impl PartialOrd for TypeRef {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl fmt::Display for TypeRef {
@@ -206,11 +233,10 @@ pub fn compare(old: &Spec, new: &Spec) -> Result<Comparison, CompareError> {
         let ty = &old.messages[*index];
         let type_ref = matching.old_refs[*index].clone();
         let breaking = ty.role == MessageRole::Request;
-        changes.push(type_change(ChangeKind::TypeRemoved, type_ref, ty, breaking));
+        changes.push(type_change(ChangeKind::TypeRemoved, type_ref, breaking));
     }
     for index in &matching.added {
-        let ty = &new.messages[*index];
-        changes.push(type_change(ChangeKind::TypeAdded, matching.new_refs[*index].clone(), ty, false));
+        changes.push(type_change(ChangeKind::TypeAdded, matching.new_refs[*index].clone(), false));
     }
     for (old_index, new_index) in &matching.pairs {
         let context = TypeContext {
@@ -228,6 +254,10 @@ pub fn compare(old: &Spec, new: &Spec) -> Result<Comparison, CompareError> {
 
 /// Ordena as mudanças como o texto as mostra e conta.
 fn finish(mut changes: Vec<Change>) -> Comparison {
+    // Uma mudança incerta é relatada e marcada, mas não conta como quebra (um único ponto para todas as espécies).
+    for change in &mut changes {
+        change.breaking &= !change.uncertain;
+    }
     let blocks_with_breaking: HashSet<Option<TypeRef>> = changes
         .iter()
         .filter(|change| change.breaking)
@@ -265,14 +295,13 @@ fn finish(mut changes: Vec<Change>) -> Comparison {
     Comparison { summary, changes }
 }
 
-fn type_change(kind: ChangeKind, type_ref: TypeRef, ty: &MessageType, breaking: bool) -> Change {
+fn type_change(kind: ChangeKind, type_ref: TypeRef, breaking: bool) -> Change {
     let description = json!({ "type": type_ref.to_string(), "direction": type_ref.direction, "role": type_ref.role });
     let (old, new) = if kind == ChangeKind::TypeRemoved {
         (description, Value::Null)
     } else {
         (Value::Null, description)
     };
-    let _ = ty;
     Change {
         kind,
         type_ref: Some(type_ref),

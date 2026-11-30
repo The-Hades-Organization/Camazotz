@@ -9,6 +9,7 @@
 mod actions;
 mod body;
 mod checksum;
+mod compare;
 mod data;
 mod error;
 mod fidelity;
@@ -31,6 +32,10 @@ pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };
 pub use checksum::encode_value;
+pub use compare::{
+    Change, ChangeKind, CompareError, Comparison, LAYOUT_SIMILARITY_MIN, Summary, TypeRef, UNCERTAIN_CONFIDENCE_BELOW,
+    UNCERTAIN_EVIDENCE_BELOW, compare,
+};
 pub use data::{AccessKind, DataAccess, DataLink, DataModel, DataRef, DataTarget};
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
