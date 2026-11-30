@@ -1,6 +1,7 @@
 //! Limiar de participação da ligação de resposta TLV (`MIN_TLV_LINK_SHARE`, 10% dos pares da resposta): três tipos de
-//! pedido dividem a tag externa e a resposta é uma só; o tipo abaixo do limiar fica fora da ligação, os acima entram, e
-//! a evidência diz em que base os pares foram feitos. Mensagens montadas aqui, sem corpus.
+//! pedido dividem a tag externa e a resposta é uma só; quando só a ordem pareia, o tipo abaixo do limiar fica fora da
+//! ligação, com id ecoado ele entra, e a evidência diz em que base os pares foram feitos. Mensagens montadas aqui, sem
+//! corpus.
 
 use camazotz_capture::{Direction, SessionId};
 use camazotz_infer::{Flow, TypeAnalysis, analyze, infer_types};
@@ -83,8 +84,8 @@ fn linked_request_types(analysis: &TypeAnalysis) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn given_a_request_type_under_the_share_threshold_when_linking_then_it_stays_out_and_the_others_enter() {
-    let analysis = analyse(true);
+fn given_a_request_type_under_the_share_threshold_paired_by_order_when_linking_then_it_stays_out() {
+    let analysis = analyse(false);
 
     let requests: Vec<_> = analysis
         .types
@@ -106,6 +107,13 @@ fn given_a_request_type_under_the_share_threshold_when_linking_then_it_stays_out
 }
 
 #[test]
+fn given_a_request_type_under_the_share_threshold_with_an_echoed_id_when_linking_then_it_enters() {
+    let (linked, _) = linked_request_types(&analyse(true));
+
+    assert_eq!(linked.len(), 3, "{linked:?}");
+}
+
+#[test]
 fn given_the_echoed_id_when_linking_then_the_evidence_names_the_echoed_id() {
     let analysis = analyse(true);
 
@@ -113,7 +121,7 @@ fn given_the_echoed_id_when_linking_then_the_evidence_names_the_echoed_id() {
     assert!(
         evidence
             .iter()
-            .any(|line| line.contains("answer 2 request types") && line.contains("the echoed id")),
+            .any(|line| line.contains("answer 3 request types") && line.contains("the echoed id")),
         "{evidence:?}"
     );
 }

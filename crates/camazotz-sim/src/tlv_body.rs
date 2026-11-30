@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn given_no_request_when_the_leaf_echoes_then_the_plan_fails() {
-        assert_eq!(plan().apply(&wire(&[7], b"abc"), None, 0).unwrap_err(), RuleError);
+        assert_eq!(plan().apply(&wire(&[7], b"abc"), None, None, 0).unwrap_err(), RuleError);
     }
 
     #[test]
