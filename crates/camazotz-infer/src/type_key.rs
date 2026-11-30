@@ -78,18 +78,11 @@ pub(crate) fn token(message: &[u8], field: KeyField) -> Option<&[u8]> {
     Some(found)
 }
 
-/// Terminadores de linha: onde um comando sem argumento acaba (`LIST\n`), sem que o terminador entre no token.
-const LINE_TERMINATORS: &[u8; 2] = b"\r\n";
-
 /// O valor textual do token, se for legível (ASCII imprimível, tamanho limitado). O token acaba no primeiro
 /// terminador de linha, para que um comando sem argumento tenha o mesmo valor que os demais.
 pub(crate) fn key_value(message: &[u8], field: KeyField) -> Option<&str> {
     let found = token(message, field)?;
-    let end = found
-        .iter()
-        .position(|b| LINE_TERMINATORS.contains(b))
-        .unwrap_or(found.len());
-    let found = &found[..end];
+    let found = camazotz_spec::trim_line_terminator(found);
     let readable = !found.is_empty() && found.len() <= MAX_VALUE_LEN && found.iter().all(|b| (0x21..=0x7e).contains(b));
     if readable {
         std::str::from_utf8(found).ok()

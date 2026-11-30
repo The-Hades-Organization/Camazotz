@@ -60,13 +60,18 @@ impl TypeKey {
         if truncated && tokens.next().is_none() {
             return false;
         }
-        // O token acaba no primeiro terminador de linha, como na detecção: `LIST\n` vale `LIST`.
-        let end = found
-            .iter()
-            .position(|byte| matches!(byte, b'\r' | b'\n'))
-            .unwrap_or(found.len());
-        &found[..end] == self.value.as_bytes()
+        trim_line_terminator(found) == self.value.as_bytes()
     }
+}
+
+/// O token acaba no primeiro terminador de linha (`\r` ou `\n`), para que um comando sem argumento (`LIST\n`) tenha o
+/// mesmo valor que os demais. A inferência e o casamento usam esta mesma regra.
+pub fn trim_line_terminator(token: &[u8]) -> &[u8] {
+    let end = token
+        .iter()
+        .position(|byte| matches!(byte, b'\r' | b'\n'))
+        .unwrap_or(token.len());
+    &token[..end]
 }
 
 /// Por que o tipo é considerado iniciado pelo dispositivo.

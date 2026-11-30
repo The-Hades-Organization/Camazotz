@@ -52,7 +52,7 @@ pub use json_scan::{
 };
 pub use message::{
     BoundaryProposer, Direction, DisputedBoundary, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode,
-    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey,
+    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey, trim_line_terminator,
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
 pub use protocol::{Decryption, DecryptionMethod, DeviceRole, MAX_PLUGIN_NAME_LEN, Protocol, Transport};
