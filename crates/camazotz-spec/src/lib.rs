@@ -64,9 +64,9 @@ pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
 pub use structure::{
-    BlockSpan, IdentifierEncoding, LengthForm, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure, StructureNode,
-    StructureShape, TagForm, ValueLengthRange, normalized_path, parent_path, path_matches, path_steps, read_leaf,
-    walk_blocks,
+    BlockSpan, IdentifierEncoding, LengthForm, MAX_BASE128_TAG, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure,
+    StructureNode, StructureShape, TagForm, ValueLengthRange, base128_tag_width, normalized_path, parent_path,
+    path_matches, path_steps, read_leaf, walk_blocks,
 };
 pub use timing::{DurationStats, TimingModel, TypeTiming};
 pub use tlv_key::TlvTypeKey;

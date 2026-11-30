@@ -4,13 +4,16 @@
 //! Seis codificações candidatas (tag de 1 byte ou base 128; comprimento curto/longo, de 1 byte ou de 2 bytes big
 //! endian). A candidata vale quando consome a região exatamente em 95% das mensagens e em pelo menos 3. Um valor é
 //! construído quando fecha como sequência de blocos em todas as mensagens em que a tag aparece, até a profundidade 8.
-//! Entre as candidatas que valem, ganha a que deixa menos bytes de folha sem explicação, depois a árvore mais funda,
-//! depois a ordem da lista (curto/longo primeiro).
+//! Entre as candidatas que valem, ganha a que consome mais mensagens; entre as que consomem o mesmo tanto, a que deixa
+//! menos bytes de folha sem explicação, depois a árvore mais funda, depois a ordem da lista (curto/longo primeiro).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::SessionId;
-use camazotz_spec::{Endianness, IdentifierEncoding, LengthForm, NodeClass, SemanticClass, StringEncoding, TagForm};
+use camazotz_spec::{
+    Endianness, IdentifierEncoding, LengthForm, NodeClass, SemanticClass, StringEncoding, TagForm, base128_tag_width,
+};
 
 use crate::detect::{self, Candidate, FieldSamples, Sample};
 use crate::framing::confidence_from_count;
@@ -27,9 +30,6 @@ const MIN_HOLD_SHARE: f32 = 0.95;
 
 /// Mínimo de mensagens que a codificação precisa consumir.
 const MIN_HOLD_MESSAGES: usize = 3;
-
-/// Maior largura de uma tag em base 128.
-const MAX_BASE128_TAG: usize = 4;
 
 /// Maior largura do comprimento longo.
 const MAX_LONG_LENGTH: usize = 4;
@@ -104,19 +104,7 @@ struct Budget {
 fn read_tag(bytes: &[u8], at: usize, form: TagForm) -> Option<usize> {
     match form {
         TagForm::Fixed { width, .. } => (at + width <= bytes.len()).then_some(width),
-        TagForm::Base128 => {
-            let mut width = 0;
-            loop {
-                let byte = *bytes.get(at + width)?;
-                width += 1;
-                if byte < 0x80 {
-                    return Some(width);
-                }
-                if width == MAX_BASE128_TAG {
-                    return None;
-                }
-            }
-        }
+        TagForm::Base128 => base128_tag_width(bytes.get(at..)?),
     }
 }
 
@@ -522,25 +510,26 @@ pub(crate) fn unexplained(
         .sum()
 }
 
+/// Ordem entre codificações que valem, a menor ganha: mensagens consumidas, bytes sem explicação, profundidade.
+type Rank = (Reverse<usize>, usize, Reverse<usize>);
+
 /// A melhor codificação para as regiões, ou `None` (nenhuma vale, ou passou do teto de nós).
 pub(crate) fn best_fit(
     regions: &[(usize, &[u8])],
     sessions: &dyn Fn(usize) -> SessionId,
     message_len: &dyn Fn(usize) -> usize,
 ) -> Option<Fitted> {
-    let mut best: Option<(usize, usize, Fitted)> = None;
+    let mut best: Option<(Rank, Fitted)> = None;
     for encoding in candidates() {
         let Ok(found) = fit(regions, encoding) else { continue };
         let Some(found) = found else { continue };
         let lost = unexplained(&found, sessions, message_len);
-        let better = best.as_ref().is_none_or(|(current_lost, current_depth, _)| {
-            (lost, std::cmp::Reverse(found.depth)) < (*current_lost, std::cmp::Reverse(*current_depth))
-        });
-        if better {
-            best = Some((lost, found.depth, found));
+        let rank = (Reverse(found.members.len()), lost, Reverse(found.depth));
+        if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+            best = Some((rank, found));
         }
     }
-    best.map(|(_, _, found)| found)
+    best.map(|(_, found)| found)
 }
 
 /// Eco: a folha repete, na primeira ocorrência, o valor de uma folha do pedido pareado. `pairs` liga a mensagem de
@@ -620,6 +609,28 @@ mod tests {
             .enumerate()
             .map(|(index, bytes)| (index, bytes.as_slice()))
             .collect()
+    }
+
+    #[test]
+    fn given_an_encoding_that_closes_more_messages_when_choosing_then_it_beats_one_that_explains_more_bytes() {
+        // Em 97 de 100 mensagens a leitura "tag em base 128, comprimento de um byte" também fecha (a segunda tag
+        // engole o comprimento) e deixa menos folha sem explicação; só a tag de um byte fecha as 100.
+        let messages: Vec<Vec<u8>> = (0..100u8)
+            .map(|index| match index {
+                0..=96 => vec![0xa0, 0x02, 0x01, 0x07, 0x05, 0x00],
+                _ => vec![0xa0, 0x02, 0x02, index - 96, 0x05, 0x00],
+            })
+            .collect();
+        let chosen = best_fit(&regions(&messages), &|_| SessionId(0), &|_| 6).expect("holds");
+        assert_eq!((chosen.encoding, chosen.members.len()), (SHORT_LONG, 100));
+    }
+
+    #[test]
+    fn given_a_five_or_six_byte_tag_when_reading_base_128_then_only_five_bytes_are_accepted() {
+        let five = [0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        let six = [0x81, 0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        assert_eq!(read_tag(&five, 0, TagForm::Base128), Some(5));
+        assert_eq!(read_tag(&six, 0, TagForm::Base128), None);
     }
 
     #[test]
