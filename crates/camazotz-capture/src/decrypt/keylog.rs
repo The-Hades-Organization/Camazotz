@@ -159,9 +159,11 @@ impl KeyLog {
     }
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 /// Hexadecimal com número par de dígitos; `None` para qualquer outra coisa.
 pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if text.is_empty() || text.len() % 2 != 0 || !text.is_ascii() {
         return None;
     }
     text.as_bytes()

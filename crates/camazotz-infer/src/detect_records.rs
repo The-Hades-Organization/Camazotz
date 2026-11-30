@@ -57,6 +57,8 @@ pub(crate) fn detect(messages: &[&[u8]]) -> Option<Records> {
     None
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 fn try_position(messages: &[&[u8]], offset: usize, width: usize) -> Option<Records> {
     let mut widths: BTreeMap<usize, usize> = BTreeMap::new();
     let mut counts = BTreeMap::new();
@@ -65,7 +67,7 @@ fn try_position(messages: &[&[u8]], offset: usize, width: usize) -> Option<Recor
             continue;
         };
         let rest = message.len() - (offset + width);
-        if count > 0 && rest.is_multiple_of(count) {
+        if count > 0 && rest % count == 0 {
             let record = rest / count;
             if (MIN_RECORD..=MAX_RECORD).contains(&record) {
                 *widths.entry(record).or_default() += 1;

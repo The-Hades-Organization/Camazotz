@@ -373,9 +373,11 @@ impl RecordKey {
     }
 
     /// `iv || texto cifrado` -> texto claro com o preenchimento ainda no fim.
+    // `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+    #[allow(clippy::manual_is_multiple_of)]
     fn cbc_decrypt(&self, key_len: usize, iv_and_cipher: &[u8]) -> Result<Vec<u8>, BadRecord> {
         let (iv, cipher) = iv_and_cipher.split_at_checked(AES_BLOCK).ok_or(BadRecord)?;
-        if cipher.is_empty() || !cipher.len().is_multiple_of(AES_BLOCK) {
+        if cipher.is_empty() || cipher.len() % AES_BLOCK != 0 {
             return Err(BadRecord);
         }
         let mut buffer = cipher.to_vec();

@@ -890,6 +890,8 @@ fn json_string_utf8(text: &str) -> String {
     out
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 fn json_leaf(field: &JsonField, index: usize) -> String {
     match &field.semantics {
         JsonClass::Constant { value } => return value.to_string(),
@@ -910,7 +912,7 @@ fn json_leaf(field: &JsonField, index: usize) -> String {
     let length = field.length.map_or(1, |range| range.min.max(1)).min(64);
     match field.json_type {
         JsonType::Null | JsonType::Mixed => "null".to_owned(),
-        JsonType::Bool => index.is_multiple_of(2).to_string(),
+        JsonType::Bool => (index % 2 == 0).to_string(),
         JsonType::Integer => format!("{}", (low as i64).saturating_add(index as i64)),
         JsonType::Number if low.is_finite() => format!("{:.1}", low + index as f64),
         JsonType::Number => "0.0".to_owned(),
