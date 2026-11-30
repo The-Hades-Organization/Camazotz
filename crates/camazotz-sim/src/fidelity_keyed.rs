@@ -156,9 +156,10 @@ fn remove_path(value: &mut serde_json::Value, path: &str) {
     }
 }
 
+// `is_multiple_of` exige Rust 1.90 e o MSRV do workspace é 1.88.
+#[allow(clippy::manual_is_multiple_of)]
 fn from_hex(text: &str) -> Option<Vec<u8>> {
-    text.len()
-        .is_multiple_of(2)
+    (text.len() % 2 == 0)
         .then(|| {
             (0..text.len())
                 .step_by(2)
