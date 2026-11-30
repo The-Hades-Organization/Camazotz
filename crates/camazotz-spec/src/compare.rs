@@ -900,7 +900,7 @@ fn diff_structure(
             let scope = Scope {
                 label: Some(format!("records of field at {}", old_field.offset)),
             };
-            diff_fields(old_record, new_record, &scope, |change| emit(change));
+            diff_fields(old_record, new_record, &scope, &mut emit);
         }
         _ => emit(container(
             "structure kind changed",
