@@ -55,6 +55,8 @@ enum FrameRule {
     Delimited(Delimiters),
     /// Bloco de cabeçalhos e corpo de tamanho declarado, conforme `Spec::framing` (nome do cabeçalho de tamanho na spec).
     HeaderBlock,
+    /// Byte de status e dados de 7 bits, conforme `Spec::framing`.
+    StatusByte,
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -296,7 +298,8 @@ impl Plan {
         let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
         let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
             Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
-            None => None,
+            Some(camazotz_spec::StreamFraming::InterleavedHeaderBlock { length_header, .. }) => length_header.clone(),
+            Some(camazotz_spec::StreamFraming::StatusByte(_)) | None => None,
         });
         let types: Vec<TypePlan> = spec
             .messages
@@ -323,6 +326,13 @@ impl Plan {
                     })
                 {
                     frame = FrameRule::HeaderBlock;
+                }
+                if message.direction == Direction::ClientToDevice
+                    && spec.framing.as_ref().is_some_and(|framing| {
+                        matches!(framing.to_device, Some(camazotz_spec::StreamFraming::StatusByte(_)))
+                    })
+                {
+                    frame = FrameRule::StatusByte;
                 }
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
@@ -1342,6 +1352,10 @@ impl Plan {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
             FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
+            FrameRule::StatusByte => match self.spec.framing.as_ref().and_then(|framing| framing.to_device.as_ref()) {
+                Some(StreamFraming::StatusByte(rules)) => crate::framing::status_byte_frame(buffer, rules),
+                _ => Frame::Unrecognized,
+            },
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -1374,6 +1388,8 @@ impl Plan {
     fn request_length_header(&self) -> Option<&str> {
         match self.spec.framing.as_ref()?.to_device.as_ref()? {
             StreamFraming::HeaderBlock { length_header } => length_header.as_deref(),
+            StreamFraming::InterleavedHeaderBlock { length_header, .. } => length_header.as_deref(),
+            StreamFraming::StatusByte(_) => None,
         }
     }
 

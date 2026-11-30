@@ -40,7 +40,8 @@ fn given_headers_and_sized_bodies_when_detecting_then_the_length_header_comes_fr
     assert_eq!(
         decision.framing,
         Framing::HeaderBlock(HeaderBlock {
-            length_header: Some(LENGTH_HEADER.to_vec())
+            length_header: Some(LENGTH_HEADER.to_vec()),
+            interleaved: None,
         }),
         "{decision:?}"
     );
@@ -74,11 +75,14 @@ fn given_a_stream_cut_inside_a_body_when_splitting_then_the_tail_stays_as_remain
 }
 
 #[test]
-fn given_headers_without_any_sized_body_when_detecting_then_the_header_block_is_not_chosen() {
-    // Sem corpo de tamanho declarado não há o que provar: o enquadramento por bloco só entra com evidência de corpo.
+fn given_headers_without_any_sized_body_when_detecting_then_no_length_header_is_declared() {
     let data: Vec<u8> = (0..12).flat_map(|index| request(index, "")).collect();
     let decision = detect_stream_framing(&[&data]);
-    assert!(!matches!(decision.framing, Framing::HeaderBlock(_)), "{decision:?}");
+    let bodiless = HeaderBlock {
+        length_header: None,
+        interleaved: None,
+    };
+    assert_eq!(decision.framing, Framing::HeaderBlock(bodiless), "{decision:?}");
 }
 
 #[test]
@@ -108,7 +112,7 @@ fn given_a_length_that_disagrees_with_the_bytes_when_detecting_then_the_header_i
     assert!(
         !matches!(
             &decision.framing,
-            Framing::HeaderBlock(HeaderBlock { length_header: Some(_) })
+            Framing::HeaderBlock(HeaderBlock { length_header: Some(_), .. })
         ),
         "{decision:?}"
     );

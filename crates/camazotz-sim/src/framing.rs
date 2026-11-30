@@ -1,6 +1,8 @@
 //! Enquadramento por marcadores de início e de fim, para protocolos em que o tamanho não dá a posição do fim (campo
 //! de tamanho em posição que muda com a largura do cabeçalho) ou nem existe.
 
+use camazotz_spec::{FIRST_STATUS_BYTE, StatusFraming};
+
 use crate::plan::Frame;
 
 /// Menor mensagem que ainda indica texto delimitado: binário curto (opcode e um valor) tem início e fim iguais por
@@ -79,6 +81,10 @@ const MAX_LENGTH_DIGITS: usize = 9;
 /// CRLF, linha vazia e corpo com o tamanho decimal do cabeçalho `length_header` (sem diferenciar maiúsculas). Sem esse
 /// cabeçalho na mensagem o corpo é vazio; sem nome de cabeçalho de tamanho a mensagem termina na linha vazia.
 pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> Frame {
+    // Byte alto não abre linha inicial: sem isso um fluxo binário esperaria por uma linha vazia que não vem.
+    if buffer.first().is_some_and(|byte| *byte >= FIRST_STATUS_BYTE) {
+        return Frame::Unrecognized;
+    }
     let window = &buffer[..buffer.len().min(MAX_HEAD_BYTES + HEAD_END.len())];
     let Some(end) = window.windows(HEAD_END.len()).position(|bytes| bytes == HEAD_END) else {
         return if buffer.len() > MAX_HEAD_BYTES {
@@ -103,6 +109,37 @@ pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> 
         Frame::Complete(total)
     } else {
         Frame::Incomplete
+    }
+}
+
+/// Fim da mensagem no início de `buffer` no enquadramento por byte de status.
+///
+/// O bloco vai até o status de fim; os demais status levam o número de bytes de dados da regra ou, sem regra, os dados
+/// que já chegaram. Um status novo antes do fim encerra ali a mensagem truncada.
+pub(crate) fn status_byte_frame(buffer: &[u8], framing: &StatusFraming) -> Frame {
+    let Some(&status) = buffer.first() else {
+        return Frame::Incomplete;
+    };
+    if status < FIRST_STATUS_BYTE {
+        return Frame::Unrecognized;
+    }
+    let next = buffer[1..]
+        .iter()
+        .position(|byte| *byte >= FIRST_STATUS_BYTE)
+        .map(|at| at + 1);
+    if let Some(block) = framing.block.filter(|block| block.start == status) {
+        return match next {
+            Some(at) if buffer[at] == block.end => Frame::Complete(at + 1),
+            Some(at) => Frame::Complete(at),
+            None if buffer.len() > MAX_MESSAGE_BYTES => Frame::Unrecognized,
+            None => Frame::Incomplete,
+        };
+    }
+    let available = next.unwrap_or(buffer.len());
+    match framing.data_bytes_of(status) {
+        Some(count) if available > count => Frame::Complete(count + 1),
+        Some(_) if next.is_none() => Frame::Incomplete,
+        _ => Frame::Complete(available),
     }
 }
 
@@ -188,6 +225,51 @@ mod tests {
     fn bytes_before_the_start_marker_are_not_a_frame() {
         let delimiters = Delimiters { start: 1, end: 4 };
         assert_eq!(delimiters.frame(b"zz\x01a\x04"), Frame::Unrecognized);
+    }
+
+    fn status_rules() -> StatusFraming {
+        StatusFraming {
+            block: Some(camazotz_spec::StatusBlock { start: 0xF0, end: 0xF7 }),
+            data_bytes: vec![camazotz_spec::StatusDataBytes {
+                from: 0x90,
+                to: 0x9F,
+                count: 2,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_status_with_a_rule_waits_for_its_data_bytes() {
+        let rules = status_rules();
+        assert_eq!(status_byte_frame(&[0x91, 1], &rules), Frame::Incomplete);
+        assert_eq!(status_byte_frame(&[0x91, 1, 2, 0x92], &rules), Frame::Complete(3));
+        assert_eq!(status_byte_frame(&[0x91, 1, 0x92, 3, 4], &rules), Frame::Complete(2));
+    }
+
+    #[test]
+    fn a_block_ends_at_its_end_status() {
+        let rules = status_rules();
+        assert_eq!(status_byte_frame(&[0xF0, 1, 2, 3], &rules), Frame::Incomplete);
+        assert_eq!(status_byte_frame(&[0xF0, 1, 2, 0xF7, 0x90], &rules), Frame::Complete(4));
+        assert_eq!(status_byte_frame(&[0xF0, 1, 0x90, 2, 3], &rules), Frame::Complete(2));
+    }
+
+    #[test]
+    fn a_status_without_a_rule_takes_what_arrived() {
+        let rules = status_rules();
+        assert_eq!(status_byte_frame(&[0xB0, 1, 2, 3], &rules), Frame::Complete(4));
+        assert_eq!(status_byte_frame(&[0xB0, 1, 0x90], &rules), Frame::Complete(2));
+    }
+
+    #[test]
+    fn a_data_byte_does_not_open_a_status_message() {
+        assert_eq!(status_byte_frame(&[0x10, 1], &status_rules()), Frame::Unrecognized);
+        assert_eq!(status_byte_frame(&[], &status_rules()), Frame::Incomplete);
+    }
+
+    #[test]
+    fn a_status_byte_is_not_the_start_of_a_header_block() {
+        assert_eq!(header_block_frame(&[0x90, 1, 2], None), Frame::Unrecognized);
     }
 
     const HEADERS: &[u8] = b"READ /a HTX/1.0\r\nSeq: 1\r\nBody-Length: 4\r\n\r\nabcd";
