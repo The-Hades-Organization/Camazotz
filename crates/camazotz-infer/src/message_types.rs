@@ -534,6 +534,22 @@ fn link_requests(
             continue;
         };
         let share = best_pairs.len() as f32 / total as f32;
+        // Pedidos TLV que dividem a tag externa e uma resposta só (a tag de resposta comum): sem método no pedido nem
+        // id ecoado num deslocamento fixo ou, na falta dele, a ordem da sessão. Vale pelo eco, ou pela ordem só quando
+        // toda sessão alterna um para um; o tipo do pedido sai da chave de segundo nível (`node_key`).
+        if by_request.len() > 1
+            && shares_outer_tag(&result.types, &by_request, bytes)
+            && (matches!(method, PairingMethod::Echo { .. })
+                || (matches!(method, PairingMethod::Order)
+                    && sessions
+                        .iter()
+                        .all(|session| session.requests.len() == session.responses.len())))
+        {
+            let best = *best_type;
+            result.types[response_type].responds_to =
+                Some(link_all_methods(&result.types, &by_request, best, total, confidence));
+            continue;
+        }
         // JSON por linha: o método mora no pedido e a resposta é uma só (sem método), então ela responde a um tipo de
         // pedido por método. Com o id ecoado confirmando cada par, o vínculo sai com todos esses tipos; só pela ordem
         // da fila nada prova que a resposta é de um método, e o vínculo fica de fora.
@@ -696,6 +712,40 @@ fn link_all_methods(
         )],
         also,
     }
+}
+
+/// A mensagem é um bloco TLV externo inteiro: tag construída e comprimento (curto, `0x81` ou `0x82`) que cobre o resto.
+fn is_outer_tlv_block(bytes: &[u8]) -> bool {
+    let Some((&tag, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if tag & 0x20 == 0 {
+        return false;
+    }
+    match rest {
+        [short, ..] if *short < 0x80 => usize::from(*short) + 2 == bytes.len(),
+        [0x81, len, ..] => usize::from(*len) + 3 == bytes.len(),
+        [0x82, high, low, ..] => usize::from(u16::from_be_bytes([*high, *low])) + 4 == bytes.len(),
+        _ => false,
+    }
+}
+
+/// Todos os tipos de pedido do vínculo são blocos TLV externos, começam pela mesma tag (primeiro byte) e nenhum tem
+/// chave própria de tipo.
+fn shares_outer_tag(
+    types: &[InferredType],
+    by_request: &BTreeMap<usize, Vec<(usize, usize)>>,
+    bytes: &[&[u8]],
+) -> bool {
+    let mut first: Option<u8> = None;
+    by_request.keys().all(|request| {
+        let kind = &types[*request];
+        kind.type_key.is_none()
+            && kind.messages.iter().all(|message| {
+                let data = bytes[*message];
+                is_outer_tlv_block(data) && data.first().is_some_and(|tag| *first.get_or_insert(*tag) == *tag)
+            })
+    })
 }
 
 fn best_pairs_are_by_method(request: &InferredType) -> bool {

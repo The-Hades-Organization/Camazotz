@@ -25,6 +25,7 @@ mod spec;
 mod states;
 mod structure;
 mod timing;
+mod tlv_key;
 
 pub use actions::MessageActions;
 pub use body::{
@@ -59,3 +60,4 @@ pub use structure::{
     StructureShape, TagForm, ValueLengthRange, normalized_path, parent_path, path_steps, read_leaf, walk_blocks,
 };
 pub use timing::{DurationStats, TimingModel, TypeTiming};
+pub use tlv_key::TlvTypeKey;

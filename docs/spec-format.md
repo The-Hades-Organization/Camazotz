@@ -311,6 +311,27 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 
 **Limits.** A `records` structure is replayed as recorded (the count is not rewritten), and a data link with `target: "tlv"` is read and validated but not applied by the simulator yet. A structure does not span two messages, and `emit dissector` shows the field as bytes.
 
+
+### Type keys by TLV node
+
+Several request types can share the outer tag of their structure (a get, a set and a get-next inside one common envelope) and differ only by a direct child of the outer block, at depth 2 of the tree. The optional top-level array `tlv_keys` names that child per request type:
+
+```json
+"tlv_keys": [
+  { "message": "to_device.t02", "path": "/30/a0" },
+  { "message": "to_device.t01", "path": "/30/a1" },
+  { "message": "to_device.t03", "path": "/30/a3" }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `message` | `id` of a request type with a `tlv` structure; at most one key per type. |
+| `path` | Node of the structure, always two hexadecimal tag steps (`/30/a0`), as in `structures`, without `[]`. |
+| `value` | Optional, lowercase hexadecimal: the node must be a leaf with exactly this value. Without it the key is "the node exists". |
+
+A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. A specification without `tlv_keys` loads and behaves as before.
+
 ## Data
 
 Optional `data` section: which message types read or write the device's data, and which written field shows up in which read. It is what lets the simulator reach N3 (stateful data). Omitted when `infer` finds no link.
@@ -420,6 +441,7 @@ The optional `segmentation` object on a message type records where the two field
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
+- a `tlv_keys` entry names a type that does not exist, is not a request or has no `tlv` structure, repeats a type, has a `path` that is not two hexadecimal steps or not a node of the structure, or a `value` that is not lowercase hexadecimal (or sits on a block);
 - a structure names a type or field that does not exist, two structures name the same field, a path is malformed, repeats or names a parent that is not `constructed`, `max_depth` is outside 1 to 8 or below the depth of a path, a `fixed` tag or length has a width other than 1, 2 or 4, an `echo` node names a `request_path` that is not a node of a structure of the request type, a `count_field` does not exist or is not before `field`, or a record has no field of width above 0;
 - a field has width 0 or an `offset + width` that overflows;
 - a `segmentation` has an `agreement` outside 0–1, a disputed `offset` at or beyond the end of the longest field of the type, or a `support` on an `alignment` entry or outside 0–1;
