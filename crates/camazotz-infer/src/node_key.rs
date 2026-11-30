@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use camazotz_spec::{MessageRole, Spec, SpecError, StructureShape, TlvTypeKey, walk_blocks};
+use camazotz_spec::{MessageRole, MessageType, Spec, SpecError, StructureShape, TlvTypeKey, walk_blocks};
 
 use crate::flow::Flow;
 use crate::message_types::TypeAnalysis;
