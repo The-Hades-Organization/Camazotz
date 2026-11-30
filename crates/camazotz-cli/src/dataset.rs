@@ -5,17 +5,19 @@
 //! simulador e a validação a ordem entre os dois sentidos importa (pedido, depois resposta), então cada fluxo guarda a
 //! sequência de chegada dos blocos de bytes e a mensagem herda a sequência do bloco em que começa.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read};
+use std::iter::Fuse;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use camazotz_capture::{
     Capture, CaptureError, Content, DecryptError, Decryptor, DeviceRole, Direction, Entry, LabelTracker, Message,
-    Options, RecordingReader, RecordingTransport, SessionId, Stats, Transport,
+    Options, RecordingReader, RecordingTransport, SessionId, SessionInfo, Stats, Timestamp, Transport,
 };
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
 use camazotz_sim::{RecordedMessage, Recording};
@@ -104,7 +106,10 @@ pub struct Dataset {
 /// Passo entre o leitor da captura e a coleta de fluxos: entrega texto claro no lugar do cifrado, cada pedaço com o
 /// instante do bloco que o completou. Sem decifrador, repassa as mensagens como estão.
 struct Decrypting<'a, I> {
-    inner: I,
+    /// Fundido: depois do fim ele é consultado de novo para o que o decifrador reteve.
+    inner: Fuse<I>,
+    /// Sessão e instante do último bloco de cada sessão, para o que só sai no fim.
+    last_seen: BTreeMap<u64, (Arc<SessionInfo>, Timestamp)>,
     decryptor: Option<&'a mut Decryptor>,
     pending: VecDeque<Message>,
     /// Falha do decifrador; a coleta para e quem chamou a devolve.
@@ -119,9 +124,13 @@ impl<I: Iterator<Item = Result<Message, CaptureError>>> Iterator for Decrypting<
             if let Some(message) = self.pending.pop_front() {
                 return Some(Ok(message));
             }
-            let message = match self.inner.next()? {
-                Ok(message) => message,
-                Err(err) => return Some(Err(err)),
+            let message = match self.inner.next() {
+                Some(Ok(message)) => message,
+                Some(Err(err)) => return Some(Err(err)),
+                None => {
+                    self.drain();
+                    return self.pending.pop_front().map(Ok);
+                }
             };
             let Some(decryptor) = self.decryptor.as_deref_mut() else {
                 return Some(Ok(message));
@@ -132,6 +141,7 @@ impl<I: Iterator<Item = Result<Message, CaptureError>>> Iterator for Decrypting<
                 direction,
                 content,
             } = message;
+            self.last_seen.insert(session.id.0, (session.clone(), timestamp));
             match decryptor.feed(session.id.0, direction, content) {
                 Ok(pieces) => self.pending.extend(pieces.into_iter().map(|content| Message {
                     timestamp,
@@ -143,6 +153,25 @@ impl<I: Iterator<Item = Result<Message, CaptureError>>> Iterator for Decrypting<
                     *self.failure = Some(err);
                     return None;
                 }
+            }
+        }
+    }
+}
+
+impl<I> Decrypting<'_, I> {
+    /// Fim da captura: o que o decifrador reteve entra na fila com a sessão e o instante do último bloco dela.
+    fn drain(&mut self) {
+        let Some(decryptor) = self.decryptor.as_deref_mut() else {
+            return;
+        };
+        for (id, direction, bytes) in decryptor.drain() {
+            if let Some((session, timestamp)) = self.last_seen.get(&id) {
+                self.pending.push_back(Message {
+                    timestamp: *timestamp,
+                    session: session.clone(),
+                    direction,
+                    content: Content::Data(bytes),
+                });
             }
         }
     }
@@ -202,7 +231,8 @@ impl Dataset {
         let mut arrivals = Arrivals::default();
         let mut service_port = None;
         let decrypting = Decrypting {
-            inner: messages.by_ref(),
+            inner: messages.by_ref().fuse(),
+            last_seen: BTreeMap::new(),
             decryptor: decryptor.as_mut(),
             pending: VecDeque::new(),
             failure: &mut failure,
@@ -250,6 +280,36 @@ impl Dataset {
         let mut tracker = LabelTracker::new();
         let mut flows: Vec<Flow> = Vec::new();
         let mut decryptor = profile.decryption.as_ref().map(decryption::start).transpose()?;
+        let mut append =
+            |labels: &mut Labels, session: u64, direction, pieces: Vec<Content>, at: (u64, Option<usize>)| {
+                let (timestamp_ns, action) = at;
+                for piece in pieces {
+                    // Uma gravação não tem buracos e o decifrador não os inventa: só texto entra nos fluxos.
+                    let Content::Data(payload) = piece else { continue };
+                    let flow = arrivals.flow_for(SessionId(session), direction);
+                    if flow == flows.len() {
+                        // Gravação UDP: cada registro é um datagrama e a fronteira dele se preserva (`Framing::Datagram`).
+                        flows.push(if udp {
+                            Flow::datagrams(SessionId(session), direction, &[])
+                        } else {
+                            Flow::stream(SessionId(session), direction, Vec::new())
+                        });
+                    }
+                    labels.record(flow, arrivals.offsets[flow], action);
+                    arrivals.data(flow, payload.len(), Some(timestamp_ns));
+                    let target = &mut flows[flow];
+                    let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
+                    let take = payload.len().min(room);
+                    let start = target.data.len();
+                    target.data.extend_from_slice(&payload[..take]);
+                    if udp && take > 0 {
+                        target.datagrams.push(start..target.data.len());
+                    }
+                    target.truncated |= take < payload.len();
+                }
+            };
+        // Último bloco de cada sessão: instante e ação do que o decifrador só entrega no fim.
+        let mut last_seen: BTreeMap<u64, (u64, Option<usize>)> = BTreeMap::new();
         while let Some(entry) = reader
             .next_entry()
             .map_err(|err| CliError::context(path.display(), err))?
@@ -268,37 +328,24 @@ impl Dataset {
             if label.is_some_and(|wanted| tracker.current() != Some(wanted)) {
                 continue;
             }
-            let timestamp_ns = record.timestamp_ns;
+            let at = (
+                record.timestamp_ns,
+                tracker.current().map(|name| labels.action_index(name)),
+            );
+            if decryptor.is_some() {
+                last_seen.insert(record.session, at);
+            }
             let pieces = match decryptor.as_mut() {
                 Some(decryptor) => decryptor
                     .feed(record.session, record.direction, Content::Data(record.payload))
                     .map_err(|err| CliError::failure(err.to_string()))?,
                 None => vec![Content::Data(record.payload)],
             };
-            for piece in pieces {
-                // Uma gravação não tem buracos e o decifrador não os inventa: só texto entra nos fluxos.
-                let Content::Data(payload) = piece else { continue };
-                let flow = arrivals.flow_for(SessionId(record.session), record.direction);
-                if flow == flows.len() {
-                    // Gravação UDP: cada registro é um datagrama e a fronteira dele se preserva (`Framing::Datagram`).
-                    flows.push(if udp {
-                        Flow::datagrams(SessionId(record.session), record.direction, &[])
-                    } else {
-                        Flow::stream(SessionId(record.session), record.direction, Vec::new())
-                    });
-                }
-                let action = tracker.current().map(|name| labels.action_index(name));
-                labels.record(flow, arrivals.offsets[flow], action);
-                arrivals.data(flow, payload.len(), Some(timestamp_ns));
-                let target = &mut flows[flow];
-                let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
-                let take = payload.len().min(room);
-                let start = target.data.len();
-                target.data.extend_from_slice(&payload[..take]);
-                if udp && take > 0 {
-                    target.datagrams.push(start..target.data.len());
-                }
-                target.truncated |= take < payload.len();
+            append(&mut labels, record.session, record.direction, pieces, at);
+        }
+        for (session, direction, bytes) in decryptor.as_mut().map(Decryptor::drain).unwrap_or_default() {
+            if let Some(at) = last_seen.get(&session) {
+                append(&mut labels, session, direction, vec![Content::Data(bytes)], *at);
             }
         }
         if let Some(wanted) = label

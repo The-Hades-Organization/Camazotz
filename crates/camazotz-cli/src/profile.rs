@@ -100,15 +100,13 @@ pub struct TargetArgs {
     /// One argument for the plugin, in order; repeat for several.
     #[arg(long, value_name = "ARG", requires = "decrypt_plugin", allow_hyphen_values = true)]
     pub decrypt_plugin_arg: Vec<String>,
-    /// Longest wait for one plugin answer, in milliseconds (100 to 600000).
+    /// Longest wait for one plugin answer, in milliseconds (100 to 600000, default 5000); overrides the manifest.
     #[arg(
         long,
         value_name = "MS",
-        default_value_t = DEFAULT_PLUGIN_TIMEOUT_MS,
-        requires = "decrypt_plugin",
         value_parser = clap::value_parser!(u64).range(MIN_PLUGIN_TIMEOUT_MS..=MAX_PLUGIN_TIMEOUT_MS)
     )]
-    pub decrypt_plugin_timeout_ms: u64,
+    pub decrypt_plugin_timeout_ms: Option<u64>,
 }
 
 /// De onde vêm os segredos ou a cifra que decifra a captura.
@@ -168,6 +166,14 @@ impl TargetArgs {
             }
             profile.decryption = Some(from_flags);
         }
+        if let Some(from_flag) = self.decrypt_plugin_timeout_ms {
+            let Some(DecryptionSource::Plugin { timeout, .. }) = &mut profile.decryption else {
+                return Err(CliError::usage(
+                    "--decrypt-plugin-timeout-ms needs --decrypt-plugin or `decrypt_plugin` in the manifest",
+                ));
+            };
+            *timeout = Duration::from_millis(from_flag);
+        }
         if self.filter.is_empty() {
             return Ok(profile);
         }
@@ -205,7 +211,7 @@ impl TargetArgs {
         self.decrypt_plugin.as_ref().map(|path| DecryptionSource::Plugin {
             path: path.clone(),
             args: self.decrypt_plugin_arg.clone(),
-            timeout: Duration::from_millis(self.decrypt_plugin_timeout_ms),
+            timeout: Duration::from_millis(DEFAULT_PLUGIN_TIMEOUT_MS),
         })
     }
 
@@ -246,7 +252,7 @@ fn decryption_of_channel(manifest_path: &Path, decryption: &ChannelDecryption) -
     let base = manifest_path.parent().unwrap_or_else(|| Path::new(""));
     match decryption {
         ChannelDecryption::TlsKeylog(path) => DecryptionSource::TlsKeylog(base.join(path)),
-        ChannelDecryption::Plugin { path, args } => DecryptionSource::Plugin {
+        ChannelDecryption::Plugin { path, args, timeout_ms } => DecryptionSource::Plugin {
             // Nome sem diretório e sem pasta de manifesto: `./` evita a busca no PATH.
             path: if base.as_os_str().is_empty() && path.components().count() == 1 && path.is_relative() {
                 Path::new(".").join(path)
@@ -254,7 +260,7 @@ fn decryption_of_channel(manifest_path: &Path, decryption: &ChannelDecryption) -
                 base.join(path)
             },
             args: args.clone(),
-            timeout: Duration::from_millis(DEFAULT_PLUGIN_TIMEOUT_MS),
+            timeout: Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_PLUGIN_TIMEOUT_MS)),
         },
     }
 }
@@ -301,5 +307,43 @@ mod tests {
         assert!("port=70000".parse::<FilterTerm>().is_err());
         assert!("transport=sctp".parse::<FilterTerm>().is_err());
         assert!("host=a".parse::<FilterTerm>().is_err());
+    }
+
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        target: TargetArgs,
+    }
+
+    fn plugin_timeout(test: &str, extra: &[&str]) -> Duration {
+        let dir = std::env::temp_dir().join(format!("camazotz-profile-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("manifest.toml");
+        std::fs::write(
+            &manifest,
+            "id = \"target-01\"\n[[channel]]\nname = \"bus\"\nrole = \"server\"\ntransport = \"tcp\"\nport = 7600\n\
+             expected_level = \"N1\"\ndecrypt_plugin = { path = \"plugin.py\", timeout_ms = 750 }\n",
+        )
+        .unwrap();
+        let mut args = vec!["test", "--manifest", manifest.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let cli = <Cli as clap::Parser>::try_parse_from(args).unwrap();
+        let profile = cli.target.resolve(DeviceRole::Server).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        match profile.decryption {
+            Some(DecryptionSource::Plugin { timeout, .. }) => timeout,
+            other => panic!("expected a plugin, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn given_a_timeout_in_the_manifest_when_resolving_then_it_applies() {
+        assert_eq!(plugin_timeout("manifest", &[]), Duration::from_millis(750));
+    }
+
+    #[test]
+    fn given_a_manifest_timeout_and_a_flag_when_resolving_then_the_flag_wins() {
+        let timeout = plugin_timeout("flag", &["--decrypt-plugin-timeout-ms", "900"]);
+        assert_eq!(timeout, Duration::from_millis(900));
     }
 }

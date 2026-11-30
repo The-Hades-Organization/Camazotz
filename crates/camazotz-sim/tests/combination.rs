@@ -171,6 +171,7 @@ fn spec() -> Spec {
         message: "hello-response".to_owned(),
         field: "serial".to_owned(),
         kind: SensitiveKind::Serial,
+        path: None,
     }];
     let state = |id: &str, tags| State {
         id: id.to_owned(),

@@ -12,11 +12,15 @@ use camazotz_spec::{DeviceRole, Direction, MessageRole, SemanticClass, Spec, Tra
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::timeout;
 
-use crate::diff::{DiffError, DiffReport, collect_replies, compare_peer_replies};
+use crate::diff::{DiffError, DiffReport, FieldDivergences, collect_replies, compare_peer_replies, percent};
+use crate::diff_compare::Comparer;
 use crate::diff_link::{Link, LinkError, LinkOptions, Reply};
 use crate::diff_rules::match_type;
 use crate::dynamic::place_of;
 use crate::wire::{NumberFormat, Place};
+
+/// Como o relatório chama o datagrama com que o dispositivo UDP se declara.
+const FIRST_DATAGRAM: &str = "first datagram of the device";
 
 /// Passo do id de transação quando a especificação não diz qual é.
 const DEFAULT_COUNTER_STEP: u64 = 1;
@@ -82,6 +86,8 @@ pub struct ListenedReplies {
     pub requests: Vec<Vec<u8>>,
     pub first: Vec<Reply>,
     pub second: Vec<Reply>,
+    /// Em UDP, o datagrama com que cada dispositivo se declarou (A, B); ausente em TCP.
+    pub first_datagrams: Option<(Vec<u8>, Vec<u8>)>,
     pub reference_peer: SocketAddr,
     pub candidate_peer: SocketAddr,
 }
@@ -122,8 +128,8 @@ impl ListenedPair {
             config,
         } = self;
         let (reference, candidate) = tokio::join!(accept_link(reference, &config), accept_link(candidate, &config));
-        let (reference, reference_peer) = reference.map_err(DiffError::Reference)?;
-        let (candidate, candidate_peer) = candidate.map_err(DiffError::Candidate)?;
+        let (reference, reference_peer, reference_datagram) = reference.map_err(DiffError::Reference)?;
+        let (candidate, candidate_peer, candidate_datagram) = candidate.map_err(DiffError::Candidate)?;
         let requests = renew_counters(spec, requests);
         let (first, second) = tokio::join!(
             collect_replies(reference, &requests),
@@ -133,6 +139,7 @@ impl ListenedPair {
             requests,
             first,
             second,
+            first_datagrams: reference_datagram.zip(candidate_datagram),
             reference_peer,
             candidate_peer,
         })
@@ -141,32 +148,91 @@ impl ListenedPair {
     /// Espera os dois dispositivos, envia a eles os pedidos (com ids de transação novos) e compara as respostas.
     pub async fn run(self, spec: &Spec, requests: &[Vec<u8>]) -> Result<ListenOutcome, DiffError> {
         let replies = self.collect(spec, requests).await?;
+        let mut report = compare_peer_replies(spec, &replies.requests, &replies.first, &replies.second);
+        if let Some((reference, candidate)) = &replies.first_datagrams {
+            add_first_datagrams(&mut report, spec, reference, candidate);
+        }
         Ok(ListenOutcome {
-            report: compare_peer_replies(spec, &replies.requests, &replies.first, &replies.second),
+            report,
             reference_peer: replies.reference_peer,
             candidate_peer: replies.candidate_peer,
         })
     }
 }
 
-async fn accept_link(listening: Listening, config: &ListenConfig) -> Result<(Link, SocketAddr), LinkError> {
+/// Soma ao relatório a comparação dos datagramas com que os dispositivos se declararam. Entra como uma troca a mais,
+/// antes dos pedidos: as divergências dela levam `exchange` 0 e o [`FIRST_DATAGRAM`] no detalhe, e a numeração dos
+/// pedidos não muda.
+fn add_first_datagrams(report: &mut DiffReport, spec: &Spec, reference: &[u8], candidate: &[u8]) {
+    // Nenhum pedido precede o datagrama: o tipo que o explica pode ser qualquer um que o dispositivo envia, e o
+    // comparador só casa respostas.
+    let mut unprompted = spec.clone();
+    for message in &mut unprompted.messages {
+        if message.direction == Direction::DeviceToClient {
+            message.role = MessageRole::Response;
+        }
+    }
+    let mut comparer = Comparer::new(&unprompted);
+    let mut divergences = comparer.compare(0, None, Some(reference), Some(candidate)).divergences;
+    for divergence in &mut divergences {
+        divergence.detail = Some(match divergence.detail.take() {
+            Some(detail) => format!("{FIRST_DATAGRAM}: {detail}"),
+            None => FIRST_DATAGRAM.to_string(),
+        });
+        match report
+            .by_field
+            .iter_mut()
+            .find(|entry| entry.message_type == divergence.message_type && entry.field == divergence.field)
+        {
+            Some(entry) => entry.count += 1,
+            None => report.by_field.push(FieldDivergences {
+                message_type: divergence.message_type.clone(),
+                field: divergence.field.clone(),
+                count: 1,
+            }),
+        }
+    }
+    report
+        .by_field
+        .sort_by(|a, b| (&a.message_type, &a.field).cmp(&(&b.message_type, &b.field)));
+    report.total += 1;
+    report.equivalent += usize::from(divergences.is_empty());
+    report.equivalent_percent = percent(report.equivalent, report.total);
+    report.divergences.splice(0..0, divergences);
+    for warning in comparer.into_warnings() {
+        if !report.warnings.contains(&warning) {
+            report.warnings.push(warning);
+        }
+    }
+}
+
+/// A conexão com um dispositivo, o endereço dele e, em UDP, o datagrama que o declarou.
+type Accepted = (Link, SocketAddr, Option<Vec<u8>>);
+
+async fn accept_link(listening: Listening, config: &ListenConfig) -> Result<Accepted, LinkError> {
     match listening {
         Listening::Tcp(listener) => {
             let (stream, peer) = timeout(config.accept_timeout, listener.accept())
                 .await
                 .map_err(|_| LinkError::AcceptTimeout)?
                 .map_err(LinkError::Accept)?;
-            Ok((Link::from_accepted(stream, config.options.clone())?, peer))
+            Ok((Link::from_accepted(stream, config.options.clone())?, peer, None))
         }
         Listening::Udp(socket) => {
-            // O primeiro datagrama só declara o dispositivo (o endereço de origem): não é pedido e não se compara.
+            // O primeiro datagrama declara o dispositivo (o endereço de origem). Não responde a pedido nenhum, mas é
+            // saída do dispositivo e entra na comparação.
             let mut first = vec![0u8; config.options.max_message_len];
-            let (_, peer) = timeout(config.accept_timeout, socket.recv_from(&mut first))
+            let (length, peer) = timeout(config.accept_timeout, socket.recv_from(&mut first))
                 .await
                 .map_err(|_| LinkError::AcceptTimeout)?
                 .map_err(LinkError::Accept)?;
             socket.connect(peer).await.map_err(LinkError::Accept)?;
-            Ok((Link::from_connected_udp(socket, config.options.clone()), peer))
+            first.truncate(length);
+            Ok((
+                Link::from_connected_udp(socket, config.options.clone()),
+                peer,
+                Some(first),
+            ))
         }
     }
 }

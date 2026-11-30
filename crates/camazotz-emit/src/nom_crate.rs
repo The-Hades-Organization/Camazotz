@@ -206,6 +206,23 @@ fn select_recorded(
                 if variable_width_before(layout, field.offset) {
                     return None;
                 }
+                if mark.path.is_some() {
+                    // Folha de uma estrutura: zera só o valor dela. Região que não se lê inteira não é gravada.
+                    let structure = spec.structures.iter().find(|found| {
+                        found.message == message.type_id
+                            && layout
+                                .message
+                                .fields
+                                .get(found.field)
+                                .is_some_and(|held| held.name == mark.field)
+                    })?;
+                    let region = bytes.get_mut(field.offset..)?;
+                    let leaf = mark.leaf_spans(structure, region).filter(|leaf| leaf.complete)?;
+                    for span in leaf.values {
+                        region[span].fill(filler);
+                    }
+                    continue;
+                }
                 let end = (field.offset + field.width).min(bytes.len());
                 if field.offset < end {
                     bytes[field.offset..end].fill(filler);

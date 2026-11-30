@@ -57,7 +57,7 @@ The `SSLKEYLOGFILE` format: one secret per line, `<label> <client_random hex> <s
 
 ### Decrypting a session
 
-1. Detect TLS: the first bytes of the client-to-device stream are a handshake record (`0x16 0x03 0x01..0x03`) holding a `ClientHello`. Otherwise the session is not TLS and passes through.
+1. Detect TLS: the first bytes of the client-to-device stream are a handshake record (`0x16 0x03 0x01..0x03`) holding a `ClientHello`. Otherwise the session is not TLS and passes through. A flow that ends before this can be decided is emitted as it is, as unencrypted bytes.
 2. Read the `ClientHello` (client random) and the `ServerHello` (version, chosen suite, encrypt-then-MAC) in plaintext.
 3. Look up the client random in the key log. Missing: drop the session, warning `tls: session N (<random prefix>): no key in the key log`.
 4. Derive the record keys per RFC 8446 section 7 (TLS 1.3) or RFC 5246 section 6.3 (TLS 1.2).
@@ -113,9 +113,9 @@ New flags in `TargetArgs`, so every command that reads a capture or recording ac
 | `--tls-keylog` | file | none | Decrypt TLS sessions with this key log |
 | `--decrypt-plugin` | executable | none | Decrypt with this plugin. Conflicts with `--tls-keylog` |
 | `--decrypt-plugin-arg` | string, repeatable | none | One argument for the plugin, in order |
-| `--decrypt-plugin-timeout-ms` | 100 to 600 000 | 5 000 | Longest wait for one plugin answer |
+| `--decrypt-plugin-timeout-ms` | 100 to 600 000 | 5 000 | Longest wait for one plugin answer. Overrides `timeout_ms` of the manifest |
 
-The manifest channel gains two optional keys, `tls_keylog` and `decrypt_plugin` (a table with `path` and `args`), with paths relative to the manifest file; the flags conflict with them as `--role` does today. No new exit code.
+The manifest channel gains two optional keys, `tls_keylog` and `decrypt_plugin` (a table with `path`, `args` and `timeout_ms`, from 100 to 600 000), with paths relative to the manifest file; the flags conflict with them as `--role` does today. The exception is `--decrypt-plugin-timeout-ms`, which also applies to a plugin declared in the manifest and wins over its `timeout_ms`; without a plugin from either source it is a usage error. No new exit code.
 
 ## Specification format
 

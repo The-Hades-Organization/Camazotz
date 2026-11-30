@@ -413,6 +413,7 @@ mod tests {
             message: "req".to_owned(),
             field: "c".to_owned(),
             kind: SensitiveKind::Serial,
+            path: None,
         });
         let rename = OverrideAction::Rename {
             name: "unit".to_owned(),
