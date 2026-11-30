@@ -438,3 +438,45 @@ fn given_a_change_when_serialized_then_json_uses_the_documented_keys() {
         (json!(true), json!(false))
     );
 }
+
+#[test]
+fn given_an_added_layout_type_with_the_id_of_a_matched_old_one_when_compared_then_it_keeps_its_own_key() {
+    // O novo `t1` casa com o antigo `t0` e herda a chave `layout=t0`; o novo `t0` não casa e não pode usar a mesma.
+    let old = vec![
+        layout_type("t0", vec![unknown(0, 2), unknown(2, 2)]),
+        layout_type("t1", vec![unknown(20, 4), unknown(24, 4)]),
+    ];
+    let new = vec![
+        layout_type("t0", vec![unknown(40, 1)]),
+        layout_type("t1", vec![unknown(0, 2), unknown(2, 2), unknown(4, 2)]),
+    ];
+    let changes = changes_of(old, new);
+    let added = changes
+        .iter()
+        .find(|change| change.kind == ChangeKind::TypeAdded)
+        .unwrap();
+    assert_eq!(added.type_ref.as_ref().unwrap().key, "layout=new:t0");
+    let matched = changes
+        .iter()
+        .find(|change| change.kind == ChangeKind::FieldAdded)
+        .unwrap();
+    assert_eq!(matched.type_ref.as_ref().unwrap().key, "layout=t0");
+}
+
+#[test]
+fn given_a_structure_only_in_the_new_version_when_compared_then_the_field_rule_changed() {
+    let fields = || vec![unknown(0, 4)];
+    let old = spec_of(one_request(fields()));
+    let mut new = spec_of(one_request(fields()));
+    new.structures.push(crate::structure::Structure {
+        message: "a".to_string(),
+        field: 0,
+        shape: crate::structure::StructureShape::Records {
+            count_field: None,
+            record: vec![unknown(0, 2)],
+        },
+    });
+    let changes = compare(&old, &new).unwrap().changes;
+    assert_eq!(kinds(&changes), [ChangeKind::FieldRuleChanged]);
+    assert!(changes[0].breaking);
+}

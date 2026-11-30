@@ -48,7 +48,7 @@ Ids are not stable, so types, fields and transitions are matched by content.
 |---|---|
 | Opcode | `op=0x<value>` (with `/0x<mask>` when masked) |
 | Text type key | `key=<token>` |
-| Neither | `layout=<id>` in the old version |
+| Neither | `layout=<id>` in the old version (`layout=new:<id>` for a type that exists only in the new one) |
 
 Types with an opcode or a text key match when the key is equal. Types with neither are matched within the same direction and role, in decreasing order of layout similarity (Jaccard index of their `(offset, width, class)` triples), each type at most once, when the similarity is at least 0.5. The key of a matched layout type is the old one.
 

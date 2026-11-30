@@ -17,7 +17,7 @@ use crate::message::{Direction, MessageRole, MessageType, Opcode};
 use crate::protocol::Transport;
 use crate::spec::Spec;
 use crate::states::StateMachine;
-use crate::structure::{NodeClass, Structure, StructureNode, StructureShape};
+use crate::structure::{LengthForm, NodeClass, Structure, StructureNode, StructureShape, TagForm};
 
 /// Semelhança mínima (índice de Jaccard dos trios deslocamento, largura e classe) para dois tipos sem opcode nem
 /// chave textual serem o mesmo tipo.
@@ -209,6 +209,7 @@ impl Comparison {
 
     /// A comparação espelhada tem as mesmas mudanças com `added` e `removed` trocados; esta função existe para o
     /// teste dessa simetria nomear o que troca.
+    #[cfg(test)]
     pub fn mirrored_kind(kind: ChangeKind) -> ChangeKind {
         match kind {
             ChangeKind::TypeAdded => ChangeKind::TypeRemoved,
@@ -342,8 +343,8 @@ struct Matching {
 
 impl Matching {
     fn build(old: &Spec, new: &Spec) -> Self {
-        let mut old_refs: Vec<TypeRef> = old.messages.iter().map(own_ref).collect();
-        let mut new_refs: Vec<TypeRef> = new.messages.iter().map(own_ref).collect();
+        let old_refs: Vec<TypeRef> = old.messages.iter().map(|ty| own_ref(ty, Side::Old)).collect();
+        let mut new_refs: Vec<TypeRef> = new.messages.iter().map(|ty| own_ref(ty, Side::New)).collect();
         let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
         for (old_index, old_type) in old.messages.iter().enumerate() {
             for (new_index, new_type) in new.messages.iter().enumerate() {
@@ -379,10 +380,8 @@ impl Matching {
         for (old_index, new_index) in &pairs {
             new_refs[*new_index] = old_refs[*old_index].clone();
         }
-        // Dois tipos de um lado com a mesma chave que ficaram sem par seguem com a chave própria.
         let removed = (0..old.messages.len()).filter(|index| !old_taken[*index]).collect();
         let added = (0..new.messages.len()).filter(|index| !new_taken[*index]).collect();
-        old_refs.shrink_to_fit();
         Self {
             pairs,
             removed,
@@ -422,11 +421,15 @@ fn has_identity(ty: &MessageType) -> bool {
 }
 
 /// A chave própria de um tipo, antes de casar.
-fn own_ref(ty: &MessageType) -> TypeRef {
+fn own_ref(ty: &MessageType, side: Side) -> TypeRef {
     let key = match (&ty.opcode, &ty.type_key) {
         (Some(opcode), _) => opcode_key(opcode),
         (None, Some(type_key)) => format!("key={}", type_key.value),
-        (None, None) => format!("layout={}", ty.id),
+        // Um tipo só da versão nova tem chave própria: o id vem da inferência e pode coincidir com o de outro tipo antigo.
+        (None, None) => match side {
+            Side::Old => format!("layout={}", ty.id),
+            Side::New => format!("layout=new:{}", ty.id),
+        },
     };
     TypeRef {
         direction: ty.direction,
@@ -523,23 +526,65 @@ impl TypeContext<'_> {
         });
     }
 
+    /// Uma estrutura ou um corpo que só existe de um lado de um campo que casou: regra do campo mudou.
+    fn presence_change(&self, old_field: &Field, new_field: &Field, what: &str, in_old: bool, in_new: bool) -> Change {
+        let shown = |present: bool, offset: usize| -> Value {
+            if present {
+                json!({ "offset": offset, what: true })
+            } else {
+                Value::Null
+            }
+        };
+        Change {
+            kind: ChangeKind::FieldRuleChanged,
+            type_ref: Some(self.type_ref.clone()),
+            old: shown(in_old, old_field.offset),
+            new: shown(in_new, new_field.offset),
+            breaking: true,
+            uncertain: false,
+            place: format!("field at {}", old_field.offset),
+            what: format!(
+                "{what} {} -> {}",
+                if in_old { "present" } else { "absent" },
+                if in_new { "present" } else { "absent" }
+            ),
+            order: (old_field.offset, String::new()),
+        }
+    }
+
     /// Estruturas aninhadas e corpo JSON dos campos que casaram (`old_index` e `new_index` são posições de campo).
     fn nested(&self, old_index: usize, new_index: usize, changes: &mut Vec<Change>) {
         let old_field = &self.old_type.fields[old_index];
         let new_field = &self.new_type.fields[new_index];
         let old_structure = find_structure(&self.old_spec.structures, &self.old_type.id, old_index);
         let new_structure = find_structure(&self.new_spec.structures, &self.new_type.id, new_index);
-        if let (Some(old_structure), Some(new_structure)) = (old_structure, new_structure) {
-            diff_structure(old_structure, new_structure, old_field, new_field, &mut |change| {
-                changes.push(change.in_type(self.type_ref));
-            });
+        match (old_structure, new_structure) {
+            (Some(old_structure), Some(new_structure)) => {
+                diff_structure(old_structure, new_structure, old_field, new_field, &mut |change| {
+                    changes.push(change.in_type(self.type_ref));
+                });
+            }
+            (None, None) => {}
+            (old_side, new_side) => changes.push(self.presence_change(
+                old_field,
+                new_field,
+                "structure",
+                old_side.is_some(),
+                new_side.is_some(),
+            )),
         }
         let old_body = find_body(&self.old_spec.bodies, &self.old_type.id, old_index);
         let new_body = find_body(&self.new_spec.bodies, &self.new_type.id, new_index);
-        if let (Some(old_body), Some(new_body)) = (old_body, new_body) {
-            diff_body(old_body, new_body, old_field, new_field, &mut |change| {
-                changes.push(change.in_type(self.type_ref));
-            });
+        match (old_body, new_body) {
+            (Some(old_body), Some(new_body)) => {
+                diff_body(old_body, new_body, old_field, new_field, &mut |change| {
+                    changes.push(change.in_type(self.type_ref));
+                });
+            }
+            (None, None) => {}
+            (old_side, new_side) => {
+                changes.push(self.presence_change(old_field, new_field, "body", old_side.is_some(), new_side.is_some()))
+            }
         }
     }
 }
@@ -733,7 +778,7 @@ fn diff_field_pair(old: &Field, new: &Field, scope: &Scope, emit: &mut impl FnMu
         return;
     }
     diff_values(old, new, uncertain, &make, emit);
-    if old.rule != new.rule && rule_differs(old, new) {
+    if old.rule != new.rule {
         emit(make(
             ChangeKind::FieldRuleChanged,
             true,
@@ -743,13 +788,6 @@ fn diff_field_pair(old: &Field, new: &Field, scope: &Scope, emit: &mut impl FnMu
             json!({ "offset": new.offset, "rule": rule_json(new.rule.as_ref(), &new.semantics) }),
         ));
     }
-}
-
-/// A parte da regra que o contador do tipo `Counter` e as outras classes carregam além da classe: a regra é o que o
-/// simulador recalcula, então qualquer diferença nela conta. Para as classes sem regra, a codificação do texto é a
-/// regra.
-fn rule_differs(old: &Field, new: &Field) -> bool {
-    old.rule != new.rule
 }
 
 fn rule_json(rule: Option<&FieldRule>, class: &SemanticClass) -> Value {
@@ -887,7 +925,7 @@ fn diff_structure(
             },
         ) => {
             if old_tag != new_tag || old_length != new_length {
-                let describe = |tag: &crate::structure::TagForm, length: &crate::structure::LengthForm| json!({ "tag": tag, "length": length });
+                let describe = |tag: &TagForm, length: &LengthForm| json!({ "tag": tag, "length": length });
                 emit(container(
                     "structure tag or length form changed",
                     describe(old_tag, old_length),
