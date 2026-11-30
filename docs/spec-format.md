@@ -54,6 +54,19 @@ The specification is one JSON file, the single source of every Camazotz output (
 | `transport` | `tcp`, `udp` | |
 | `device_role` | `server`, `client` | `server`: the client connects to the device. `client`: the device dials out |
 | `port` | integer, optional | Server-side port, when known |
+| `decryption` | object, optional | Written by `infer` when a decryption step produced the dataset; see below |
+
+### Decryption
+
+`protocol.decryption` records that the specification describes the plaintext of an encrypted protocol. Absent: the traffic was read as captured. `schema_version` stays 1 and older specifications load unchanged.
+
+| Key | Values |
+|---|---|
+| `method` | `tls` or `plugin` |
+| `versions` | `tls` only: the TLS versions seen in the decrypted sessions, `["1.2", "1.3"]` |
+| `name` | `plugin` only: the name the plugin gave in its first answer (`[a-z0-9-]`, 1 to 32 characters) |
+
+No key, secret or plugin path is written. `simulate` serves plaintext and prints a note at startup saying so; `emit report` adds a `Decryption` row to the overview. See [v0.3.0/decrypt.md](v0.3.0/decrypt.md).
 
 ## Message type
 

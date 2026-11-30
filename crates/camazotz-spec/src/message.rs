@@ -61,7 +61,10 @@ impl TypeKey {
             return false;
         }
         // O token acaba no primeiro terminador de linha, como na detecção: `LIST\n` vale `LIST`.
-        let end = found.iter().position(|byte| matches!(byte, b'\r' | b'\n')).unwrap_or(found.len());
+        let end = found
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .unwrap_or(found.len());
         &found[..end] == self.value.as_bytes()
     }
 }
@@ -293,7 +296,11 @@ mod type_key_tests {
 
     #[test]
     fn a_token_ended_by_a_line_terminator_matches_its_value() {
-        let separator_key = TypeKey { separator: b' ', index: 0, value: "LIST".to_owned() };
+        let separator_key = TypeKey {
+            separator: b' ',
+            index: 0,
+            value: "LIST".to_owned(),
+        };
 
         assert!(separator_key.matches(b"LIST\n"));
         assert!(separator_key.matches(b"LIST\r\n"));

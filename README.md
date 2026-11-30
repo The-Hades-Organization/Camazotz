@@ -119,9 +119,12 @@ camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
+# Traffic encrypted with a key you hold: TLS from a key log (SSLKEYLOGFILE), or any cipher through a plugin
+camazotz infer capture.pcap --tls-keylog keys.log -o spec.json
+camazotz infer capture.pcap --decrypt-plugin ./cipher.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=k -o spec.json
 ```
 
-`--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+`--tls-keylog` and `--decrypt-plugin` (with `--decrypt-plugin-arg`, repeatable, and `--decrypt-plugin-timeout-ms`) work on every command that reads a capture or recording; they conflict with each other, and a manifest channel can carry them as `tls_keylog` and `decrypt_plugin`. The plugin protocol is in [docs/v0.3.0/decrypt.md](docs/v0.3.0/decrypt.md#cipher-plugins). `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
 
 Exit codes: `0` success; `1` failure (unreadable or invalid input, network, output file); `2` invalid usage; `3` the command ran but the result did not pass (an `accept` session that did not complete, or a result below `--min-percent`); `4` nothing to do: `fidelity` measured nothing (no exchange or level applied), or `infer` found no request type in a capture with messages on both sides (the specification is still written).
 

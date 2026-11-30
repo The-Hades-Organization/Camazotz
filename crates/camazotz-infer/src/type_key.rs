@@ -85,7 +85,10 @@ const LINE_TERMINATORS: [u8; 2] = [b'\r', b'\n'];
 /// terminador de linha, para que um comando sem argumento tenha o mesmo valor que os demais.
 pub(crate) fn key_value(message: &[u8], field: KeyField) -> Option<&str> {
     let found = token(message, field)?;
-    let end = found.iter().position(|b| LINE_TERMINATORS.contains(b)).unwrap_or(found.len());
+    let end = found
+        .iter()
+        .position(|b| LINE_TERMINATORS.contains(b))
+        .unwrap_or(found.len());
     let found = &found[..end];
     let readable = !found.is_empty() && found.len() <= MAX_VALUE_LEN && found.iter().all(|b| (0x21..=0x7e).contains(b));
     if readable {
@@ -255,7 +258,10 @@ mod tests {
 
     #[test]
     fn given_a_command_without_argument_when_reading_the_key_then_the_line_terminator_is_not_part_of_it() {
-        let field = KeyField { separator: b' ', index: 0 };
+        let field = KeyField {
+            separator: b' ',
+            index: 0,
+        };
 
         assert_eq!(key_value(b"LIST\n", field), Some("LIST"));
         assert_eq!(key_value(b"LIST\r\n", field), Some("LIST"));
