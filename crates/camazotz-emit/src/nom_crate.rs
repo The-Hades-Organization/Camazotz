@@ -682,6 +682,8 @@ impl Generator<'_> {
                     parsed.code,
                     "    let (next, bytes) = nom::bytes::complete::take::<_, _, ParseErr<'_>>({width})(input)?;\n    let v_{name} = support::utf8(bytes, input)?;\n    let input = next;"
                 );
+                // Campo `variants` costuma ser delimitado: as constantes dos valores saem igual ao caso de largura fixa.
+                self.variants(layout, step);
                 "&'a str".to_owned()
             }
             Kind::Delimited(byte) => {
