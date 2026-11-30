@@ -6,6 +6,10 @@
 
 mod crypto;
 mod handshake;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod vectors;
 
 use std::collections::{BTreeMap, BTreeSet};
 
