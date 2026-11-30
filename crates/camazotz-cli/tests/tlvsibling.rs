@@ -183,7 +183,7 @@ fn given_requests_with_a_new_id_of_another_width_when_simulating_then_every_resp
     for (n, (request, response)) in pairs.iter().enumerate() {
         // Largura sempre diferente da gravada; o primeiro byte fica abaixo de 0x80.
         let width = (recorded_id_width(request) + n % 3) % 4 + 1;
-        let id = u32::try_from(n).expect("few requests") % 0x80 | 0x7a << (8 * (width - 1));
+        let id = (u32::try_from(n).expect("few requests") % 0x80) | (0x7a << (8 * (width - 1)));
         let id = &id.to_be_bytes()[4 - width..];
         let (request, expected) = (with_id(request, id), with_id(response, id));
         // O processo ainda abre o socket: só o primeiro pedido se repete até haver resposta.
