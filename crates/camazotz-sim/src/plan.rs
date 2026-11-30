@@ -1024,6 +1024,14 @@ impl Plan {
         !self.echoed_request_fields(request_id).is_empty() || self.echoes_request_node(request_id)
     }
 
+    /// A resposta gravada do tipo devolve, em um bloco TLV, o id que `request` mandou.
+    pub(crate) fn echoes_request_block(&self, response_kind: usize, request: &[u8], response: &[u8]) -> bool {
+        self.types[response_kind]
+            .tlv
+            .as_ref()
+            .is_some_and(|plan| plan.echoes_request(request, response) == Some(true))
+    }
+
     /// Alguma resposta ao pedido copia um nó da estrutura dele.
     fn echoes_request_node(&self, request_id: &str) -> bool {
         self.spec

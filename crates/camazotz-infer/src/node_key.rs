@@ -112,28 +112,39 @@ pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Re
 }
 
 /// A resposta comum a vários tipos de pedido não tem opcode (a tag externa abre toda mensagem e a de segundo nível não
-/// está num deslocamento fixo): o nó de segundo nível, o único dela, é o que a reconhece.
+/// está num deslocamento fixo): o nó de segundo nível, o único dela, é o que a reconhece. Outra resposta com o mesmo nó
+/// seria capturada pela chave, então nesse caso ninguém a recebe.
 fn shared_response_keys(spec: &Spec) -> Vec<TlvTypeKey> {
-    spec.messages
+    let second_level = |id: &str| -> Vec<&str> {
+        let structure = spec.structures.iter().find(|structure| structure.message == id);
+        let Some(StructureShape::Tlv { nodes, .. }) = structure.map(|structure| &structure.shape) else {
+            return Vec::new();
+        };
+        nodes
+            .iter()
+            .filter(|node| node.constructed && node.path.matches('/').count() == 2)
+            .map(|node| node.path.as_str())
+            .collect()
+    };
+    let responses: Vec<(&MessageType, Vec<&str>)> = spec
+        .messages
         .iter()
-        .filter(|message| {
-            message.role == MessageRole::Response && !message.responds_to_also.is_empty() && message.opcode.is_none()
-        })
-        .filter_map(|message| {
-            let structure = spec
-                .structures
-                .iter()
-                .find(|structure| structure.message == message.id)?;
-            let StructureShape::Tlv { nodes, .. } = &structure.shape else {
+        .filter(|message| message.role == MessageRole::Response)
+        .map(|message| (message, second_level(&message.id)))
+        .collect();
+    responses
+        .iter()
+        .filter(|(message, _)| !message.responds_to_also.is_empty() && message.opcode.is_none())
+        .filter_map(|(message, paths)| {
+            let [path] = paths.as_slice() else {
                 return None;
             };
-            let mut second = nodes
+            let exclusive = responses
                 .iter()
-                .filter(|node| node.constructed && node.path.matches('/').count() == 2);
-            let path = second.next()?.path.clone();
-            second.next().is_none().then(|| TlvTypeKey {
+                .all(|(other, found)| other.id == message.id || !found.contains(path));
+            exclusive.then(|| TlvTypeKey {
                 message: message.id.clone(),
-                path,
+                path: (*path).to_owned(),
                 value: None,
             })
         })
