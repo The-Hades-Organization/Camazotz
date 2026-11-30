@@ -89,7 +89,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
             CaptureRole::Client => DeviceRole::Client,
         },
         port: profile.port.or(dataset.service_port),
-        decryption: None,
+        decryption: dataset.decryption.clone(),
     };
     let options = match args.states_k {
         Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,

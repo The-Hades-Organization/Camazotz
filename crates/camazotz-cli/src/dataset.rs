@@ -5,7 +5,7 @@
 //! simulador e a validação a ordem entre os dois sentidos importa (pedido, depois resposta), então cada fluxo guarda a
 //! sequência de chegada dos blocos de bytes e a mensagem herda a sequência do bloco em que começa.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::net::SocketAddr;
@@ -14,13 +14,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use camazotz_capture::{
-    Capture, Content, DeviceRole, Direction, Entry, LabelTracker, Options, RecordingReader, RecordingTransport,
-    SessionId, Stats, Transport,
+    Capture, CaptureError, Content, DecryptError, Decryptor, DeviceRole, Direction, Entry, LabelTracker, Message,
+    Options, RecordingReader, RecordingTransport, SessionId, Stats, Transport,
 };
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
 use camazotz_sim::{RecordedMessage, Recording};
-use camazotz_spec::{Direction as SpecDirection, MessageActions};
+use camazotz_spec::{Decryption, Direction as SpecDirection, MessageActions};
 
+use crate::decryption;
 use crate::error::CliError;
 use crate::profile::Profile;
 
@@ -96,6 +97,55 @@ pub struct Dataset {
     pub timeline_sessions: Vec<u64>,
     /// Ações marcadas com `camazotz mark`; vazio fora de gravações do `relay`.
     pub labels: Labels,
+    /// Presente quando a leitura passou por um passo de decifração que produziu texto claro.
+    pub decryption: Option<Decryption>,
+}
+
+/// Passo entre o leitor da captura e a coleta de fluxos: entrega texto claro no lugar do cifrado, cada pedaço com o
+/// instante do bloco que o completou. Sem decifrador, repassa as mensagens como estão.
+struct Decrypting<'a, I> {
+    inner: I,
+    decryptor: Option<&'a mut Decryptor>,
+    pending: VecDeque<Message>,
+    /// Falha do decifrador; a coleta para e quem chamou a devolve.
+    failure: &'a mut Option<DecryptError>,
+}
+
+impl<I: Iterator<Item = Result<Message, CaptureError>>> Iterator for Decrypting<'_, I> {
+    type Item = Result<Message, CaptureError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(message) = self.pending.pop_front() {
+                return Some(Ok(message));
+            }
+            let message = match self.inner.next()? {
+                Ok(message) => message,
+                Err(err) => return Some(Err(err)),
+            };
+            let Some(decryptor) = self.decryptor.as_deref_mut() else {
+                return Some(Ok(message));
+            };
+            let Message {
+                timestamp,
+                session,
+                direction,
+                content,
+            } = message;
+            match decryptor.feed(session.id.0, direction, content) {
+                Ok(pieces) => self.pending.extend(pieces.into_iter().map(|content| Message {
+                    timestamp,
+                    session: session.clone(),
+                    direction,
+                    content,
+                })),
+                Err(err) => {
+                    *self.failure = Some(err);
+                    return None;
+                }
+            }
+        }
+    }
 }
 
 pub fn spec_direction(direction: Direction) -> SpecDirection {
@@ -115,7 +165,7 @@ impl Dataset {
     pub fn load_labelled(path: &Path, profile: &Profile, label: Option<&str>) -> Result<Self, CliError> {
         let head = read_head(path)?;
         if head.starts_with(RELAY_MAGIC) {
-            return Self::from_relay_recording(path, label);
+            return Self::from_relay_recording(path, profile, label);
         }
         if label.is_some() {
             return Err(CliError::usage(format!(
@@ -140,10 +190,18 @@ impl Dataset {
         let mut messages = capture
             .messages(options)
             .map_err(|err| CliError::context(path.display(), err))?;
+        let mut decryptor = profile.decryption.as_ref().map(decryption::start).transpose()?;
+        let mut failure = None;
         let mut arrivals = Arrivals::default();
         let mut service_port = None;
-        let flows = Flow::collect(
-            messages.by_ref().inspect(|item| {
+        let decrypting = Decrypting {
+            inner: messages.by_ref(),
+            decryptor: decryptor.as_mut(),
+            pending: VecDeque::new(),
+            failure: &mut failure,
+        };
+        let collected = Flow::collect(
+            decrypting.inspect(|item| {
                 let Ok(message) = item else { return };
                 let flow = arrivals.flow_for(message.session.id, message.direction);
                 match &message.content {
@@ -154,13 +212,27 @@ impl Dataset {
                     .get_or_insert_with(|| server_port(profile.role, message.session.device, message.session.peer));
             }),
             DEFAULT_MAX_FLOW_BYTES,
-        )
-        .map_err(|err| CliError::context(path.display(), err))?;
+        );
+        if let Some(err) = failure {
+            return Err(CliError::failure(err.to_string()));
+        }
+        let flows = collected.map_err(|err| CliError::context(path.display(), err))?;
         let stats = *messages.stats();
-        Self::assemble(path, flows, &arrivals, profile.role, Some(stats), service_port)
+        let decrypted = Self::conclude_decryption(profile, decryptor)?;
+        let mut dataset = Self::assemble(path, flows, &arrivals, profile.role, Some(stats), service_port)?;
+        dataset.decryption = decrypted;
+        Ok(dataset)
     }
 
-    fn from_relay_recording(path: &Path, label: Option<&str>) -> Result<Self, CliError> {
+    /// Fecha o passo de decifração, quando houve, e devolve o registro para a especificação.
+    fn conclude_decryption(profile: &Profile, decryptor: Option<Decryptor>) -> Result<Option<Decryption>, CliError> {
+        match (profile.decryption.as_ref(), decryptor) {
+            (Some(source), Some(decryptor)) => decryption::conclude(source, decryptor),
+            _ => Ok(None),
+        }
+    }
+
+    fn from_relay_recording(path: &Path, profile: &Profile, label: Option<&str>) -> Result<Self, CliError> {
         let file = File::open(path).map_err(|err| CliError::context(path.display(), err))?;
         let mut reader =
             RecordingReader::new(BufReader::new(file)).map_err(|err| CliError::context(path.display(), err))?;
@@ -170,6 +242,7 @@ impl Dataset {
         let mut labels = Labels::default();
         let mut tracker = LabelTracker::new();
         let mut flows: Vec<Flow> = Vec::new();
+        let mut decryptor = profile.decryption.as_ref().map(decryption::start).transpose()?;
         while let Some(entry) = reader
             .next_entry()
             .map_err(|err| CliError::context(path.display(), err))?
@@ -188,27 +261,38 @@ impl Dataset {
             if label.is_some_and(|wanted| tracker.current() != Some(wanted)) {
                 continue;
             }
-            let flow = arrivals.flow_for(SessionId(record.session), record.direction);
-            if flow == flows.len() {
-                // Gravação UDP: cada registro é um datagrama e a fronteira dele se preserva (`Framing::Datagram`).
-                flows.push(if udp {
-                    Flow::datagrams(SessionId(record.session), record.direction, &[])
-                } else {
-                    Flow::stream(SessionId(record.session), record.direction, Vec::new())
-                });
+            let timestamp_ns = record.timestamp_ns;
+            let pieces = match decryptor.as_mut() {
+                Some(decryptor) => decryptor
+                    .feed(record.session, record.direction, Content::Data(record.payload))
+                    .map_err(|err| CliError::failure(err.to_string()))?,
+                None => vec![Content::Data(record.payload)],
+            };
+            for piece in pieces {
+                // Uma gravação não tem buracos e o decifrador não os inventa: só texto entra nos fluxos.
+                let Content::Data(payload) = piece else { continue };
+                let flow = arrivals.flow_for(SessionId(record.session), record.direction);
+                if flow == flows.len() {
+                    // Gravação UDP: cada registro é um datagrama e a fronteira dele se preserva (`Framing::Datagram`).
+                    flows.push(if udp {
+                        Flow::datagrams(SessionId(record.session), record.direction, &[])
+                    } else {
+                        Flow::stream(SessionId(record.session), record.direction, Vec::new())
+                    });
+                }
+                let action = tracker.current().map(|name| labels.action_index(name));
+                labels.record(flow, arrivals.offsets[flow], action);
+                arrivals.data(flow, payload.len(), Some(timestamp_ns));
+                let target = &mut flows[flow];
+                let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
+                let take = payload.len().min(room);
+                let start = target.data.len();
+                target.data.extend_from_slice(&payload[..take]);
+                if udp && take > 0 {
+                    target.datagrams.push(start..target.data.len());
+                }
+                target.truncated |= take < payload.len();
             }
-            let action = tracker.current().map(|name| labels.action_index(name));
-            labels.record(flow, arrivals.offsets[flow], action);
-            arrivals.data(flow, record.payload.len(), Some(record.timestamp_ns));
-            let target = &mut flows[flow];
-            let room = DEFAULT_MAX_FLOW_BYTES.saturating_sub(target.data.len());
-            let take = record.payload.len().min(room);
-            let start = target.data.len();
-            target.data.extend_from_slice(&record.payload[..take]);
-            if udp && take > 0 {
-                target.datagrams.push(start..target.data.len());
-            }
-            target.truncated |= take < record.payload.len();
         }
         if let Some(wanted) = label
             && flows.is_empty()
@@ -223,8 +307,10 @@ impl Dataset {
                 path.display()
             )));
         }
+        let decrypted = Self::conclude_decryption(profile, decryptor)?;
         let mut dataset = Self::assemble(path, flows, &arrivals, role, None, None)?;
         dataset.labels = labels;
+        dataset.decryption = decrypted;
         Ok(dataset)
     }
 
@@ -252,6 +338,7 @@ impl Dataset {
             timeline_times_ns: Vec::new(),
             timeline_sessions: Vec::new(),
             labels: Labels::default(),
+            decryption: None,
         })
     }
 
@@ -289,6 +376,7 @@ impl Dataset {
             timeline_times_ns,
             timeline_sessions,
             labels: Labels::default(),
+            decryption: None,
         })
     }
 
