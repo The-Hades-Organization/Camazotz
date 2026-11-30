@@ -1188,7 +1188,8 @@ fn edges(machine: &StateMachine, matching: &Matching, side: Side) -> BTreeSet<Ed
         found.insert((None, next));
     }
     for transition in &machine.transitions {
-        let Some(previous) = reference(&transition.message_type).filter(|type_ref| type_ref.role == MessageRole::Request)
+        let Some(previous) =
+            reference(&transition.message_type).filter(|type_ref| type_ref.role == MessageRole::Request)
         else {
             continue;
         };

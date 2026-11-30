@@ -68,10 +68,21 @@ fn changes(document: &Value) -> &Vec<Value> {
 }
 
 /// Identidade de uma mudança: tipo da mudança, tipo da mensagem, deslocamento ou aresta, e se quebra.
-type ChangeKey = (String, Option<String>, Option<u64>, Option<String>, Option<String>, bool);
+type ChangeKey = (
+    String,
+    Option<String>,
+    Option<u64>,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 
 fn key_of(change: &Value) -> ChangeKey {
-    let side = if change["old"].is_null() { &change["new"] } else { &change["old"] };
+    let side = if change["old"].is_null() {
+        &change["new"]
+    } else {
+        &change["old"]
+    };
     let text = |value: &Value| value.as_str().map(str::to_owned);
     let is_edge = side.get("previous").is_some();
     (
@@ -118,7 +129,10 @@ fn assert_matches_truth(document: &Value) {
     let reported = keys(document, true);
     let truth = truth_keys();
     let missing: Vec<_> = truth.difference(&reported).collect();
-    assert!(missing.is_empty(), "changes in truth.json that compare did not report: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "changes in truth.json that compare did not report: {missing:?}"
+    );
     let extra: Vec<_> = reported.difference(&truth).collect();
     assert!(extra.is_empty(), "changes not in truth.json: {extra:?}");
 }
@@ -236,25 +250,76 @@ fn connection(packet: &Packet) -> (u16, u16) {
     )
 }
 
-#[test]
-fn two_captures_of_one_version_have_no_breaking_change() {
-    let dir = workdir("same-version");
-    let (header, packets) = read_packets(&corpus().join("textrpc-keyed/capture.pcap"));
+/// Conexões na ordem em que aparecem na captura.
+fn sessions_in_order(packets: &[Packet]) -> Vec<(u16, u16)> {
     let mut order = Vec::new();
-    for packet in &packets {
+    for packet in packets {
         if !order.contains(&connection(packet)) {
             order.push(connection(packet));
         }
     }
-    assert!(order.len() >= 2, "the corpus has several sessions");
-    let session = |wanted: (u16, u16)| -> Vec<&Packet> { packets.iter().filter(|p| connection(p) == wanted).collect() };
+    order
+}
+
+#[test]
+fn two_halves_of_twover_one_version_have_no_breaking_change() {
+    let dir = workdir("same-version");
+    let (header, packets) = read_packets(&twover("v1"));
+    let order = sessions_in_order(&packets);
+    assert!(
+        order.len() >= 8,
+        "twover has two groups of sessions with the same structure"
+    );
+    // Cada metade leva várias sessões inteiras: o infer acha as chaves reais e a amostra de cada campo é parecida.
+    let first_sessions: Vec<(u16, u16)> = order[..order.len() / 2].to_vec();
+    let second_sessions: Vec<(u16, u16)> = order[order.len() / 2..].to_vec();
+    let half = |wanted: &[(u16, u16)]| -> Vec<&Packet> {
+        packets
+            .iter()
+            .filter(|packet| wanted.contains(&connection(packet)))
+            .collect()
+    };
     let first = dir.join("first.pcap");
-    let last = dir.join("last.pcap");
-    write_packets(&first, &header, &session(order[0]));
-    write_packets(&last, &header, &session(order[order.len() - 1]));
-    let (code, document) = compare_json(&first, &last, &["--fail-on-change", "breaking"]);
+    let second = dir.join("second.pcap");
+    write_packets(&first, &header, &half(&first_sessions));
+    write_packets(&second, &header, &half(&second_sessions));
+    let (code, document) = compare_json(&first, &second, &["--fail-on-change", "breaking"]);
     assert_eq!(code, 0, "unexpected breaking changes: {:#}", document["changes"]);
     assert_eq!(document["summary"]["breaking"], 0);
+}
+
+#[test]
+fn two_halves_of_a_keyed_text_capture_keep_the_same_types() {
+    let dir = workdir("same-version-keyed");
+    let (header, packets) = read_packets(&corpus().join("textrpc-keyed/capture.pcap"));
+    // O corpus tem duas sessões: cada uma é cortada ao meio, e cada captura leva uma metade de cada. Uma sessão sozinha
+    // faria o infer escolher como chave um token com endereço:porta.
+    let mut first_half: Vec<&Packet> = Vec::new();
+    let mut second_half: Vec<&Packet> = Vec::new();
+    for session in sessions_in_order(&packets) {
+        let own: Vec<&Packet> = packets.iter().filter(|packet| connection(packet) == session).collect();
+        let (head, tail) = own.split_at(own.len() / 2);
+        first_half.extend_from_slice(head);
+        second_half.extend_from_slice(tail);
+    }
+    let first = dir.join("first.pcap");
+    let second = dir.join("second.pcap");
+    write_packets(&first, &header, &first_half);
+    write_packets(&second, &header, &second_half);
+    let (_, document) = compare_json(&first, &second, &[]);
+    // Amostra pequena pode mudar a classe inferida de um campo; o que não pode mudar é o conjunto de tipos.
+    let type_changes: Vec<&Value> = document["changes"]
+        .as_array()
+        .expect("changes is a list")
+        .iter()
+        .filter(|change| {
+            matches!(change["change"].as_str(), Some("type_added" | "type_removed")) && change["breaking"] == true
+        })
+        .collect();
+    assert!(
+        type_changes.is_empty(),
+        "types appeared or disappeared: {type_changes:#?}"
+    );
 }
 
 #[test]
@@ -279,7 +344,10 @@ fn a_malformed_json_file_exits_one_and_is_not_read_as_a_capture() {
     let output = camazotz(&["compare", "--old", as_str(&broken), "--new", as_str(&twover("v1"))]);
     assert_eq!(exit_code(&output), 1);
     let message = stderr(&output);
-    assert!(message.contains(&format!("{}: not a specification: ", as_str(&broken))), "{message}");
+    assert!(
+        message.contains(&format!("{}: not a specification: ", as_str(&broken))),
+        "{message}"
+    );
 }
 
 #[test]
