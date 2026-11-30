@@ -542,6 +542,7 @@ mod tests {
             answered_opcodes: Vec::new(),
             fidelity: None,
             initiative: None,
+            segmentation: None,
             fields: vec![field("head", 0, 1), field("body", 1, 0)],
         }
     }

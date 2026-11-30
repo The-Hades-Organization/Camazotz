@@ -39,6 +39,7 @@ fn spec() -> Spec {
         type_key: None,
         fidelity: None,
         initiative: None,
+        segmentation: None,
         fields: vec![Field {
             name: "body".to_owned(),
             offset: 0,
