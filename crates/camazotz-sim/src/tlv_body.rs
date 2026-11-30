@@ -5,6 +5,8 @@
 //!
 //! A estrutura ocupa do início do campo `Structure::field` até o fim da mensagem. Só `echo` e `counter` são
 //! regenerados; as demais classes saem como gravadas. Tabelas de registros (`records`) são repetidas como gravadas.
+//! A exceção é o bloco construído que a resposta gravada copiou inteiro do pedido gravado: ele passa a levar o do
+//! pedido atual, porque a especificação não descreve cópia de bloco e a troca gravada é a prova dela.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -153,11 +155,21 @@ impl TlvPlan {
         })
     }
 
-    /// Reescreve as folhas dinâmicas de `recorded`. Erro quando a gravada deixa de fechar como a estrutura, o eco não
-    /// acha o valor no pedido ou um comprimento fixo não comporta o valor novo.
-    pub(crate) fn apply(&self, recorded: &[u8], request: Option<&[u8]>, emitted: u64) -> Result<Patched, RuleError> {
+    /// Reescreve as folhas dinâmicas de `recorded` e os blocos que ela copiou de `recorded_request`, o pedido gravado
+    /// que ela respondeu. Erro quando a gravada deixa de fechar como a estrutura, o eco não acha o valor no pedido ou
+    /// um comprimento fixo não comporta o valor novo.
+    pub(crate) fn apply(
+        &self,
+        recorded: &[u8],
+        request: Option<&[u8]>,
+        recorded_request: Option<&[u8]>,
+        emitted: u64,
+    ) -> Result<Patched, RuleError> {
         let region = recorded.get(self.offset..).ok_or(RuleError)?;
-        let blocks = parse(region, self.shape, &self.constructed)?;
+        let mut blocks = parse(region, self.shape, &self.constructed)?;
+        if let Some((before, now)) = recorded_request.zip(request) {
+            self.copy_request_blocks(&mut blocks, before, now)?;
+        }
         let asked = self.request_values(request)?;
         let mut out = recorded[..self.offset].to_vec();
         self.write(&blocks, &asked, emitted, &mut out)?;
@@ -170,8 +182,56 @@ impl TlvPlan {
         })
     }
 
-    /// Se `response` devolve, em toda folha de eco de nó, o valor que `request` mandou; `None` quando o tipo não ecoa
-    /// nó ou alguma das mensagens não fecha. Diz de que pedido gravado é uma resposta que chegou fora de ordem.
+    /// Troca o conteúdo de cada bloco de `blocks` igual a um bloco construído de `before` pelo do mesmo bloco de
+    /// `now`. O bloco trocado vira folha: o que há dentro dele já é o do pedido atual.
+    fn copy_request_blocks(&self, blocks: &mut [Block], before: &[u8], now: &[u8]) -> Result<(), RuleError> {
+        let Some(side) = &self.request else {
+            return Ok(());
+        };
+        let contents = |bytes: &[u8]| -> Result<Vec<(String, Vec<u8>)>, RuleError> {
+            let blocks = parse(
+                bytes.get(side.offset..).ok_or(RuleError)?,
+                side.shape,
+                &side.constructed,
+            )?;
+            let mut found = Vec::new();
+            collect_blocks(side.shape, &blocks, "", &mut found)?;
+            Ok(found)
+        };
+        substitute(self.shape, blocks, "", &contents(before)?, &contents(now)?)
+    }
+
+    /// Os caminhos, no pedido, dos blocos que `response` copiou inteiros de `request`.
+    pub(crate) fn copied_blocks(&self, request: &[u8], response: &[u8]) -> Vec<String> {
+        let Some(side) = &self.request else {
+            return Vec::new();
+        };
+        let contents = |bytes: &[u8], offset: usize, shape: Shape, constructed: &HashSet<String>| {
+            let blocks = parse(bytes.get(offset..)?, shape, constructed).ok()?;
+            let mut found = Vec::new();
+            collect_blocks(shape, &blocks, "", &mut found).ok()?;
+            Some(found)
+        };
+        let asked = contents(request, side.offset, side.shape, &side.constructed);
+        let answered = contents(response, self.offset, self.shape, &self.constructed);
+        let Some((asked, answered)) = asked.zip(answered) else {
+            return Vec::new();
+        };
+        asked
+            .into_iter()
+            .filter(|(path, value)| {
+                !value.is_empty()
+                    && answered
+                        .iter()
+                        .any(|(candidate, copy)| copy == value && same_place(candidate, path))
+            })
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// Se `response` devolve, em toda folha de eco de nó que ela traz, o valor que `request` mandou (uma folha opcional
+    /// ausente não reprova, mas ao menos uma precisa estar); `None` quando o tipo não ecoa nó ou alguma das mensagens
+    /// não fecha. Diz de que pedido gravado é uma resposta que chegou fora de ordem.
     pub(crate) fn echoes_request(&self, request: &[u8], response: &[u8]) -> Option<bool> {
         let asked = self.request_values(Some(request)).ok()?;
         let region = response.get(self.offset..)?;
@@ -181,13 +241,13 @@ impl TlvPlan {
             Dynamic::EchoNode(pattern) => Some((path, pattern)),
             Dynamic::EchoField(_) | Dynamic::Counter { .. } => None,
         });
-        let (path, pattern) = echoes.next()?;
-        let same = |path: &String, pattern: &String| {
-            asked
-                .node(pattern)
-                .is_some_and(|value| answered.get(path) == Some(value))
-        };
-        Some(same(path, pattern) && echoes.all(|(path, pattern)| same(path, pattern)))
+        let first = echoes.next()?;
+        let mut present = std::iter::once(first)
+            .chain(echoes)
+            .filter_map(|(path, pattern)| Some((answered.get(path)?, pattern)))
+            .peekable();
+        let any = present.peek().is_some();
+        Some(any && present.all(|(value, pattern)| asked.node(pattern) == Some(value)))
     }
 
     /// `bytes` com as folhas dinâmicas vazias (o prefixo antes da estrutura fica como está); `None` quando a região
@@ -234,6 +294,65 @@ impl TlvPlan {
                 .transpose()
         })
     }
+}
+
+/// O conteúdo de um bloco construído como foi gravado.
+fn content_of(shape: Shape, children: &[Block], path: &str) -> Result<Vec<u8>, RuleError> {
+    let mut out = Vec::new();
+    encode(shape, children, path, &mut out, &mut |_, _| Ok(None))?;
+    Ok(out)
+}
+
+/// (caminho, conteúdo) de todo bloco construído, em ordem do documento.
+fn collect_blocks(
+    shape: Shape,
+    blocks: &[Block],
+    parent: &str,
+    found: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), RuleError> {
+    for block in blocks {
+        if let Body::Constructed(children) = &block.body {
+            let path = format!("{parent}/{}", hex(&block.tag));
+            found.push((path.clone(), content_of(shape, children, &path)?));
+            collect_blocks(shape, children, &path, found)?;
+        }
+    }
+    Ok(())
+}
+
+/// Se os dois caminhos nomeiam o mesmo bloco sob operações diferentes: mesma profundidade, raiz e tag final. A raiz
+/// sozinha é a mensagem inteira e não conta.
+fn same_place(response: &str, request: &str) -> bool {
+    let (response, request): (Vec<&str>, Vec<&str>) = (response.split('/').collect(), request.split('/').collect());
+    // O primeiro pedaço é o vazio antes da barra.
+    response.len() > 2
+        && response.len() == request.len()
+        && response[1] == request[1]
+        && response.last() == request.last()
+}
+
+fn substitute(
+    shape: Shape,
+    blocks: &mut [Block],
+    parent: &str,
+    before: &[(String, Vec<u8>)],
+    now: &[(String, Vec<u8>)],
+) -> Result<(), RuleError> {
+    for block in blocks {
+        let path = format!("{parent}/{}", hex(&block.tag));
+        let Body::Constructed(children) = &mut block.body else {
+            continue;
+        };
+        let content = content_of(shape, children, &path)?;
+        let source = before
+            .iter()
+            .find(|(asked, value)| !content.is_empty() && *value == content && same_place(&path, asked));
+        match source.and_then(|(asked, _)| now.iter().find(|(candidate, _)| candidate == asked)) {
+            Some((_, value)) => block.body = Body::Leaf(value.clone()),
+            None => substitute(shape, children, &path, before, now)?,
+        }
+    }
+    Ok(())
 }
 
 /// De onde copiar um eco. Com vários tipos de pedido, todos precisam começar a estrutura no mesmo lugar e do mesmo
@@ -367,9 +486,10 @@ impl RequestKey {
         self.offset
     }
 
-    /// A estrutura do pedido com as folhas ecoadas vazias; `None` quando ela não fecha.
-    pub(crate) fn neutral(&self, request: &[u8]) -> Option<Vec<u8>> {
-        let blocks = parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?;
+    /// A estrutura do pedido com as folhas ecoadas e os blocos de `blank` vazios; `None` quando ela não fecha.
+    pub(crate) fn neutral(&self, request: &[u8], blank: &[String]) -> Option<Vec<u8>> {
+        let mut blocks = parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?;
+        empty_blocks(&mut blocks, "", blank);
         let mut out = Vec::new();
         encode(self.shape, &blocks, "", &mut out, &mut |path, _| {
             Ok(self
@@ -380,6 +500,20 @@ impl RequestKey {
         })
         .ok()?;
         Some(out)
+    }
+}
+
+/// Esvazia os blocos construídos cujo caminho está em `paths`.
+fn empty_blocks(blocks: &mut [Block], parent: &str, paths: &[String]) {
+    for block in blocks {
+        let path = format!("{parent}/{}", hex(&block.tag));
+        if let Body::Constructed(children) = &mut block.body {
+            if paths.contains(&path) {
+                block.body = Body::Leaf(Vec::new());
+            } else {
+                empty_blocks(children, &path, paths);
+            }
+        }
     }
 }
 
@@ -528,7 +662,13 @@ fn parse_level(
             if depth >= MAX_DEPTH {
                 return None;
             }
-            Body::Constructed(parse_level(value, shape, constructed, &path, depth + 1, budget)?)
+            // Um valor que a inferência tomou por construído (um identificador que fecha como TLV em parte das
+            // amostras) segue como folha quando não fecha, em vez de reprovar a mensagem toda.
+            match parse_level(value, shape, constructed, &path, depth + 1, budget) {
+                Some(children) => Body::Constructed(children),
+                None if *budget > 0 => Body::Leaf(value.to_vec()),
+                None => return None,
+            }
         } else {
             Body::Leaf(value.to_vec())
         };
@@ -667,7 +807,7 @@ mod tests {
     #[test]
     fn given_the_same_id_when_applying_then_the_recorded_bytes_come_back() {
         let recorded = wire(&[7], b"abc");
-        let patched = plan().apply(&recorded, Some(&request(&[7])), 0).unwrap();
+        let patched = plan().apply(&recorded, Some(&request(&[7])), None, 0).unwrap();
         assert_eq!(patched.bytes, recorded);
         assert_eq!(patched.delta, 0);
     }
@@ -675,7 +815,7 @@ mod tests {
     #[test]
     fn given_an_id_that_grows_when_applying_then_the_enclosing_length_follows() {
         let recorded = wire(&[7], b"abc");
-        let patched = plan().apply(&recorded, Some(&request(&[1, 2, 3])), 0).unwrap();
+        let patched = plan().apply(&recorded, Some(&request(&[1, 2, 3])), None, 0).unwrap();
         assert_eq!(patched.bytes, wire(&[1, 2, 3], b"abc"));
         assert_eq!(patched.delta, 2);
         assert_eq!(patched.boundary, recorded.len());
@@ -685,16 +825,16 @@ mod tests {
     fn given_an_id_that_crosses_127_when_applying_then_the_length_goes_to_the_long_form_and_back() {
         let long = vec![9u8; 130];
         let recorded = wire(&[7], b"abc");
-        let grown = plan().apply(&recorded, Some(&request(&long)), 0).unwrap();
+        let grown = plan().apply(&recorded, Some(&request(&long)), None, 0).unwrap();
         // O bloco interno passa de 127 bytes e ganha a forma longa 0x81.
         assert_eq!(grown.bytes[1..4], [0x30, 0x81, 0x8a]);
-        let back = plan().apply(&grown.bytes, Some(&request(&[7])), 0).unwrap();
+        let back = plan().apply(&grown.bytes, Some(&request(&[7])), None, 0).unwrap();
         assert_eq!(back.bytes, recorded);
     }
 
     #[test]
     fn given_no_request_when_the_leaf_echoes_then_the_plan_fails() {
-        assert_eq!(plan().apply(&wire(&[7], b"abc"), None, 0).unwrap_err(), RuleError);
+        assert_eq!(plan().apply(&wire(&[7], b"abc"), None, None, 0).unwrap_err(), RuleError);
     }
 
     #[test]
@@ -720,14 +860,14 @@ mod tests {
         );
         let recorded = vec![0x01, 0x30, 0x03, 0x02, 0x01, 0x05];
         let plan = TlvPlan::build(&counted, &response, &[&recorded], &[]).unwrap();
-        let patched = plan.apply(&recorded, None, 3).unwrap();
+        let patched = plan.apply(&recorded, None, None, 3).unwrap();
         assert_eq!(patched.bytes, vec![0x01, 0x30, 0x03, 0x02, 0x01, 0x08]);
     }
 
     #[test]
     fn given_a_repeated_parent_when_applying_then_only_the_first_occurrence_is_replaced() {
         let recorded = [0x01, 0x30, 0x03, 0x02, 0x01, 0x07, 0x30, 0x03, 0x02, 0x01, 0x08];
-        let patched = plan().apply(&recorded, Some(&request(&[9])), 0).unwrap();
+        let patched = plan().apply(&recorded, Some(&request(&[9])), None, 0).unwrap();
         assert_eq!(
             patched.bytes,
             [0x01, 0x30, 0x03, 0x02, 0x01, 0x09, 0x30, 0x03, 0x02, 0x01, 0x08]
@@ -783,10 +923,90 @@ mod tests {
     fn given_a_shared_response_when_applying_then_the_id_of_either_request_type_is_copied() {
         for tag in [0xa0, 0xa1] {
             let patched = shared_plan()
-                .apply(&operation(0xa2, 7), Some(&operation(tag, 9)), 0)
+                .apply(&operation(0xa2, 7), Some(&operation(tag, 9)), None, 0)
                 .unwrap();
             assert_eq!(patched.bytes, operation(0xa2, 9));
         }
+    }
+
+    #[test]
+    fn given_a_response_that_copied_a_request_block_when_applying_then_it_copies_the_current_one() {
+        let ids = |operation: u8, id: u8, values: &[u8]| {
+            let mut inner = vec![0x02, 0x01, id, 0x30, u8::try_from(values.len()).unwrap()];
+            inner.extend_from_slice(values);
+            let mut body = vec![operation, u8::try_from(inner.len()).unwrap()];
+            body.extend_from_slice(&inner);
+            let mut out = vec![0x01, 0x30, u8::try_from(body.len()).unwrap()];
+            out.extend_from_slice(&body);
+            out
+        };
+        let nodes = |operation: &str| {
+            vec![
+                node("/30", true, None),
+                node(&format!("/30/{operation}"), true, None),
+                node(&format!("/30/{operation}/30"), true, None),
+            ]
+        };
+        let mut answered = nodes("a2");
+        answered.push(node(
+            "/30/a2/02",
+            false,
+            Some(NodeClass::Echo {
+                request_path: Some("/30/a3/02".to_owned()),
+                request_field: None,
+            }),
+        ));
+        let set = message("set", MessageRole::Request, None);
+        let response = message("resp", MessageRole::Response, Some("set"));
+        let plan = TlvPlan::build(
+            &structure("resp", answered),
+            &response,
+            &[],
+            &[(&set, &structure("set", nodes("a3")))],
+        )
+        .unwrap();
+        let (before, recorded) = (ids(0xa3, 7, &[0x04, 0x01, b'a']), ids(0xa2, 7, &[0x04, 0x01, b'a']));
+        let now = ids(0xa3, 9, &[0x04, 0x02, b'b', b'c']);
+        let patched = plan.apply(&recorded, Some(&now), Some(&before), 0).unwrap();
+        assert_eq!(patched.bytes, ids(0xa2, 9, &[0x04, 0x02, b'b', b'c']));
+        assert_eq!(plan.copied_blocks(&before, &recorded), vec!["/30/a3/30".to_owned()]);
+        // Resposta com outro conteúdo não é cópia: fica o gravado.
+        let other = ids(0xa2, 7, &[0x04, 0x01, b'z']);
+        let patched = plan.apply(&other, Some(&now), Some(&before), 0).unwrap();
+        assert_eq!(patched.bytes, ids(0xa2, 9, &[0x04, 0x01, b'z']));
+    }
+
+    #[test]
+    fn given_a_constructed_value_that_does_not_close_when_parsing_then_it_stays_a_leaf() {
+        let constructed = HashSet::from(["/30".to_owned(), "/30/06".to_owned()]);
+        let blocks = parse(&[0x30, 0x04, 0x06, 0x02, 0x2b, 0x7f], SHAPE, &constructed).unwrap();
+        let Body::Constructed(children) = &blocks[0].body else {
+            panic!("constructed");
+        };
+        assert!(matches!(&children[0].body, Body::Leaf(value) if value == &[0x2b, 0x7f]));
+    }
+
+    #[test]
+    fn given_an_optional_echo_leaf_absent_from_the_response_when_checking_the_echo_then_the_id_decides() {
+        let echo = |path: &str| {
+            node(
+                path,
+                false,
+                Some(NodeClass::Echo {
+                    request_path: Some(path.to_owned()),
+                    request_field: None,
+                }),
+            )
+        };
+        let asked = structure("req", vec![node("/30", true, None), node("/30/02", false, None)]);
+        let answered = structure("resp", vec![node("/30", true, None), echo("/30/02"), echo("/30/04")]);
+        let request = message("req", MessageRole::Request, None);
+        let response = message("resp", MessageRole::Response, Some("req"));
+        let plan = TlvPlan::build(&answered, &response, &[], &[(&request, &asked)]).unwrap();
+        let id_only = |id: u8| [0x01, 0x30, 0x03, 0x02, 0x01, id];
+        assert_eq!(plan.echoes_request(&id_only(7), &id_only(7)), Some(true));
+        assert_eq!(plan.echoes_request(&id_only(8), &id_only(7)), Some(false));
+        assert_eq!(plan.echoes_request(&id_only(7), &[0x01, 0x30, 0x00]), Some(false));
     }
 
     #[test]

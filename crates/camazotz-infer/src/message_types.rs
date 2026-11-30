@@ -22,7 +22,8 @@ use crate::type_key::{self, KeyField};
 /// Parcela mínima das respostas de um tipo ligadas ao mesmo tipo de pedido para registrar a ligação.
 const MIN_LINK_SHARE: f32 = 0.5;
 /// Parte mínima dos pares de uma resposta que um tipo de pedido precisa ter para entrar no vínculo dos pedidos TLV que
-/// dividem a tag externa: abaixo disso são pares espúrios, não um método.
+/// dividem a tag externa quando só a ordem os liga: abaixo disso são pares espúrios, não um método. Com id ecoado cada
+/// par está provado e o piso não vale (a escrita é poucos por cento de cada tipo de resposta).
 const MIN_TLV_LINK_SHARE: f32 = 0.1;
 
 /// Mínimo de respostas para tratar o par de tags comum como um tipo compartilhado.
@@ -595,7 +596,7 @@ fn link_requests(
         // toda sessão alterna um para um; o tipo do pedido sai da chave de segundo nível (`node_key`).
         let tlv_link: BTreeMap<usize, Vec<(usize, usize)>> = by_request
             .iter()
-            .filter(|(_, pairs)| pairs.len() as f32 >= MIN_TLV_LINK_SHARE * total as f32)
+            .filter(|(_, pairs)| is_echo(method) || pairs.len() as f32 >= MIN_TLV_LINK_SHARE * total as f32)
             .map(|(kind, pairs)| (*kind, pairs.clone()))
             .collect();
         if tlv_link.len() > 1
