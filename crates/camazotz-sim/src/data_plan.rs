@@ -57,6 +57,8 @@ impl DataPlan {
                 target: match &reference.target {
                     DataTarget::Json { path } => Target::Json(path.clone()),
                     DataTarget::Field { index } => Target::Field(*index),
+                    // Ligação com nó de estrutura TLV: o plano de dados ainda não a aplica; a ligação é descartada.
+                    DataTarget::Tlv { .. } => return None,
                 },
             })
         };
@@ -203,6 +205,7 @@ fn key_of(read: &camazotz_spec::DataRef) -> String {
     match &read.target {
         DataTarget::Json { path } => format!("{} {path}", read.message),
         DataTarget::Field { index } => format!("{} field {index}", read.message),
+        DataTarget::Tlv { path } => format!("{} node {path}", read.message),
     }
 }
 

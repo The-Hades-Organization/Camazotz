@@ -6,8 +6,9 @@ use std::ops::Range;
 
 use camazotz_spec::{
     BoundaryProposer, Direction, DisputedBoundary, Endianness, FallbackReason, FidelityLevel, Field, JsonClass,
-    JsonField, MessageRole, MessageType, Opcode, SegmentationMethod, SelectorSource, SemanticClass, SensitiveKind,
-    Spec, StringEncoding, Transport,
+    JsonField, LengthForm, MessageRole, MessageType, NodeClass, Opcode, SegmentationMethod, SelectorSource,
+    SemanticClass, SensitiveKind, Spec, StringEncoding, StructureNode, StructureShape, TagForm, Transport, path_steps,
+    read_leaf,
 };
 
 /// Campo com confiança abaixo deste valor entra nos avisos.
@@ -160,6 +161,7 @@ fn write_message(out: &mut String, spec: &Spec, message: &MessageType, context: 
     out.push('\n');
     write_field_table(out, message, spec);
     write_json_body(out, spec, message);
+    write_structures(out, spec, message, context);
     write_selectors(out, spec, message);
     write_segmentation(out, spec, message, context);
     if has_sensitive_field(spec, message) {
@@ -257,6 +259,148 @@ fn write_json_body(out: &mut String, spec: &Spec, message: &MessageType) {
         );
     }
     out.push('\n');
+}
+
+/// As estruturas aninhadas do tipo: a árvore de blocos indentada por nível (caminho, classe, faixa de comprimento,
+/// exemplo) ou o formato do registro de uma tabela. O exemplo é mascarado quando o campo da estrutura é sensível.
+fn write_structures(out: &mut String, spec: &Spec, message: &MessageType, context: &ReportContext) {
+    for structure in spec
+        .structures
+        .iter()
+        .filter(|structure| structure.message == message.id)
+    {
+        let Some(field) = message.fields.get(structure.field) else {
+            continue;
+        };
+        match &structure.shape {
+            StructureShape::Tlv { tag, length, nodes, .. } => {
+                let _ = writeln!(out, "### Nested blocks in field {}\n", code(&field.name));
+                let masked = is_sensitive(spec, message, field);
+                out.push_str("```text\n");
+                for node in nodes {
+                    let depth = path_steps(&node.path).map_or(1, |steps| steps.len());
+                    let class = if node.constructed {
+                        "block".to_string()
+                    } else {
+                        node.class
+                            .as_ref()
+                            .map_or_else(|| "unknown".to_string(), node_class_text)
+                    };
+                    let range = node
+                        .length_range
+                        .map_or_else(String::new, |range| format!(", length {} to {}", range.min, range.max));
+                    let example = match (node.constructed, masked) {
+                        (true, _) => String::new(),
+                        (false, Some(kind)) => format!(", example masked ({})", sensitive_text(kind)),
+                        (false, None) => node_example(node, field.offset, *tag, *length, context)
+                            .map_or_else(String::new, |example| format!(", example {example}")),
+                    };
+                    let _ = writeln!(out, "{}{}: {class}{range}{example}", "  ".repeat(depth - 1), node.path);
+                }
+                out.push_str("```\n\n");
+            }
+            StructureShape::Records { count_field, record } => {
+                let _ = writeln!(out, "### Records in field {}\n", code(&field.name));
+                if let Some(count) = count_field.and_then(|count| message.fields.get(count)) {
+                    let _ = writeln!(out, "Counted by field {}.\n", code(&count.name));
+                }
+                out.push_str("| Field | Offset | Width | Class | Confidence |\n|---|---|---|---|---|\n");
+                for item in record {
+                    let _ = writeln!(
+                        out,
+                        "| {} | {} | {} | {} | {:.2} |",
+                        code(&item.name),
+                        item.offset,
+                        item.width,
+                        cell(&class_text(&item.semantics)),
+                        item.confidence.get()
+                    );
+                }
+                out.push('\n');
+            }
+        }
+    }
+}
+
+fn sensitive_text(kind: SensitiveKind) -> String {
+    format!("{kind:?}").to_lowercase()
+}
+
+fn node_class_text(class: &NodeClass) -> String {
+    match class {
+        NodeClass::Constant { value } => format!("constant {}", hex_plain(value)),
+        NodeClass::Enumeration { values } => {
+            let list: Vec<String> = values.iter().map(|value| hex_plain(value)).collect();
+            format!("enumeration {{{}}}", list.join(", "))
+        }
+        NodeClass::Counter => "counter".to_string(),
+        NodeClass::Echo {
+            request_path: Some(path),
+            ..
+        } => format!("echo of {path}"),
+        NodeClass::Echo {
+            request_field: Some(index),
+            ..
+        } => format!("echo of field {index}"),
+        NodeClass::Echo { .. } => "echo".to_string(),
+        NodeClass::Identifier { .. } => "identifier (base 128)".to_string(),
+        NodeClass::String { encoding } => match encoding {
+            StringEncoding::Ascii => "string (ascii)".to_string(),
+            StringEncoding::Utf8 => "string (utf8)".to_string(),
+        },
+        NodeClass::Volatile => "volatile".to_string(),
+        NodeClass::Unknown => "unknown".to_string(),
+    }
+}
+
+fn hex_plain(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// O valor de uma folha na primeira mensagem que a evidência do nó cita: hexadecimal, ou números separados por ponto
+/// quando o nó é um identificador em base 128.
+fn node_example(
+    node: &StructureNode,
+    offset: usize,
+    tag: TagForm,
+    length: LengthForm,
+    context: &ReportContext,
+) -> Option<String> {
+    let bytes = node
+        .evidence
+        .iter()
+        .find_map(|index| context.messages.get(*index))
+        .map(|message| message.as_slice())?;
+    let value = read_leaf(tag, length, bytes.get(offset..)?, &node.path)?;
+    if matches!(node.class, Some(NodeClass::Identifier { .. })) {
+        return Some(dotted_identifier(&value));
+    }
+    Some(hex_preview(&value))
+}
+
+/// Os grupos de 7 bits de um identificador em base 128, como números separados por ponto; o primeiro byte do tipo
+/// OID carrega dois números.
+fn dotted_identifier(value: &[u8]) -> String {
+    let mut numbers: Vec<u64> = Vec::new();
+    let mut current = 0u64;
+    for byte in value {
+        current = (current << 7) | u64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            numbers.push(current);
+            current = 0;
+        }
+    }
+    if let Some(first) = numbers.first().copied() {
+        let (head, tail) = if first < 40 {
+            (0, first)
+        } else if first < 80 {
+            (1, first - 40)
+        } else {
+            (2, first - 80)
+        };
+        numbers.splice(0..1, [head, tail]);
+    }
+    numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
 }
 
 /// Os campos cujo valor decide a resposta do tipo; some quando a spec não tem seletores para ele.

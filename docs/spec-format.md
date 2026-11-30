@@ -256,6 +256,61 @@ A text or hybrid message may carry a JSON body: the field holds an object or a l
 
 **Simulator.** For `timestamp`, `counter` and `echo` paths the simulator rewrites only the span of the value in the recorded body: the current time in the recorded format and unit (epoch seconds with the recorded decimals, milliseconds, ISO 8601 with the recorded separator, fraction and `Z` or `+00:00`, `dd/mm/yyyy`, `hh:mm:ss`), the counter advanced by its step per emitted message, and the request value copied verbatim. Key order, spacing and space padding of strings stay as recorded, and the size field of the message is recomputed on the new body by the existing size rule. Other classes (`constant`, `enumeration`, `list_length`, `volatile`) come out as recorded. A body whose dynamic path no longer has the type of its class falls back to replay with `plan_did_not_reproduce`.
 
+## Nested structures
+
+A message made of tag-length-value blocks (blocks inside blocks) or of a count-prefixed table of fixed-width records would otherwise be one variable field of class `unknown`. The optional top-level array `structures` describes it, like `bodies` does for JSON: a structure names the type (`message`) and the field that holds it (`field`, an index in the type's `fields`), starts at that field's offset and ends at the end of the field. A specification without `structures` loads and behaves as before.
+
+```json
+"structures": [
+  {
+    "message": "from_device.t01",
+    "field": 3,
+    "kind": "tlv",
+    "tag": { "form": "fixed", "width": 1 },
+    "length": { "form": "short_long" },
+    "max_depth": 4,
+    "nodes": [
+      { "path": "/30", "constructed": true, "occurs": "one" },
+      { "path": "/30/a2", "constructed": true, "occurs": "one" },
+      { "path": "/30/a2/02", "class": "echo", "request_path": "/30/a0/02", "confidence": 0.95, "evidence": [1, 5] },
+      { "path": "/30/a2/30/30[]/06", "class": "identifier", "encoding": "base128", "confidence": 0.9 }
+    ]
+  },
+  {
+    "message": "from_device.op_0xa1",
+    "field": 3,
+    "kind": "records",
+    "count_field": 2,
+    "record": [
+      { "name": "row", "offset": 0, "width": 2, "endianness": "big", "class": "counter", "confidence": 0.9 },
+      { "name": "value", "offset": 2, "width": 4, "endianness": "big", "class": "unknown", "confidence": 0.7 }
+    ]
+  }
+]
+```
+
+| Key | Meaning |
+|---|---|
+| `message`, `field` | Type `id` and index of the field that holds the structure. |
+| `kind` | `tlv` or `records`. |
+| `tag` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness` when wider than 1) or `base128` (a byte with the high bit set continues the tag). |
+| `length` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness`) or `short_long` (a byte below `0x80` is the length; `0x80 + n`, n from 1 to 4, says the length follows in n big-endian bytes). The indefinite form is not read. |
+| `max_depth` | `tlv` only. Deepest nesting seen, 1 to 8; a reader refuses to walk deeper. |
+| `nodes[].path` | Stable identifier of a node: `/` and the tag in lowercase hex, one step per level. `[]` after a step means the tag repeats at that level (not on the last step). Never renamed once published. |
+| `nodes[].constructed` | The value is itself a block sequence. |
+| `nodes[].occurs` | `one`, `optional` or `many`. |
+| `nodes[].class` | For leaves: `constant` (`value`), `enumeration` (`values`), `counter`, `echo` (`request_path`, a node of a structure of the paired request type, or `request_field`), `identifier` (`encoding`: `base128`), `string` (`encoding`), `volatile` or `unknown`. |
+| `nodes[].length_range` | Smallest and largest value length seen. |
+| `count_field` | `records` only, optional: index in the type's `fields` of the field that holds the number of records, which must come before `field`. Absent: the records fill the field. |
+| `record` | `records` only: the fields of one record, with the keys of a message field and offsets from the record start. |
+| `confidence`, `evidence` | As in a message field. |
+
+**Inference.** `infer` tries each tag and length form on the region of every message (at least 3 messages, 95% of them consumed exactly), descends into a value that parses as blocks in every message where its tag appears (down to depth 8, at most 4096 nodes per message; past that the type stays flat), keeps the encoding that leaves the fewest leaf bytes unexplained (a tie goes to the deeper tree, then to `short_long`) and classifies each leaf by path with the field detectors. A structure is kept only with at least 2 recurring leaves when nested (4 when flat) and only when the specification still validates with it. The message type of a single-block message comes from the first byte and the tag of the first inner block that varies, not from the length byte. A table whose size is `count * k` with a constant record width `k` (2 to 64) becomes a `records` structure. Types with no nesting keep the specification they had.
+
+**Simulator.** The field is rebuilt from its tree: the recorded bytes are parsed, the dynamic leaves are written, and every length is re-encoded from the bottom up, in the form it had (a length that crosses 127 moves to the long form and back); a `fixed` length that no longer fits fails the response. Only `echo` and `counter` leaves are rewritten, and only the first occurrence of a path among siblings with the same tag: the echo copies the value, of any width, of `request_path` from the request being answered. A request is matched without its echoed leaves, so an id of a width never recorded still finds its type. A tree that does not parse or a plan that does not reproduce the recorded responses falls back to replay with `plan_did_not_reproduce`.
+
+**Limits.** A `records` structure is replayed as recorded (the count is not rewritten), and a data link with `target: "tlv"` is read and validated but not applied by the simulator yet. A structure does not span two messages, and `emit dissector` shows the field as bytes.
+
 ## Data
 
 Optional `data` section: which message types read or write the device's data, and which written field shows up in which read. It is what lets the simulator reach N3 (stateful data). Omitted when `infer` finds no link.
@@ -276,7 +331,7 @@ Optional `data` section: which message types read or write the device's data, an
 |---|---|
 | `access[].message`, `kind` | A message `id` and `write` (a request whose fields change what a later read returns) or `read` (a request or response that shows stored values). |
 | `access[].confidence`, `evidence` | Confidence 0–1 and the capture message indices behind the classification. |
-| `links[].write`, `links[].read` | The two ends of a link: a message `id` plus `target`: `json` with a `path` (see [JSON bodies](#json-bodies)) or `field` with the `index` of the field in the type's `fields`. |
+| `links[].write`, `links[].read` | The two ends of a link: a message `id` plus `target`: `json` with a `path` (see [JSON bodies](#json-bodies)), `tlv` with a `path` (see [Nested structures](#nested-structures)) or `field` with the `index` of the field in the type's `fields`. |
 | `links[].confidence`, `evidence` | As in `access`; the evidence is the write and the later read that shows its value. |
 
 **Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `camazotz state show|reset --state-dir DIR` prints or clears the files.
@@ -365,6 +420,7 @@ The optional `segmentation` object on a message type records where the two field
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
+- a structure names a type or field that does not exist, two structures name the same field, a path is malformed, repeats or names a parent that is not `constructed`, `max_depth` is outside 1 to 8 or below the depth of a path, a `fixed` tag or length has a width other than 1, 2 or 4, an `echo` node names a `request_path` that is not a node of a structure of the request type, a `count_field` does not exist or is not before `field`, or a record has no field of width above 0;
 - a field has width 0 or an `offset + width` that overflows;
 - a `segmentation` has an `agreement` outside 0–1, a disputed `offset` at or beyond the end of the longest field of the type, or a `support` on an `alignment` entry or outside 0–1;
 - a `states` section has a duplicate state `id`, an `initial` that does not exist, a transition to or from an unknown state, a `message_type` that is not a message `id` or whose `direction` differs from the type's, or two transitions for the same state and type;

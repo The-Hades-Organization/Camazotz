@@ -16,6 +16,7 @@ use crate::flow::Flow;
 use crate::framing::{Framing, LengthEncoding, confidence_from_count};
 use crate::opcode::{self, OpcodeField, Proposal};
 use crate::pairing::{self, PairingMethod, PairingResult, SessionMessages};
+use crate::tlv_key;
 use crate::type_key::{self, KeyField};
 
 /// Parcela mínima das respostas de um tipo ligadas ao mesmo tipo de pedido para registrar a ligação.
@@ -306,6 +307,27 @@ fn groups_from_clusters(clustering: &Clustering, indexes: &[usize], total: usize
         .collect()
 }
 
+/// Grupos pela chave de bloco TLV: sem opcode nem chave textual na especificação, como os grupos por agrupamento.
+fn groups_from_tlv_key(proposal: &tlv_key::Proposal, indexes: &[usize], total: usize) -> Vec<Group> {
+    proposal
+        .groups
+        .iter()
+        .map(|(value, members)| Group {
+            opcode: None,
+            type_key: None,
+            members: members.iter().map(|member| indexes[*member]).collect(),
+            confidence: proposal.confidence * confidence_from_count(members.len()),
+            evidence: vec![match proposal.child_index {
+                Some(index) => format!(
+                    "outer tag and the tag of inner block {index} are {value} in {} of {total} message(s)",
+                    members.len()
+                ),
+                None => format!("the first byte is {value} in {} of {total} message(s)", members.len()),
+            }],
+        })
+        .collect()
+}
+
 fn groups_from_type_key(proposal: &type_key::Proposal, indexes: &[usize], total: usize) -> Vec<Group> {
     proposal
         .groups
@@ -403,6 +425,11 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
                         .unassigned
                         .extend(proposal.noise.iter().map(|noise| indexes[*noise]));
                     groups_from_type_key(&proposal, &indexes, members.len())
+                } else if let Some(proposal) = tlv_key::detect(&members) {
+                    result
+                        .unassigned
+                        .extend(proposal.noise.iter().map(|noise| indexes[*noise]));
+                    groups_from_tlv_key(&proposal, &indexes, members.len())
                 } else {
                     let clustering = cluster(&members);
                     result

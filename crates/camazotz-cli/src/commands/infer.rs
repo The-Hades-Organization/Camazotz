@@ -103,6 +103,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     };
     let spec = camazotz_infer::build_spec_with_evidence(protocol, &types, &fields, &detections, states, evidence)
         .and_then(|spec| camazotz_infer::with_json_bodies(spec, &dataset.flows, &types, &fields))
+        .and_then(|spec| camazotz_infer::with_structures(spec, &dataset.flows, &types))
         .and_then(|spec| camazotz_infer::with_timing(spec, &types, &dataset.flow_times_ns, &[]))
         .and_then(|spec| camazotz_infer::with_answered_opcodes(spec, &dataset.flows, &types, arrival))
         .and_then(|spec| camazotz_infer::with_data(spec, &dataset.flows, &types, arrival))

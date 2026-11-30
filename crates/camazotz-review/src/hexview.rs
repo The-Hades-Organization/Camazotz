@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use camazotz_infer::class_name;
-use camazotz_spec::{MessageType, Spec};
+use camazotz_spec::{MessageType, NodeClass, Spec, Structure, StructureShape, normalized_path, walk_blocks};
 
 use crate::decode::decode_field;
 use crate::matching::Captured;
@@ -72,6 +72,51 @@ pub fn field_views(ty: &MessageType, bytes: &[u8]) -> Vec<FieldView> {
         .collect()
 }
 
+/// Classe de vista de uma folha da estrutura.
+fn node_class_name(class: Option<&NodeClass>) -> &'static str {
+    match class {
+        Some(NodeClass::Constant { .. }) => "constant",
+        Some(NodeClass::Enumeration { .. }) => "enumeration",
+        Some(NodeClass::Counter) => "counter",
+        Some(NodeClass::Echo { .. }) => "echo",
+        Some(NodeClass::Identifier { .. }) => "session_id",
+        Some(NodeClass::String { .. }) => "string",
+        Some(NodeClass::Volatile) => "volatile",
+        Some(NodeClass::Unknown) | None => "unknown",
+    }
+}
+
+/// Classe por byte dentro das estruturas TLV do tipo: tag e comprimento de cada bloco são `size`, o valor de uma
+/// folha tem a classe do nó. Bytes fora de bloco, ou de blocos sem nó, ficam `None` (vale a classe do campo).
+pub fn node_classes(structures: &[Structure], ty: &MessageType, bytes: &[u8]) -> Vec<Option<&'static str>> {
+    let mut overlay = vec![None; bytes.len()];
+    for structure in structures.iter().filter(|structure| structure.message == ty.id) {
+        let StructureShape::Tlv { tag, length, nodes, .. } = &structure.shape else {
+            continue;
+        };
+        let Some(span) = ty.field_span(bytes, structure.field) else {
+            continue;
+        };
+        let start = span.start.min(bytes.len());
+        let end = bytes.len();
+        let find = |path: &str| nodes.iter().find(|node| normalized_path(&node.path) == path);
+        let descend = |path: &str| find(path).is_some_and(|node| node.constructed);
+        for block in walk_blocks(*tag, *length, &bytes[start..end], &descend) {
+            for index in block.header {
+                overlay[start + index] = Some("size");
+            }
+            if let Some(node) = find(&block.path)
+                && !node.constructed
+            {
+                for index in block.value {
+                    overlay[start + index] = Some(node_class_name(node.class.as_ref()));
+                }
+            }
+        }
+    }
+    overlay
+}
+
 /// Índice do campo que cobre cada byte.
 fn owners(views: &[FieldView], len: usize) -> Vec<Option<usize>> {
     let mut owner = vec![None; len];
@@ -111,6 +156,18 @@ fn disputed_offsets(ty: Option<&MessageType>, views: &[FieldView], len: usize) -
 /// Hexadecimal da mensagem; `selected` destaca um campo. Com `color`, a cor marca a classe; sem, uma linha com a
 /// letra do campo fica sob cada linha de bytes.
 pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selected: Option<usize>) -> String {
+    render_message_in(ty, &[], bytes, color, selected)
+}
+
+/// Como [`render_message`], com as estruturas da spec: os bytes dentro de um bloco TLV levam a classe do nó.
+pub fn render_message_in(
+    ty: Option<&MessageType>,
+    structures: &[Structure],
+    bytes: &[u8],
+    color: bool,
+    selected: Option<usize>,
+) -> String {
+    let overlay = ty.map(|ty| node_classes(structures, ty, bytes)).unwrap_or_default();
     let views = ty.map(|ty| field_views(ty, bytes)).unwrap_or_default();
     let owner = owners(&views, bytes.len());
     let disputed = disputed_offsets(ty, &views, bytes.len());
@@ -122,13 +179,18 @@ pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selec
         for (column, byte) in chunk.iter().enumerate() {
             let field = owner[base + column];
             let view = field.map(|index| &views[index]);
+            let class = overlay
+                .get(base + column)
+                .copied()
+                .flatten()
+                .or(view.map(|view| view.class));
             let cell = format!("{byte:02x}");
             if color {
                 let mut codes = Vec::new();
                 if field.is_some() && field == selected {
                     codes.push("7".to_owned());
                 }
-                if let Some(code) = view.and_then(|view| class_color(view.class)) {
+                if let Some(code) = class.and_then(class_color) {
                     codes.push(code.to_string());
                 }
                 if codes.is_empty() {
@@ -138,7 +200,7 @@ pub fn render_message(ty: Option<&MessageType>, bytes: &[u8], color: bool, selec
                 }
             } else {
                 out.push_str(&cell);
-                letters.push(view.map_or('.', |view| class_letter(view.class)));
+                letters.push(class.map_or('.', class_letter));
                 letters.push(if field.is_some() && field == selected { '*' } else { ' ' });
                 letters.push(' ');
             }
@@ -198,7 +260,7 @@ pub fn render_plain(spec: &Spec, messages: &[(usize, &Captured, Option<usize>)],
             message.direction,
             message.bytes.len()
         );
-        out.push_str(&render_message(ty, &message.bytes, color, None));
+        out.push_str(&render_message_in(ty, &spec.structures, &message.bytes, color, None));
         if let Some(ty) = ty {
             out.push_str(&field_table(&field_views(ty, &message.bytes), None));
         }
@@ -341,6 +403,49 @@ mod tests {
                 && table.contains("1..3")
                 && table.contains("counter")
                 && table.contains("7 (0x0007)")
+        );
+    }
+
+    #[test]
+    fn given_a_tlv_structure_when_rendering_then_tags_are_size_and_leaves_take_the_node_class() {
+        use camazotz_spec::{LengthForm, Structure, StructureNode, StructureShape, TagForm};
+
+        let mut ty = ty();
+        ty.fields = vec![field("body", 0, 9, SemanticClass::Unknown)];
+        let node = |path: &str, constructed: bool, class: Option<NodeClass>| StructureNode {
+            path: path.to_owned(),
+            constructed,
+            occurs: None,
+            class,
+            length_range: None,
+            confidence: None,
+            evidence: Vec::new(),
+        };
+        let structure = Structure {
+            message: "t".to_owned(),
+            field: 0,
+            shape: StructureShape::Tlv {
+                tag: TagForm::Fixed {
+                    width: 1,
+                    endianness: None,
+                },
+                length: LengthForm::ShortLong,
+                max_depth: 2,
+                nodes: vec![node("/30", true, None), node("/30/02", false, Some(NodeClass::Counter))],
+            },
+        };
+        let bytes = [0x30, 0x03, 0x02, 0x01, 0x07, 0xaa, 0xbb, 0xcc, 0xdd];
+        let overlay = node_classes(&[structure], &ty, &bytes);
+        assert_eq!(
+            overlay[..6],
+            [
+                Some("size"),
+                Some("size"),
+                Some("size"),
+                Some("size"),
+                Some("counter"),
+                None
+            ]
         );
     }
 }

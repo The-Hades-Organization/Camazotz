@@ -35,6 +35,7 @@ use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assi
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
+use crate::tlv_body::{RequestKey, TlvPlan};
 use crate::wire::{NumberFormat, Place};
 
 /// Parecença mínima (fração dos tokens do maior pedido em comum) para responder com a troca mais próxima.
@@ -72,6 +73,10 @@ struct TypePlan {
     rules: Vec<Rule>,
     /// Campos dinâmicos dentro do corpo JSON, quando o tipo tem um.
     json: Option<JsonBodyPlan>,
+    /// Folhas dinâmicas dentro de uma estrutura TLV, quando o tipo tem uma.
+    tlv: Option<TlvPlan>,
+    /// Chave do pedido sem as folhas TLV que as respostas ecoam, quando o tipo tem uma.
+    request_key: Option<RequestKey>,
     frame: FrameRule,
     /// Regra de reserva quando `frame` não devolve cada pedido gravado inteiro.
     frame_fallback: FrameRule,
@@ -334,9 +339,37 @@ impl Plan {
                             .and_then(|parent| spec.bodies.iter().find(|candidate| candidate.message == parent.id));
                         JsonBodyPlan::build(body, message, samples, request.zip(parent_body))
                     });
+                let tlv = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        let parent = request.and_then(|parent| {
+                            spec.structures
+                                .iter()
+                                .find(|candidate| candidate.message == parent.id)
+                                .map(|found| (parent, found))
+                        });
+                        TlvPlan::build(structure, message, samples, parent)
+                    });
+                let request_key = spec
+                    .structures
+                    .iter()
+                    .find(|structure| structure.message == message.id)
+                    .and_then(|structure| {
+                        let answers = spec.structures.iter().filter(|candidate| {
+                            spec.messages
+                                .iter()
+                                .find(|ty| ty.id == candidate.message)
+                                .is_some_and(|ty| ty.request_ids().any(|target| target == message.id))
+                        });
+                        RequestKey::build(structure, message, answers)
+                    });
                 TypePlan {
                     rules,
                     json,
+                    tlv,
+                    request_key,
                     frame,
                     frame_fallback,
                     mode,
@@ -826,6 +859,9 @@ impl Plan {
             // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
             // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
             let comparable = |bytes: &[u8]| {
+                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed) {
+                    return content;
+                }
                 let layout = ty.resolved(bytes)?;
                 let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
                 let written = self
@@ -886,6 +922,23 @@ impl Plan {
         }
     }
 
+    /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
+    /// muda sozinho) e a árvore com as folhas ecoadas vazias. `None` quando o tipo não tem essa chave; `Some(None)`
+    /// quando o pedido não fecha como a estrutura.
+    fn tlv_request_content(&self, kind: usize, bytes: &[u8], echoed: &[usize]) -> Option<Option<Vec<u8>>> {
+        let key = self.types[kind].request_key.as_ref()?;
+        let content = || {
+            let prefix = bytes.get(..key.offset())?;
+            let mut head = self.spec.messages[kind].clone();
+            head.fields.retain(|field| field.offset + field.width <= key.offset());
+            let layout = head.resolved(prefix)?;
+            let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
+            out.extend(key.neutral(bytes)?);
+            Some(out)
+        };
+        Some(content())
+    }
+
     /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
     /// sozinhos (nem o eco, nem o que o pedido escreve no estado) iguais.
     fn content_candidates<'a>(
@@ -908,12 +961,24 @@ impl Plan {
                 .map_or_else(Vec::new, |data| data.write_spans(kind, bytes));
             without_dynamic_and(layout, bytes, &echoed, &written)
         };
-        let wanted = ty.resolved(request).map(|layout| comparable(&layout, request));
+        let tlv = self.types[kind].request_key.is_some();
+        let wanted = if tlv {
+            self.tlv_request_content(kind, request, &echoed).flatten()
+        } else {
+            ty.resolved(request).map(|layout| comparable(&layout, request))
+        };
         pool.filter(|exchange| {
             exchange.request_type == kind
                 && wanted.as_ref().is_some_and(|wanted| {
-                    ty.resolved(&exchange.request)
-                        .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    if tlv {
+                        self.tlv_request_content(kind, &exchange.request, &echoed)
+                            .flatten()
+                            .as_ref()
+                            == Some(wanted)
+                    } else {
+                        ty.resolved(&exchange.request)
+                            .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
+                    }
                 })
         })
         .collect()
@@ -995,7 +1060,9 @@ impl Plan {
             Mode::Verbatim(reason) => {
                 verbatim(reason.map_or(ResponseFidelity::at(FidelityLevel::Replay), ResponseFidelity::fallback))
             }
-            Mode::Dynamic if plan.rules.is_empty() && plan.json.is_none() && !self.reads_state(kind) => {
+            Mode::Dynamic
+                if plan.rules.is_empty() && plan.json.is_none() && plan.tlv.is_none() && !self.reads_state(kind) =>
+            {
                 verbatim(ResponseFidelity::at(FidelityLevel::Replay))
             }
             Mode::Dynamic => {
@@ -1024,13 +1091,18 @@ impl Plan {
                 };
                 let applied = rules.ok_or(RuleError).and_then(|rules| {
                     // Ordem: corpo JSON regenerado, depois campos dinâmicos/eco/tamanho/CRC (assemble).
-                    match &plan.json {
-                        Some(json) => {
+                    match (&plan.json, &plan.tlv) {
+                        (Some(json), _) => {
                             let patched = json.apply(base, request, emitted, context.now)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
-                        None => assemble(&rules, &self.spec.messages[kind], base, &context),
+                        (None, Some(tlv)) => {
+                            let patched = tlv.apply(base, request, emitted)?;
+                            let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
+                            assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
+                        }
+                        (None, None) => assemble(&rules, &self.spec.messages[kind], base, &context),
                     }
                 });
                 match applied {
@@ -1302,6 +1374,14 @@ impl Plan {
                 let blank = |bytes: &[u8]| self.blanked(kind, recorded, bytes);
                 json.neutralize(&blank(generated)) == json.neutralize(&blank(recorded))
                     && self.checksums_hold(kind, generated, recorded)
+            }
+            // Folhas TLV que ecoam ou contam mudam de valor e de largura: compara sem elas (o resto igual, byte a byte).
+            None if self.types[kind].tlv.is_some() => {
+                let tlv = self.types[kind].tlv.as_ref().expect("conferido acima");
+                match (tlv.masked(generated), tlv.masked(recorded)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => self.reproduces_flat(kind, generated, recorded),
+                }
             }
             None => self.reproduces_flat(kind, generated, recorded),
         }
