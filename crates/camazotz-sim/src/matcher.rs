@@ -30,7 +30,8 @@ fn stable_end(message: &MessageType) -> usize {
     let Some(first) = fields.first() else { return 0 };
     let mut end = first.offset;
     for field in fields {
-        if field.offset > end {
+        // O que vem depois de um campo medido por outro muda de posição junto com ele.
+        if field.offset > end || field.width_from.is_some() {
             break;
         }
         end = end.max(field.offset.saturating_add(field.width));
@@ -319,6 +320,17 @@ mod tests {
             delimiter: None,
             width_from: None,
         }
+    }
+
+    #[test]
+    fn a_constant_after_a_sized_field_does_not_decide_the_match() {
+        let mut text = constant(2, b"ab");
+        text.semantics = SemanticClass::Unknown;
+        text.width_from = Some(1);
+        let mut length = constant(1, &[2]);
+        length.semantics = SemanticClass::Unknown;
+        let ty = message("a", None, vec![constant(0, &[7]), length, text, constant(4, &[9])]);
+        assert!(matches(&ty, &[7, 4, b'a', b'b', b'c', b'd', 9]));
     }
 
     #[test]

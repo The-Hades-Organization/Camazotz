@@ -190,10 +190,17 @@ fn stale(field: &mut Field) {
     field.rule = None;
 }
 
-fn fixed(field: &Field, what: &str) -> Result<(), OverrideError> {
-    if field.delimiter.is_some() {
+fn fixed(fields: &[Field], position: usize, what: &str) -> Result<(), OverrideError> {
+    let field = &fields[position];
+    if field.is_variable() {
         return rejected(&format!(
-            "`{}` has a variable width (delimited); {what} only applies to fixed-width fields",
+            "`{}` has a variable width; {what} only applies to fixed-width fields",
+            field.name
+        ));
+    }
+    if fields.iter().any(|other| other.width_from == Some(position)) {
+        return rejected(&format!(
+            "`{}` gives the width of another field; {what} would change its meaning",
             field.name
         ));
     }
@@ -204,10 +211,12 @@ fn resize(message: &mut MessageType, position: usize, width: usize) -> Result<()
     if width == 0 {
         return rejected("a field cannot have zero width");
     }
-    fixed(&message.fields[position], "resize")?;
+    fixed(&message.fields, position, "resize")?;
     let (offset, old_width) = (message.fields[position].offset, message.fields[position].width);
+    if position + 1 < message.fields.len() {
+        fixed(&message.fields, position + 1, "resize")?;
+    }
     if let Some(next) = message.fields.get_mut(position + 1) {
-        fixed(next, "resize")?;
         if offset + old_width != next.offset {
             return rejected("the next field does not start where this one ends");
         }
@@ -238,6 +247,11 @@ fn remap_references(spec: &mut Spec, id: &str, remap: impl Fn(usize) -> usize) {
             }
         }
     }
+    for message in spec.messages.iter_mut().filter(|message| message.id == id) {
+        for field in &mut message.fields {
+            field.width_from = field.width_from.map(&remap);
+        }
+    }
     for response in spec.messages.iter_mut().filter(|message| message.answers(id)) {
         for field in &mut response.fields {
             if let Some(FieldRule::Echo(echo)) = field.rule.as_mut() {
@@ -260,8 +274,8 @@ fn merge(spec: &mut Spec, message_index: usize, position: usize) -> Result<(), O
         return rejected("there is no next field to merge with");
     };
     let first = &fields[position];
-    fixed(first, "merge")?;
-    fixed(second, "merge")?;
+    fixed(fields, position, "merge")?;
+    fixed(fields, position + 1, "merge")?;
     if first.offset + first.width != second.offset {
         return rejected("the next field does not start where this one ends");
     }
@@ -288,7 +302,7 @@ fn merge(spec: &mut Spec, message_index: usize, position: usize) -> Result<(), O
 fn split(spec: &mut Spec, message_index: usize, position: usize, at: usize) -> Result<(), OverrideError> {
     let id = spec.messages[message_index].id.clone();
     let field = &spec.messages[message_index].fields[position];
-    fixed(field, "split")?;
+    fixed(&spec.messages[message_index].fields, position, "split")?;
     if at == 0 || at >= field.width {
         return rejected(&format!(
             "`{}` has {} bytes; split at 1 to {}",

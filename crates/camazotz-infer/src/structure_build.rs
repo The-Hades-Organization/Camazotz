@@ -61,7 +61,7 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
             .min()
             .unwrap_or(0);
         for (index, field) in message_type.fields.iter().enumerate().take(MAX_START_FIELD) {
-            if field.offset >= shortest || field.delimiter.is_some() {
+            if field.offset >= shortest || field.is_variable() {
                 continue;
             }
             let regions: Vec<(usize, &[u8])> = kind

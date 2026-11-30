@@ -376,6 +376,11 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         return Ok(());
     };
     let span_end = offset + finding.width;
+    // `width_from` cita um índice; o corte muda os índices, então a referência é refeita pela posição.
+    let sized: Vec<(usize, usize)> = fields
+        .iter()
+        .filter_map(|field| Some((field.offset, fields.get(field.width_from?)?.offset)))
+        .collect();
     let mut carved: Vec<Field> = Vec::with_capacity(fields.len() + 1);
     for field in fields.drain(..) {
         let (start, end) = (field.offset, field.offset + field.width);
@@ -386,6 +391,7 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         let stale = |mut piece: Field| {
             piece.semantics = SemanticClass::Unknown;
             piece.rule = None;
+            piece.width_from = None;
             piece
         };
         if start < offset {
@@ -415,6 +421,16 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
     carved.sort_by_key(|field| field.offset);
     for (index, field) in carved.iter_mut().enumerate() {
         field.name = format!("field_{index:02}");
+    }
+    for (offset, source) in sized {
+        let source = carved
+            .iter()
+            .position(|field| field.offset == source && field.semantics != SemanticClass::Checksum);
+        if let Some(field) = carved.iter_mut().find(|field| field.offset == offset)
+            && field.width_from.is_some()
+        {
+            field.width_from = source;
+        }
     }
     *fields = carved;
     Ok(())
