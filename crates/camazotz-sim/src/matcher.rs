@@ -141,8 +141,8 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
 }
 
 /// Como `classify`, mas reconhece também os tipos de pedido que dividem a tag externa e se distinguem por um nó TLV de
-/// segundo nível (`Spec::tlv_keys`): o tipo com chave casa quando o nó está na mensagem (e o opcode, se ele tem um);
-/// os outros tipos são escolhidos como antes, sem os que têm chave, que só valem pela chave.
+/// segundo nível (`Spec::tlv_keys`): o tipo com chave casa quando o nó está na mensagem, o opcode (se ele tem um) e as
+/// constantes externas conferem; os outros tipos são escolhidos como antes, sem os que têm chave, que só valem pela chave.
 pub fn classify_in(spec: &Spec, direction: Direction, bytes: &[u8]) -> Option<usize> {
     if spec.tlv_keys.is_empty() {
         return classify(&spec.messages, direction, bytes);
@@ -152,11 +152,18 @@ pub fn classify_in(spec: &Spec, direction: Direction, bytes: &[u8]) -> Option<us
         message.direction == direction
             && keyed(*index)
             && opcode_matches(message, bytes) != Some(false)
+            && outer_constants_match(message, bytes)
             && spec.tlv_key_holds(*index, bytes) == Some(true)
     });
     by_key
         .map(|(index, _)| index)
         .or_else(|| classify_among(&spec.messages, direction, bytes, &keyed))
+}
+
+/// Os campos constantes do tipo (fora do nó TLV, que a chave confere) conferem com a mensagem: a chave sozinha não
+/// basta para um tipo que também declara constantes externas.
+fn outer_constants_match(message: &MessageType, bytes: &[u8]) -> bool {
+    constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
 }
 
 fn classify_among(
