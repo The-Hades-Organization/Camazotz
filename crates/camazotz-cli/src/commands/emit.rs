@@ -35,8 +35,11 @@ pub enum EmitCommand {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+#[value(rename_all = "snake_case")]
 pub enum FuzzDirectionArg {
+    #[value(alias = "client-to-device")]
     ClientToDevice,
+    #[value(alias = "device-to-client")]
     DeviceToClient,
 }
 
@@ -49,7 +52,7 @@ pub struct FuzzArgs {
     #[arg(short, long, value_name = "DIR")]
     pub output: PathBuf,
     /// Direction of the messages to generate.
-    #[arg(long, value_enum, default_value = "client-to-device")]
+    #[arg(long, value_enum, default_value = "client_to_device")]
     pub direction: FuzzDirectionArg,
     /// Depth of nested blocks, 1 to 64.
     #[arg(long, value_name = "N", default_value_t = FUZZ_DEFAULT_MAX_DEPTH)]
