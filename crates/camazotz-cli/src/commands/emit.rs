@@ -12,7 +12,7 @@ use camazotz_emit::{
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
-use camazotz_spec::{DeviceRole, Direction as SpecDirection};
+use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::commands::simulate::load_spec;
@@ -217,15 +217,21 @@ fn write_generated(output: &std::path::Path, files: Vec<GeneratedFile>) -> Resul
     Ok(())
 }
 
-/// A linha de stderr de cada gerador: quantas partes ficaram só como documentação.
-fn report_kept(command: &str, emitted: &Emitted) {
+/// A linha de stderr de cada gerador: quantas partes ficaram só como documentação. As chaves de segundo nível TLV
+/// entram na conta porque os geradores não as leem: tipos que dividem a tag externa saem como o primeiro deles.
+fn report_kept(command: &str, spec: &Spec, emitted: &Emitted) {
     let machines = match emitted.machines_kept {
         0 => String::new(),
         1 => " and 1 state machine".to_owned(),
         n => format!(" and {n} state machines"),
     };
+    let tlv_keys = match spec.tlv_keys.len() {
+        0 => String::new(),
+        1 => " and 1 second-level TLV key".to_owned(),
+        n => format!(" and {n} second-level TLV keys"),
+    };
     eprintln!(
-        "{command}: {} rule(s){machines} kept as documentation only",
+        "{command}: {} rule(s){machines}{tlv_keys} kept as documentation only",
         emitted.rules_kept
     );
 }
@@ -239,7 +245,7 @@ fn kaitai(args: &KaitaiArgs) -> Result<(), CliError> {
         KaitaiError::InvalidName(_) => CliError::usage(err.to_string()),
         KaitaiError::NoMessage => CliError::failure(err.to_string()),
     })?;
-    report_kept("kaitai", &emitted);
+    report_kept("kaitai", &spec, &emitted);
     let Some(file) = emitted.files.into_iter().next() else {
         return Err(CliError::failure("kaitai: no file generated".to_owned()));
     };
@@ -267,7 +273,7 @@ fn nom(args: &NomArgs) -> Result<(), CliError> {
         NomError::InvalidName(_) => CliError::usage(err.to_string()),
         NomError::NoMessage | NomError::UnknownType(_) => CliError::failure(err.to_string()),
     })?;
-    report_kept("nom", &emitted);
+    report_kept("nom", &spec, &emitted);
     write_generated(&args.output, emitted.files)
 }
 
@@ -314,7 +320,7 @@ fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
         max_depth: args.max_depth,
     };
     let emitted = generate_fuzz(&spec, &options).map_err(|err| CliError::failure(err.to_string()))?;
-    report_kept("fuzz", &emitted);
+    report_kept("fuzz", &spec, &emitted);
     write_generated(&args.output, emitted.files)
 }
 

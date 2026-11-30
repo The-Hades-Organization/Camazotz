@@ -245,3 +245,16 @@ fn given_a_spec_with_rules_when_emitting_then_stderr_counts_the_rules_kept_as_do
         "{line}"
     );
 }
+
+#[test]
+fn given_a_spec_with_second_level_tlv_keys_when_emitting_then_stderr_counts_them_as_kept() {
+    let dir = workdir("tlv-keys");
+    let spec = infer("tlvkeyed", &dir);
+    let output = emit_nom(&spec, &dir.join("crate"), &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let line = stderr(&output);
+    assert!(
+        line.contains("second-level TLV keys kept as documentation only"),
+        "{line}"
+    );
+}
