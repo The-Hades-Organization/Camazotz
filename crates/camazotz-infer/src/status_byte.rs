@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use camazotz_spec::{FIRST_STATUS_BYTE, StatusBlock, StatusDataBytes, StatusFraming};
+use camazotz_spec::{FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming};
 
 use crate::framing::{
     Decision, Framing, MAX_MESSAGE_BYTES, MAX_REMAINDER_SHARE, MIN_MESSAGES, Split, confidence_from_count,
@@ -190,6 +190,8 @@ fn data_rules(seen: &BTreeMap<u8, Seen>) -> Vec<StatusDataBytes> {
                 })
         }));
     }
+    // Acima do teto a spec não valida: o status fica sem regra.
+    rules.retain(|rule| rule.count <= MAX_STATUS_DATA_BYTES);
     rules
 }
 
@@ -339,6 +341,18 @@ mod tests {
             data.push(state.to_le_bytes()[1]);
         }
         assert!(detect(&[&data]).is_none());
+    }
+
+    #[test]
+    fn given_a_count_above_the_spec_limit_when_building_rules_then_the_status_has_none() {
+        let seen = BTreeMap::from([(
+            0xF1,
+            Seen {
+                times: MIN_OBSERVATIONS,
+                count: Some(MAX_STATUS_DATA_BYTES + 1),
+            },
+        )]);
+        assert!(data_rules(&seen).is_empty());
     }
 
     #[test]

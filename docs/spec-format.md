@@ -435,7 +435,7 @@ The optional `framing` object says how the messages of a direction are separated
 
 **Simulator.** It separates the requests by the declared framing (`from_device` only records what inference found). With a header block, a request of a type it does not know is still separated; the type of a request comes from the tokens of the start line (method and resource) through `type_key`. With `status_byte`, a request ends after its fixed number of data bytes, or at the next status byte; a status with no fixed number takes the data bytes that have arrived.
 
-Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout. `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` or `status_byte` response stream and says so.
+Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout, and the simulator does not separate interleaved frames sent by the client. `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` or `status_byte` response stream and says so.
 
 ## Segmentation
 
