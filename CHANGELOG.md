@@ -38,6 +38,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Segmentation by consensus is opt-in. The boundary F1 measured on `mixseg` and `xorlen` is below the target of the specification, and those values stand as floors.
 - TLV: repeated records are replicated as recorded; `DataTarget::Tlv` is outside the `data_plan`; the tree is capped at 4096 nodes; request types with no signature that split the outer tag get no opcode; the base-128 tag limit differs between the detector (4) and the simulator (5).
 - Decryption, measured limits: on `tlsrpc` with its key log N1 is 66.7% (goal 95%) and on `xorlen` with the example plugin 93.3% (goal 95%). The floors in `tests/tlsrpc.rs` and `tests/xorlen_plugin.rs` stand at those values. The cause is in the simulator, not in decryption: it leaves the first request of a session unanswered (`candidate did not answer`) and does not reproduce some `GET` responses (`plan_did_not_reproduce`).
+- Decryption: a manifest plugin cannot set a timeout (the flag applies to the command line only); a message still in detection at the end of a decrypted capture is not emitted, and a first message of a few bytes that only prefixes a ClientHello is dropped at the end of a read.
+- `compare` samples a bounded number of messages: the type level holds, the field level depends on symmetric sessions, and a small sample can change the class `infer` gives a field and report a field change that is not real.
+- `infer` on a single-session capture picks a text key that contains the address and port; compare captures with several sessions each.
+- `emit`: `modbus` has 62 of 300 messages outside what the specification explains, left out of the Kaitai check; header-block framing is not in the fuzz grammar.
 
 ## [0.2.2] - 2026-11-29
 
