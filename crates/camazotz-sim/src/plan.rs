@@ -25,7 +25,9 @@ use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
-use crate::matcher::{classify_in, is_answered, signature_len};
+use crate::matcher::{
+    carries_second_level_block, classify_in, classify_reply, flagged_opcode, is_answered, signature_len,
+};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
     NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
@@ -280,11 +282,12 @@ impl Plan {
     /// Monta e confere o plano. Falha quando a especificação não valida ou a gravação não tem o que repetir.
     pub fn build(spec: Spec, recording: &Recording) -> Result<Self, SimError> {
         spec.validate()?;
-        let classified: Vec<Option<usize>> = recording
+        let mut classified: Vec<Option<usize>> = recording
             .messages()
             .iter()
             .map(|message| classify_in(&spec, message.direction, &message.bytes))
             .collect();
+        classify_unsigned_replies(&spec, recording.messages(), &mut classified);
 
         let mut samples: Vec<Vec<&[u8]>> = vec![Vec::new(); spec.messages.len()];
         for (message, kind) in recording.messages().iter().zip(&classified) {
@@ -828,19 +831,34 @@ impl Plan {
     /// parecida e, entre gravações equivalentes, o rodízio por sessão. Sem seletor, ou sem troca de mesmo valor, vale
     /// o critério de conteúdo e depois o estado da conversa sobre todas as trocas do tipo.
     fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>, session: &mut SessionState) -> Found<'_> {
+        // Os bits de flag que a máscara do opcode deixa de fora mudam o que o dispositivo responde (a confirmação que só
+        // um nível de entrega pede): havendo gravação com o mesmo byte inteiro, só ela concorre.
+        let ty = &self.spec.messages[kind];
+        let flags = flagged_opcode(ty, request);
+        let mut of_kind: Vec<&Exchange> = self
+            .exchanges
+            .iter()
+            .filter(|exchange| exchange.request_type == kind)
+            .collect();
+        if of_kind
+            .iter()
+            .any(|exchange| flagged_opcode(ty, &exchange.request) == flags)
+        {
+            of_kind.retain(|exchange| flagged_opcode(ty, &exchange.request) == flags);
+        }
         let selected = self
             .selectors
             .values(kind, &self.spec.messages[kind], request)
             .and_then(|values| {
-                let group: Vec<&Exchange> = self
-                    .exchanges
+                let group: Vec<&Exchange> = of_kind
                     .iter()
-                    .filter(|exchange| exchange.request_type == kind && exchange.selector.as_ref() == Some(&values))
+                    .copied()
+                    .filter(|exchange| exchange.selector.as_ref() == Some(&values))
                     .collect();
                 (!group.is_empty()).then_some((values, group))
             });
         let Some((values, group)) = selected else {
-            let candidates = self.content_candidates(kind, request, self.exchanges.iter());
+            let candidates = self.content_candidates(kind, request, of_kind.iter().copied());
             let (exchange, dependent) = prefer_state(&candidates, state);
             if exchange.is_some() {
                 return Found {
@@ -851,12 +869,6 @@ impl Plan {
             }
             // Último recurso antes do replay: sem seletor (cada valor visto uma vez não o sustenta) e sem conteúdo
             // igual, a troca do tipo que mais divide tokens com o pedido, o que inclui o caminho do recurso.
-            let of_kind: Vec<&Exchange> = self
-                .exchanges
-                .iter()
-                .filter(|exchange| exchange.request_type == kind)
-                .collect();
-            let ty = &self.spec.messages[kind];
             let echoed = self.echoed_request_fields(&ty.id);
             let body_field = self
                 .spec
@@ -1789,6 +1801,41 @@ fn correlation(
     })
 }
 
+/// Dá tipo às respostas sem assinatura: a mensagem do dispositivo que não casa com tipo nenhum, ou que casa com um que
+/// não responde a nenhum pedido pendente ou não traz o bloco de segundo nível dele (a tag externa comum, que virou
+/// opcode de um tipo só), vira o tipo sem assinatura que responde ao pedido pendente e confere pela estrutura.
+pub(crate) fn classify_unsigned_replies(spec: &Spec, messages: &[RecordedMessage], classified: &mut [Option<usize>]) {
+    let mut pending: Vec<usize> = Vec::new();
+    for (message, kind) in messages.iter().zip(classified) {
+        if message.direction == Direction::ClientToDevice {
+            if let Some(request) = *kind
+                && spec.messages[request].role == MessageRole::Request
+                && is_answered(&spec.messages[request], &message.bytes)
+            {
+                pending.push(request);
+            }
+            continue;
+        }
+        let answered_by = |ty: &MessageType, pending: &[usize]| {
+            pending
+                .iter()
+                .position(|&request| ty.answers(&spec.messages[request].id))
+        };
+        let fits = kind.is_some_and(|index| {
+            let ty = &spec.messages[index];
+            ty.initiative.is_some()
+                || answered_by(ty, &pending).is_some()
+                    && carries_second_level_block(spec, ty, &message.bytes) != Some(false)
+        });
+        if !fits && let Some(reply) = classify_reply(spec, &pending, &message.bytes) {
+            *kind = Some(reply);
+        }
+        if let Some(position) = kind.and_then(|index| answered_by(&spec.messages[index], &pending)) {
+            pending.remove(position);
+        }
+    }
+}
+
 /// Separa a gravação em pares pedido/resposta e nas mensagens que o dispositivo manda por iniciativa. Só os tipos
 /// marcados com `initiative` na especificação saem sozinhos; qualquer outra mensagem do dispositivo só existe como
 /// resposta. Só a primeira mensagem do dispositivo depois de um pedido conta como resposta, e um tipo de iniciativa
@@ -1891,7 +1938,10 @@ fn pair_up(
             }
             (Direction::ClientToDevice, MessageRole::Request) => {
                 requests += 1;
-                pending.push((index, kind));
+                // Pedido que a referência não responde não fica à espera: levaria a resposta de outro pedido.
+                if is_answered(ty, &message.bytes) {
+                    pending.push((index, kind));
+                }
             }
             _ => {}
         }

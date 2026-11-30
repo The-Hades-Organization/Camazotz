@@ -8,6 +8,8 @@ use serde_json::Value;
 
 /// Piso do N1 (resposta idêntica ou equivalente) por protocolo, sobre a própria gravação.
 const N1_FLOOR_PERCENT: f64 = 90.0;
+/// Piso do N1 de cada tipo de pedido do `tlvreplies` (100% medido).
+const TLVREPLIES_N1_FLOOR_PERCENT: f64 = 95.0;
 /// A sessão única do `textrpc-real` mede 57,8% hoje: parte das respostas gravadas é tipada como mensagem espontânea
 /// pela inferência, então a troca fica sem resposta gravada. O piso fixa o que existe para a medida não regredir; ele
 /// sobe quando a inferência melhorar.
@@ -82,10 +84,8 @@ fn modbus_reaches_the_n1_floor() {
     assert_floor("modbus", N1_FLOOR_PERCENT);
 }
 
-/// Piso do N1 medido no `mqtt`: 76% hoje (50% na base); o piso deixa folga para ruído. Abaixo de 90% porque o
-/// identificador do PUBACK não é um eco do pedido (fica em posição variável) e uma publicação do cliente pode ter como
-/// resposta a publicação que o servidor reenvia a quem assina o tópico: limites conhecidos, fora desta correção.
-const MQTT_N1_FLOOR_PERCENT: f64 = 72.0;
+/// Piso do N1 medido no `mqtt`: 98,1%. A medida não tem acaso, então o piso é o valor medido, arredondado para baixo.
+const MQTT_N1_FLOOR_PERCENT: f64 = 98.0;
 /// Piso do N2 (estado e resposta do simulador conferem) medido no `mqtt`: 84% hoje; o piso deixa folga para ruído.
 const MQTT_N2_FLOOR_PERCENT: f64 = 80.0;
 /// Piso do N2 do `dns` (100% medido).
@@ -140,6 +140,29 @@ fn mqtt_reaches_the_n1_and_n2_floors_with_the_unpaired_exchanges_declared() {
         exchanges,
         "every exchange is either measured or declared: {json}"
     );
+}
+
+/// Respostas que dividem a tag externa e só se distinguem pelo segundo nível: cada tipo de pedido tem de ser
+/// respondido, não só o dono do primeiro byte.
+#[test]
+fn tlvreplies_reaches_the_n1_floor_on_every_request_type() {
+    let (spec, capture) = infer("tlvreplies");
+    let (output, json) = report(&spec, &capture, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let by_type = json["by_type"].as_array().expect("by_type is a list");
+    let requests: Vec<&Value> = by_type
+        .iter()
+        .filter(|entry| entry["levels"]["n1"]["applicable"].as_u64().unwrap_or(0) > 0)
+        .collect();
+    assert_eq!(requests.len(), 4, "one measured entry per request type: {json}");
+    for entry in requests {
+        let n1 = entry["levels"]["n1"]["percent"].as_f64().expect("N1 percent");
+        assert!(
+            n1 >= TLVREPLIES_N1_FLOOR_PERCENT,
+            "{}: N1 is {n1:.1}%",
+            entry["message_type"]
+        );
+    }
 }
 
 #[test]
