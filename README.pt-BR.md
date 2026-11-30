@@ -18,7 +18,7 @@ O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um es
 
 ## Como funciona
 
-1. **Captura.** Lê `pcap`/`pcapng` ou grava uma conversa ao vivo com o `relay`, um proxy TCP entre o cliente e o dispositivo que sabe a direção de cada mensagem.
+1. **Captura.** Lê `pcap`/`pcapng` ou grava uma conversa ao vivo com o `relay`, um proxy TCP ou UDP entre o cliente e o dispositivo que sabe a direção de cada mensagem.
 2. **Inferência.** Acha as fronteiras das mensagens, agrupa por tipo, divide em campos e classifica cada campo (constante, tamanho, contador, enumeração, string, checksum, timestamp, ID de sessão, eco). Toda inferência tem nota de confiança.
 3. **Simulação.** Serve a especificação como um dispositivo falso, ou como um cliente falso quando é o dispositivo que disca.
 4. **Medição.** Envia a mesma sequência ao alvo real e ao simulador e compara, nível a nível.
@@ -48,6 +48,9 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 # Em outro terminal, marque as ações enquanto o cliente as executa; o infer pode usar só uma delas
 camazotz mark "login" -o session.rec
 camazotz infer session.rec --label login -o login.json
+
+# Dispositivo que fala UDP: mesma rotina, um datagrama por registro (--udp-idle-ms encerra a sessão de um peer calado)
+camazotz relay --transport udp --listen 127.0.0.1:5683 --upstream 192.0.2.10:5683 --role server -o udp.rec
 
 # Captura de uma interface de rede sem eBPF (exige build com `--features live` e libpcap)
 camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60

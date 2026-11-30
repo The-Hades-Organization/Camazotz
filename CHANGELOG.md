@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- UDP end to end. `relay --transport udp` records a UDP device (recording version 3, which carries the transport; versions 1 and 2 still read as TCP) and `infer` on it frames by datagram. A UDP session in a capture or recording ends after `--udp-idle-ms` of silence (the next datagram opens a new one). The simulator in server role expires silent peers, repeats the same bytes for a retransmitted request without advancing its state (logged as `retransmission`), and sends the initiatives and events that are due to each live peer. `diff --listen-a --listen-b --allow-active` works over UDP. New corpus protocol `mgmtudp` (generator `corpus/scripts/generate_mgmtudp.py`): request id as echo, opcode, value length and out-of-order responses.
+- Echo detection tolerates reordered responses in large samples: a field is an echo when at least 90% of the pairs match, with a minimum of 20 pairs. Corpora with fewer pairs still need all of them to match.
+
 ### Fixed
 
 - `answered_requests` no longer counts any later device message as the answer to a request: only a message of a response type linked to a request type, and covering at least a third of that request type's messages, closes the pending request. A spontaneous notice after an unacknowledged publication no longer makes its opcode count as answered. `mqtt` fidelity is unchanged from 0.2.2.

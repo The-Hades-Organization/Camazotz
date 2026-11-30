@@ -47,6 +47,11 @@ This version of Camazotz reads versions 1 and 2; a reader of version 1 rejects a
 walks records with `RecordingReader::next_record` (or iterates the reader) never sees marks; `next_entry` returns both.
 `export` to `pcap` drops the marks, and `mask` and `export --sanitize` keep them.
 
+### Recording format, version 3
+
+Version 3 adds the transport of the recording (TCP or UDP) to the header. Version 1 and 2 files read as TCP. For UDP, one
+record is one datagram and the session is the pair of endpoints, split by `--udp-idle-ms`.
+
 ## Live capture: `camazotz capture`
 
 ```sh

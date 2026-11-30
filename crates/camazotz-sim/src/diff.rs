@@ -27,8 +27,6 @@ pub enum DiffError {
     ActiveModeNotAllowed,
     /// O modo de escuta serve a dispositivo que disca para o servidor; este não disca.
     ListenNeedsDialingDevice,
-    /// O modo de escuta só existe onde há conexão a aceitar.
-    ListenNeedsTcp,
     /// Não deu para abrir uma das portas de escuta.
     Listen(std::io::Error),
     Reference(LinkError),
@@ -54,7 +52,6 @@ impl std::fmt::Display for DiffError {
                 f,
                 "listen mode is for devices that dial the server (client role); this device accepts connections"
             ),
-            Self::ListenNeedsTcp => write!(f, "listen mode supports only TCP"),
             Self::Listen(error) => write!(f, "could not listen: {error}"),
             Self::Reference(error) => write!(f, "reference target: {error}"),
             Self::Candidate(error) => write!(f, "candidate target: {error}"),

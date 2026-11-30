@@ -26,7 +26,7 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
                                           diff ──► fidelity report                report, dissector
 ```
 
-1. **Capture.** Read a `pcap`/`pcapng`, or record a live conversation with `relay`, a TCP proxy between the client and the device that knows the direction of every message.
+1. **Capture.** Read a `pcap`/`pcapng`, or record a live conversation with `relay`, a TCP or UDP proxy between the client and the device that knows the direction of every message.
 2. **Infer.** Find message boundaries, group messages into types, split them into fields and classify each field (constant, length, counter, enumeration, string, checksum, timestamp, session id, echo). Every inference carries a confidence score.
 3. **Simulate.** Serve the specification as a fake device, or as a fake client when the device is the one that dials out.
 4. **Measure.** Send the same sequence to the real target and to the simulator and compare, level by level.
@@ -69,6 +69,9 @@ camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -
 # From another terminal, label the actions as the client performs them; infer can then use one of them
 camazotz mark "login" -o session.rec
 camazotz infer session.rec --label login -o login.json
+
+# A device that speaks UDP: same routine, one datagram per record (--udp-idle-ms ends the session of a silent peer)
+camazotz relay --transport udp --listen 127.0.0.1:5683 --upstream 192.0.2.10:5683 --role server -o udp.rec
 
 # Capture from a network interface without eBPF (needs a build with `--features live` and libpcap)
 camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
