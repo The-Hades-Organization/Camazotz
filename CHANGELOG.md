@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `answered_requests` no longer counts any later device message as the answer to a request: only a message of a response type linked to a request type, and covering at least a third of that request type's messages, closes the pending request. A spontaneous notice after an unacknowledged publication no longer makes its opcode count as answered. `mqtt` fidelity is unchanged from 0.2.2.
+- Base64 and hex text is no longer reported as encrypted: the entropy check requires the sample to fall outside the base64/hex alphabet before declaring a cipher, and stream ciphers over `xorlen` text are still detected.
+- A length prefix that explains every stream with no leftover bytes is no longer penalised in short captures with a rotating header byte; the penalty applies to weak structures only.
+- `bannerbin` now yields request/response pairs (143 unpaired exchanges drop to 10): the greeting and periodic reports are separated from replies to requests, and the end-to-end test has a floor for the pairs. N4 reads 58.3% (it was 100% only because no pair was measured).
+
 ## [0.2.2] - 2026-11-29
 
 ### Added
