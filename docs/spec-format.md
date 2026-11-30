@@ -306,7 +306,7 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 |---|---|
 | `message`, `field` | Type `id` and index of the field that holds the structure. |
 | `kind` | `tlv` or `records`. |
-| `tag` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness` when wider than 1) or `base128` (a byte with the high bit set continues the tag). |
+| `tag` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness` when wider than 1) or `base128` (a byte with the high bit set continues the tag, up to 5 bytes). |
 | `length` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness`) or `short_long` (a byte below `0x80` is the length; `0x80 + n`, n from 1 to 4, says the length follows in n big-endian bytes). The indefinite form is not read. |
 | `max_depth` | `tlv` only. Deepest nesting seen, 1 to 8; a reader refuses to walk deeper. |
 | `nodes[].path` | Stable identifier of a node: `/` and the tag in lowercase hex, one step per level. `[]` after a step means the tag repeats at that level (not on the last step). Never renamed once published. |

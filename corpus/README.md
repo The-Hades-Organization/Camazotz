@@ -23,6 +23,7 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | tlvkeyed (synthetic) | UDP, one datagram per message, three request types (get, get-next, set) under one outer tag that differ only by a depth-2 tag, one shared response tag | 240 | [`tlvkeyed/`](tlvkeyed/NOTES.md) |
 | tlvreplies (synthetic) | UDP, one datagram per message, four request types and four response types under one outer tag, told apart only by a depth-2 tag, echoed 4-byte id, responses partly out of order | 348 | [`tlvreplies/`](tlvreplies/NOTES.md) |
 | tlvshared (synthetic) | UDP, one datagram per message, four request types under one outer tag that differ only by a depth-2 tag, every response with one depth-2 tag and the echoed 4-byte id, responses partly out of order | 366 | [`tlvshared/`](tlvshared/NOTES.md) |
+| tlvshortid (synthetic) | UDP, one datagram per message, two read request types under one outer tag, 1-byte echoed id, 2.5% of the requests long enough to need the long length form | 400 | [`tlvshortid/`](tlvshortid/NOTES.md) |
 
 Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
@@ -44,11 +45,12 @@ python3 corpus/scripts/generate.py --check
 `nesttlv` has its own generator too: `python3 corpus/scripts/generate_nesttlv.py` (and `--check`).
 `tlvkeyed` has its own generator too: `python3 corpus/scripts/generate_tlvkeyed.py` (and `--check`).
 `tlvshared` has its own generator too: `python3 corpus/scripts/generate_tlvshared.py` (and `--check`).
+`tlvshortid` has its own generator too: `python3 corpus/scripts/generate_tlvshortid.py` (and `--check`).
 `tlvreplies` has its own generator too: `python3 corpus/scripts/generate_tlvreplies.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.
