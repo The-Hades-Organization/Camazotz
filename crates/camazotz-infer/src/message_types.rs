@@ -25,6 +25,9 @@ const MIN_LINK_SHARE: f32 = 0.5;
 /// dividem a tag externa: abaixo disso são pares espúrios, não um método.
 const MIN_TLV_LINK_SHARE: f32 = 0.1;
 
+/// Mínimo de respostas para tratar o par de tags comum como um tipo compartilhado.
+const MIN_SHARED_RESPONSES: usize = 4;
+
 /// Se o segundo tipo de pedido leva esta parcela das respostas, a ligação é ambígua.
 const AMBIGUOUS_LINK_SHARE: f32 = 0.3;
 
@@ -363,6 +366,47 @@ fn groups_from_type_key(proposal: &type_key::Proposal, indexes: &[usize], total:
         .collect()
 }
 
+/// As duas primeiras tags de uma mensagem que é um bloco TLV externo inteiro: a externa e a do primeiro bloco interno.
+fn two_level_tags(message: &[u8]) -> Option<(u8, u8)> {
+    if !is_outer_tlv_block(message) {
+        return None;
+    }
+    Some((*message.first()?, *tlv_key::outer_value(message)?.first()?))
+}
+
+/// Quando os pedidos se separam pela tag de segundo nível e todas as respostas dividem a externa e a de segundo nível,
+/// as respostas são um tipo só: nenhum byte delas diz a que pedido respondem, e agrupá-las pelo resto do conteúdo
+/// inventaria tipos ligados ao pedido errado. Quem liga cada uma é o id ecoado.
+fn shared_response_group(responses: &[&[u8]], requests: &[&[u8]], indexes: &[usize]) -> Option<Group> {
+    let (outer, inner) = two_level_tags(responses.first()?)?;
+    if responses.len() < MIN_SHARED_RESPONSES
+        || responses
+            .iter()
+            .any(|message| two_level_tags(message) != Some((outer, inner)))
+    {
+        return None;
+    }
+    let asked: BTreeSet<u8> = requests
+        .iter()
+        .map(|message| {
+            two_level_tags(message)
+                .filter(|(tag, _)| *tag == outer)
+                .map(|(_, inner)| inner)
+        })
+        .collect::<Option<_>>()?;
+    (asked.len() >= 2).then(|| Group {
+        opcode: None,
+        type_key: None,
+        members: indexes.to_vec(),
+        confidence: confidence_from_count(responses.len()),
+        evidence: vec![format!(
+            "all {} message(s) share the outer tag {outer:02x} and the second-level tag {inner:02x}, while the requests use {} second-level tags",
+            responses.len(),
+            asked.len()
+        )],
+    })
+}
+
 /// Infere os tipos a partir dos fluxos e da análise de mensagens (`analyses[i]` é a análise de `flows[i]`).
 pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     let mut result = TypeAnalysis::default();
@@ -394,7 +438,14 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
         // Com chave textual no cabeçalho, um "opcode" feito só de texto é rastro de identificador, não tipo.
         let opcode_proposal = opcode::detect(&members, &excluded)
             .filter(|proposal| key_proposal.is_none() || !opcode::is_textual(&proposal.field, &members));
-        let mut groups = match opcode_proposal {
+        let requests: Vec<&[u8]> = (0..refs.len())
+            .filter(|index| refs[*index].direction == request_direction)
+            .map(|index| bytes[index])
+            .collect();
+        let shared_response = (role == MessageRole::Response)
+            .then(|| shared_response_group(&members, &requests, &indexes))
+            .flatten();
+        let mut groups = match opcode_proposal.filter(|_| shared_response.is_none()) {
             Some(proposal) => {
                 let mut evidence = vec![format!(
                     "the value at bytes {}..{} explains {:.0}% of the variation in other header bytes or in the message size, with {} distinct value(s)",
@@ -422,7 +473,9 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
                 groups_from_opcode(&proposal, &indexes, members.len())
             }
             None => {
-                if let Some(proposal) = key_proposal {
+                if let Some(group) = shared_response {
+                    vec![group]
+                } else if let Some(proposal) = key_proposal {
                     key_field = Some(proposal.field);
                     result
                         .unassigned
@@ -547,14 +600,14 @@ fn link_requests(
             .collect();
         if tlv_link.len() > 1
             && shares_outer_tag(&result.types, &tlv_link, bytes)
-            && (matches!(method, PairingMethod::Echo { .. })
+            && (is_echo(method)
                 || (matches!(method, PairingMethod::Order)
                     && sessions
                         .iter()
                         .all(|session| session.requests.len() == session.responses.len())))
         {
             let linked_total = tlv_link.values().map(Vec::len).sum();
-            let basis = if matches!(method, PairingMethod::Echo { .. }) {
+            let basis = if is_echo(method) {
                 LinkBasis::EchoedId
             } else {
                 LinkBasis::SessionOrder
@@ -789,6 +842,11 @@ fn shares_outer_tag(
                 is_outer_tlv_block(data) && data.first().is_some_and(|tag| *first.get_or_insert(*tag) == *tag)
             })
     })
+}
+
+/// O pareamento se apoia num valor que volta na resposta (janela de bytes ou campo de um bloco TLV).
+fn is_echo(method: PairingMethod) -> bool {
+    matches!(method, PairingMethod::Echo { .. } | PairingMethod::NodeEcho { .. })
 }
 
 fn best_pairs_are_by_method(request: &InferredType) -> bool {

@@ -98,8 +98,16 @@ fn pending_by_echo(spec: &Spec, exchanges: &[Exchange], response_kind: usize, re
         .map(|(_, index)| index)
 }
 
+/// O pedido ainda sem resposta (o mais recente) cujo id a resposta devolve num bloco TLV.
+fn pending_by_block_echo(plan: &Plan, exchanges: &[Exchange], response_kind: usize, response: &[u8]) -> Option<usize> {
+    exchanges.iter().rposition(|exchange| {
+        exchange.response.is_none() && plan.echoes_request_block(response_kind, &exchange.request, response)
+    })
+}
+
 /// Separa a gravação em trocas (pedido e resposta) e mensagens que o dispositivo mandou por conta própria.
-pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
+fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>) {
+    let spec = plan.spec();
     let mut exchanges: Vec<Exchange> = Vec::new();
     let mut unprompted = Vec::new();
     let mut elapsed = Duration::ZERO;
@@ -120,13 +128,16 @@ pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<U
         // Com respostas fora de ordem (rajada), o eco liga a resposta ao pedido dela; sem eco vale o último pedido.
         let target = answers
             .then(|| {
-                kind.and_then(|kind| pending_by_echo(spec, &exchanges, kind, &message.bytes))
-                    .or_else(|| {
-                        exchanges
-                            .len()
-                            .checked_sub(1)
-                            .filter(|last| exchanges[*last].response.is_none())
-                    })
+                kind.and_then(|kind| {
+                    pending_by_echo(spec, &exchanges, kind, &message.bytes)
+                        .or_else(|| pending_by_block_echo(plan, &exchanges, kind, &message.bytes))
+                })
+                .or_else(|| {
+                    exchanges
+                        .len()
+                        .checked_sub(1)
+                        .filter(|last| exchanges[*last].response.is_none())
+                })
             })
             .flatten();
         match target {
@@ -164,7 +175,7 @@ pub fn measure_simulator(
     // seguintes.
     let plan = Plan::build(spec, recording)?.with_state_policy(StatePolicy::Lenient);
     let spec = plan.spec();
-    let (exchanges, unprompted) = split(spec, recording);
+    let (exchanges, unprompted) = split(&plan, recording);
     let data = DataPlan::build(spec);
     let mut tally = Tally::default();
     let mut comparer = Comparer::new(spec).skipping_timestamps();

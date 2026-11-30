@@ -312,7 +312,7 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 | `nodes[].path` | Stable identifier of a node: `/` and the tag in lowercase hex, one step per level. `[]` after a step means the tag repeats at that level (not on the last step). Never renamed once published. |
 | `nodes[].constructed` | The value is itself a block sequence. |
 | `nodes[].occurs` | `one`, `optional` or `many`. |
-| `nodes[].class` | For leaves: `constant` (`value`), `enumeration` (`values`), `counter`, `echo` (`request_path`, a node of a structure of the paired request type, or `request_field`), `identifier` (`encoding`: `base128`), `string` (`encoding`), `volatile` or `unknown`. |
+| `nodes[].class` | For leaves: `constant` (`value`), `enumeration` (`values`), `counter`, `echo` (`request_path`, a node of a structure of the paired request type, or `request_field`; a middle step of `request_path` may be `*`, any tag at that level, for a response shared by request types that differ at that step), `identifier` (`encoding`: `base128`), `string` (`encoding`), `volatile` or `unknown`. |
 | `nodes[].length_range` | Smallest and largest value length seen. |
 | `count_field` | `records` only, optional: index in the type's `fields` of the field that holds the number of records, which must come before `field`. Absent: the records fill the field. |
 | `record` | `records` only: the fields of one record, with the keys of a message field and offsets from the record start. |
@@ -339,11 +339,11 @@ Several request types can share the outer tag of their structure (a get, a set a
 
 | Field | Meaning |
 |---|---|
-| `message` | `id` of a request type with a `tlv` structure; at most one key per type. |
+| `message` | `id` of a type with a `tlv` structure: a request, or a response that has `responds_to_also`; at most one key per type. |
 | `path` | Node of the structure, always two hexadecimal tag steps (`/30/a0`), as in `structures`, without `[]`. |
 | `value` | Optional, lowercase hexadecimal: the node must be a leaf with exactly this value. Without it the key is "the node exists". |
 
-A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. A specification without `tlv_keys` loads and behaves as before.
+A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. When a single response type answers several request types and every message opens with the outer tag, that type has no opcode. Its only depth-2 block is written as its key, which happens only if no other response type has that node. A specification without `tlv_keys` loads and behaves as before.
 
 ## Data
 
@@ -454,7 +454,7 @@ The optional `segmentation` object on a message type records where the two field
 - `initiative` sits on a type that is not `device_to_client`;
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
-- a `tlv_keys` entry names a type that does not exist, is not a request or has no `tlv` structure, repeats a type, has a `path` that is not two hexadecimal steps or not a node of the structure, or a `value` that is not lowercase hexadecimal (or sits on a block);
+- a `tlv_keys` entry names a type that does not exist, is neither a request nor a response with `responds_to_also` or has no `tlv` structure, repeats a type, has a `path` that is not two hexadecimal steps or not a node of the structure, or a `value` that is not lowercase hexadecimal (or sits on a block);
 - a structure names a type or field that does not exist, two structures name the same field, a path is malformed, repeats or names a parent that is not `constructed`, `max_depth` is outside 1 to 8 or below the depth of a path, a `fixed` tag or length has a width other than 1, 2 or 4, an `echo` node names a `request_path` that is not a node of a structure of the request type, a `count_field` does not exist or is not before `field`, or a record has no field of width above 0;
 - a field has width 0 or an `offset + width` that overflows;
 - a `segmentation` has an `agreement` outside 0–1, a disputed `offset` at or beyond the end of the longest field of the type, or a `support` on an `alignment` entry or outside 0–1;
