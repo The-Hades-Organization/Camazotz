@@ -245,8 +245,21 @@ fn given_a_channel_with_a_plugin_when_parsing_then_the_path_and_arguments_are_ke
         Some(ChannelDecryption::Plugin {
             path: "plugins/cipher.py".into(),
             args: vec!["--key".into(), "k".into()],
+            timeout_ms: None,
         })
     );
+}
+
+#[test]
+fn given_a_plugin_timeout_outside_the_range_when_parsing_then_it_is_refused() {
+    for value in [99, 600_001] {
+        let keys = format!("decrypt_plugin = {{ path = \"p.py\", timeout_ms = {value} }}");
+        let error = error_of(&channel_with(&keys));
+        assert!(
+            matches!(error, ManifestError::InvalidPluginTimeout { value: found, .. } if found == value),
+            "{error}"
+        );
+    }
 }
 
 #[test]

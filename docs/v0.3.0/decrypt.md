@@ -113,9 +113,9 @@ New flags in `TargetArgs`, so every command that reads a capture or recording ac
 | `--tls-keylog` | file | none | Decrypt TLS sessions with this key log |
 | `--decrypt-plugin` | executable | none | Decrypt with this plugin. Conflicts with `--tls-keylog` |
 | `--decrypt-plugin-arg` | string, repeatable | none | One argument for the plugin, in order |
-| `--decrypt-plugin-timeout-ms` | 100 to 600 000 | 5 000 | Longest wait for one plugin answer |
+| `--decrypt-plugin-timeout-ms` | 100 to 600 000 | 5 000 | Longest wait for one plugin answer. Overrides `timeout_ms` of the manifest |
 
-The manifest channel gains two optional keys, `tls_keylog` and `decrypt_plugin` (a table with `path` and `args`), with paths relative to the manifest file; the flags conflict with them as `--role` does today. No new exit code.
+The manifest channel gains two optional keys, `tls_keylog` and `decrypt_plugin` (a table with `path`, `args` and `timeout_ms`, from 100 to 600 000), with paths relative to the manifest file; the flags conflict with them as `--role` does today. The exception is `--decrypt-plugin-timeout-ms`, which also applies to a plugin declared in the manifest and wins over its `timeout_ms`; without a plugin from either source it is a usage error. No new exit code.
 
 ## Specification format
 

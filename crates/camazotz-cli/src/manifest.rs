@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use camazotz_capture::{MAX_PLUGIN_TIMEOUT_MS, MIN_PLUGIN_TIMEOUT_MS};
 use serde::Deserialize;
 
 /// Maior nível de fidelidade aceito em `expected_level` (N0 a N5, ver `docs/fidelity.md`).
@@ -69,7 +70,12 @@ pub struct Channel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelDecryption {
     TlsKeylog(PathBuf),
-    Plugin { path: PathBuf, args: Vec<String> },
+    Plugin {
+        path: PathBuf,
+        args: Vec<String>,
+        /// Prazo por resposta; sem ele vale o padrão, e a flag vence os dois.
+        timeout_ms: Option<u64>,
+    },
 }
 
 /// Roteiro de ações executadas pelo cliente legítimo durante a gravação.
@@ -137,6 +143,10 @@ pub enum ManifestError {
         channel: String,
         key: &'static str,
     },
+    InvalidPluginTimeout {
+        channel: String,
+        value: u64,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -190,6 +200,13 @@ impl fmt::Display for ManifestError {
             Self::EmptyDecryptionPath { channel, key } => {
                 write!(f, "channel `{channel}`: `{key}` must not be empty")
             }
+            Self::InvalidPluginTimeout { channel, value } => {
+                write!(
+                    f,
+                    "channel `{channel}`: invalid decrypt_plugin.timeout_ms {value}, \
+                     expected {MIN_PLUGIN_TIMEOUT_MS} to {MAX_PLUGIN_TIMEOUT_MS}"
+                )
+            }
         }
     }
 }
@@ -234,6 +251,7 @@ struct RawDecryptPlugin {
     path: String,
     #[serde(default)]
     args: Vec<String>,
+    timeout_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -359,10 +377,17 @@ impl RawChannel {
                     key: "decrypt_plugin.path",
                 });
             }
-            (None, Some(plugin)) => Some(ChannelDecryption::Plugin {
-                path: PathBuf::from(plugin.path),
-                args: plugin.args,
-            }),
+            (None, Some(plugin)) => {
+                let range = MIN_PLUGIN_TIMEOUT_MS..=MAX_PLUGIN_TIMEOUT_MS;
+                if let Some(value) = plugin.timeout_ms.filter(|value| !range.contains(value)) {
+                    return Err(ManifestError::InvalidPluginTimeout { channel, value });
+                }
+                Some(ChannelDecryption::Plugin {
+                    path: PathBuf::from(plugin.path),
+                    args: plugin.args,
+                    timeout_ms: plugin.timeout_ms,
+                })
+            }
             (None, None) => None,
         };
         Ok(Channel {
