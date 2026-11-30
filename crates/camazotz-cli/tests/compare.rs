@@ -360,3 +360,38 @@ fn a_capture_without_traffic_in_both_directions_exits_four() {
     let output = camazotz(&["compare", "--old", as_str(&one_way), "--new", as_str(&twover("v2"))]);
     assert_eq!(exit_code(&output), 4, "{}", stderr(&output));
 }
+
+/// Duas specs iguais do corpus `tlvkeyed`, a segunda com a chave de segundo nível de um tipo trocada.
+#[test]
+fn given_specs_equal_but_for_a_second_level_key_when_comparing_then_breaking_fails_the_check() {
+    let dir = workdir("tlv-key");
+    let capture = corpus().join("tlvkeyed/capture.pcap");
+    let old = infer(&capture, &dir, "old");
+    let mut spec: Value = serde_json::from_slice(&std::fs::read(&old).expect("read the spec")).expect("spec is JSON");
+    let original = spec["tlv_keys"][0]["path"].as_str().expect("a key path").to_owned();
+    let moved = "/30/a9";
+    spec["tlv_keys"][0]["path"] = Value::from(moved);
+    // O nó da chave precisa existir na estrutura do tipo para a spec seguir válida.
+    let message = spec["tlv_keys"][0]["message"].clone();
+    let structure = spec["structures"]
+        .as_array_mut()
+        .expect("structures")
+        .iter_mut()
+        .find(|structure| structure["message"] == message)
+        .expect("the structure of the keyed type");
+    let nodes = structure["nodes"].as_array_mut().expect("structure nodes");
+    let mut node = nodes
+        .iter()
+        .find(|node| node["path"] == original.as_str())
+        .expect("the keyed node")
+        .clone();
+    node["path"] = Value::from(moved);
+    nodes.push(node);
+    let new = dir.join("new.json");
+    std::fs::write(&new, serde_json::to_vec(&spec).expect("serialize")).expect("write the spec");
+
+    let (same, _) = compare_json(&old, &old, &["--fail-on-change", "breaking"]);
+    assert_eq!(same, 0);
+    let (code, document) = compare_json(&old, &new, &["--fail-on-change", "breaking"]);
+    assert_ne!(code, 0, "{document}");
+}

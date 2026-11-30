@@ -481,3 +481,36 @@ fn given_a_structure_only_in_the_new_version_when_compared_then_the_field_rule_c
     assert_eq!(kinds(&changes), [ChangeKind::FieldRuleChanged]);
     assert!(changes[0].breaking);
 }
+
+fn tlv_keyed(id: &str, path: &str, value: Option<&str>) -> Spec {
+    let mut spec = spec_of(vec![layout_type(id, vec![unknown(0, 4)])]);
+    spec.tlv_keys.push(crate::tlv_key::TlvTypeKey {
+        message: id.to_string(),
+        path: path.to_string(),
+        value: value.map(str::to_string),
+    });
+    spec
+}
+
+#[test]
+fn given_the_same_second_level_key_when_compared_then_nothing_changes() {
+    let old = tlv_keyed("a", "/30/a0", None);
+    let new = tlv_keyed("b", "/30/a0", None);
+    assert!(compare(&old, &new).unwrap().changes.is_empty());
+}
+
+#[test]
+fn given_a_changed_second_level_tag_when_compared_then_the_request_type_is_breaking() {
+    let old = tlv_keyed("a", "/30/a0", None);
+    let new = tlv_keyed("a", "/30/a1", None);
+    let comparison = compare(&old, &new).unwrap();
+    assert!(comparison.summary.breaking > 0, "{:?}", comparison.changes);
+    assert!(kinds(&comparison.changes).contains(&ChangeKind::TypeRemoved));
+}
+
+#[test]
+fn given_a_changed_second_level_value_when_compared_then_the_request_type_is_breaking() {
+    let old = tlv_keyed("a", "/30/a0", Some("01"));
+    let new = tlv_keyed("a", "/30/a0", Some("02"));
+    assert!(compare(&old, &new).unwrap().summary.breaking > 0);
+}

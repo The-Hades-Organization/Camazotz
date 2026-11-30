@@ -343,8 +343,8 @@ struct Matching {
 
 impl Matching {
     fn build(old: &Spec, new: &Spec) -> Self {
-        let old_refs: Vec<TypeRef> = old.messages.iter().map(|ty| own_ref(ty, Side::Old)).collect();
-        let mut new_refs: Vec<TypeRef> = new.messages.iter().map(|ty| own_ref(ty, Side::New)).collect();
+        let old_refs: Vec<TypeRef> = old.messages.iter().map(|ty| own_ref(ty, old, Side::Old)).collect();
+        let mut new_refs: Vec<TypeRef> = new.messages.iter().map(|ty| own_ref(ty, new, Side::New)).collect();
         let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
         for (old_index, old_type) in old.messages.iter().enumerate() {
             for (new_index, new_type) in new.messages.iter().enumerate() {
@@ -352,7 +352,7 @@ impl Matching {
                     continue;
                 }
                 let similarity = layout_similarity(&old_type.fields, &new_type.fields);
-                let identified = has_identity(old_type) || has_identity(new_type);
+                let identified = has_identity(old_type, old) || has_identity(new_type, new);
                 let eligible = if identified {
                     old_refs[old_index] == new_refs[new_index]
                 } else {
@@ -416,20 +416,37 @@ fn index_by_id(messages: &[MessageType]) -> HashMap<String, usize> {
         .collect()
 }
 
-fn has_identity(ty: &MessageType) -> bool {
-    ty.opcode.is_some() || ty.type_key.is_some()
+fn has_identity(ty: &MessageType, spec: &Spec) -> bool {
+    ty.opcode.is_some() || ty.type_key.is_some() || tlv_key_text(ty, spec).is_some()
+}
+
+/// A chave de segundo nível do tipo (`tlv=/30/a0` ou `tlv=/30/a0=0102`): ela entra na identidade, então trocá-la faz o
+/// tipo deixar de casar com o da outra versão.
+fn tlv_key_text(ty: &MessageType, spec: &Spec) -> Option<String> {
+    let key = spec.tlv_keys.iter().find(|key| key.message == ty.id)?;
+    Some(match &key.value {
+        Some(value) => format!("tlv={}={value}", key.path),
+        None => format!("tlv={}", key.path),
+    })
 }
 
 /// A chave própria de um tipo, antes de casar.
-fn own_ref(ty: &MessageType, side: Side) -> TypeRef {
+fn own_ref(ty: &MessageType, spec: &Spec, side: Side) -> TypeRef {
+    let tlv = tlv_key_text(ty, spec);
     let key = match (&ty.opcode, &ty.type_key) {
         (Some(opcode), _) => opcode_key(opcode),
         (None, Some(type_key)) => format!("key={}", type_key.value),
+        (None, None) if tlv.is_some() => String::new(),
         // Um tipo só da versão nova tem chave própria: o id vem da inferência e pode coincidir com o de outro tipo antigo.
         (None, None) => match side {
             Side::Old => format!("layout={}", ty.id),
             Side::New => format!("layout=new:{}", ty.id),
         },
+    };
+    let key = match tlv {
+        Some(tlv) if key.is_empty() => tlv,
+        Some(tlv) => format!("{key}+{tlv}"),
+        None => key,
     };
     TypeRef {
         direction: ty.direction,
