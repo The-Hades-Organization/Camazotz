@@ -229,8 +229,9 @@ impl TlvPlan {
             .collect()
     }
 
-    /// Se `response` devolve, em toda folha de eco de nó, o valor que `request` mandou; `None` quando o tipo não ecoa
-    /// nó ou alguma das mensagens não fecha. Diz de que pedido gravado é uma resposta que chegou fora de ordem.
+    /// Se `response` devolve, em toda folha de eco de nó que ela traz, o valor que `request` mandou (uma folha opcional
+    /// ausente não reprova, mas ao menos uma precisa estar); `None` quando o tipo não ecoa nó ou alguma das mensagens
+    /// não fecha. Diz de que pedido gravado é uma resposta que chegou fora de ordem.
     pub(crate) fn echoes_request(&self, request: &[u8], response: &[u8]) -> Option<bool> {
         let asked = self.request_values(Some(request)).ok()?;
         let region = response.get(self.offset..)?;
@@ -240,13 +241,13 @@ impl TlvPlan {
             Dynamic::EchoNode(pattern) => Some((path, pattern)),
             Dynamic::EchoField(_) | Dynamic::Counter { .. } => None,
         });
-        let (path, pattern) = echoes.next()?;
-        let same = |path: &String, pattern: &String| {
-            asked
-                .node(pattern)
-                .is_some_and(|value| answered.get(path) == Some(value))
-        };
-        Some(same(path, pattern) && echoes.all(|(path, pattern)| same(path, pattern)))
+        let first = echoes.next()?;
+        let mut present = std::iter::once(first)
+            .chain(echoes)
+            .filter_map(|(path, pattern)| Some((answered.get(path)?, pattern)))
+            .peekable();
+        let any = present.peek().is_some();
+        Some(any && present.all(|(value, pattern)| asked.node(pattern) == Some(value)))
     }
 
     /// `bytes` com as folhas dinâmicas vazias (o prefixo antes da estrutura fica como está); `None` quando a região
@@ -983,6 +984,29 @@ mod tests {
             panic!("constructed");
         };
         assert!(matches!(&children[0].body, Body::Leaf(value) if value == &[0x2b, 0x7f]));
+    }
+
+    #[test]
+    fn given_an_optional_echo_leaf_absent_from_the_response_when_checking_the_echo_then_the_id_decides() {
+        let echo = |path: &str| {
+            node(
+                path,
+                false,
+                Some(NodeClass::Echo {
+                    request_path: Some(path.to_owned()),
+                    request_field: None,
+                }),
+            )
+        };
+        let asked = structure("req", vec![node("/30", true, None), node("/30/02", false, None)]);
+        let answered = structure("resp", vec![node("/30", true, None), echo("/30/02"), echo("/30/04")]);
+        let request = message("req", MessageRole::Request, None);
+        let response = message("resp", MessageRole::Response, Some("req"));
+        let plan = TlvPlan::build(&answered, &response, &[], &[(&request, &asked)]).unwrap();
+        let id_only = |id: u8| [0x01, 0x30, 0x03, 0x02, 0x01, id];
+        assert_eq!(plan.echoes_request(&id_only(7), &id_only(7)), Some(true));
+        assert_eq!(plan.echoes_request(&id_only(8), &id_only(7)), Some(false));
+        assert_eq!(plan.echoes_request(&id_only(7), &[0x01, 0x30, 0x00]), Some(false));
     }
 
     #[test]
