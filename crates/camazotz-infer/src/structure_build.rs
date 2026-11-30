@@ -440,8 +440,14 @@ fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str, opens_every_messag
     let (direction, role) = (first.direction, first.role);
     // A única resposta de vários tipos de pedido é reconhecida pela chave TLV: se a tag abre toda mensagem da captura,
     // nos dois sentidos, ela não vira opcode. Com outros tipos de resposta o opcode fica, pois é o que os classifica.
+    // As condições são as de `node_key::shared_response_keys`: sem a chave, tirar o opcode deixaria o tipo sem nada.
     let keyed_by_node = role == MessageRole::Response
         && !first.responds_to_also.is_empty()
+        && nodes
+            .iter()
+            .filter(|node| node.constructed && node.path.matches('/').count() == 2)
+            .count()
+            == 1
         && spec.messages.iter().filter(|other| other.role == role).count() == 1;
     // Outro tipo da mesma direção e papel sem assinatura própria dividiria a tag com este: ela não os separa.
     let taken = spec.messages.iter().any(|other| {
