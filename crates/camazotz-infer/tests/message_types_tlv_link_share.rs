@@ -92,7 +92,10 @@ fn given_a_request_type_under_the_share_threshold_when_linking_then_it_stays_out
         .filter(|kind| kind.role == MessageRole::Request)
         .collect();
     assert_eq!(requests.len(), 3, "{:?}", analysis.types);
-    let rare = requests.iter().min_by_key(|kind| kind.messages.len()).expect("tipo raro");
+    let rare = requests
+        .iter()
+        .min_by_key(|kind| kind.messages.len())
+        .expect("tipo raro");
     assert_eq!(rare.messages.len(), SESSIONS);
     let (linked, _) = linked_request_types(&analysis);
     assert_eq!(linked.len(), 2, "{linked:?}");
