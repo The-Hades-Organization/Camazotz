@@ -77,7 +77,7 @@ Fix release. The simulator answered by conversation order when requests of one t
 | Simulator | Candidates restricted to exchanges with the same selector values, nearest exchange for unseen parameters, rotation among equivalent recordings |
 | Fidelity | `request_keyed`: recorded requests replayed in a shuffled order (`--shuffle=SEED`); new corpus protocol `textrpc-keyed`, with an end-to-end floor of 95% |
 
-## v0.3.0: coverage and hard targets, offline
+## v0.3.0: coverage and hard targets, offline, delivered 2026-11-30
 
 Everything works on captures and relay recordings that already exist. Implementation specifications: [v0.3.0/](v0.3.0/README.md).
 
@@ -90,6 +90,8 @@ Everything works on captures and relay recordings that already exist. Implementa
 | Output | Kaitai `.ksy`, Rust parser (`nom`), fuzzing grammar ([emit.md](v0.3.0/emit.md)) |
 | Review | Compare two versions of a protocol, from two captures or two specifications ([compare.md](v0.3.0/compare.md)) |
 | Simulator | Fixes to the choice of the recorded response |
+
+Left out of v0.3.0 and moved to v0.4.0: active learning (L*), mutated resend, non-IP buses and eBPF capture. Known limits are listed in the [changelog](../CHANGELOG.md).
 
 ## v0.4.0: active modes and other buses
 
