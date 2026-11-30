@@ -12,7 +12,7 @@ Camazotz takes the traffic between a device and its legitimate client and produc
 
 The main goal is item 2: get as close as possible to a simulator written by hand by someone who knows the device.
 
-> **Status:** design phase. The workspace compiles, but no command is implemented yet. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** pre-1.0, current version 0.3.1. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
 
 The name comes from Camazotz, the Maya bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Camazotz does the same with protocols.
 
@@ -152,7 +152,7 @@ Test targets (reference simulators, captures, results) live outside the reposito
 
 ## Documentation
 
-- [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0, v0.2.0, v0.3.0).
+- [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0 to v0.4.0).
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
 - [docs/sanitizing.md](docs/sanitizing.md): masking sensitive values in captures and specifications.
