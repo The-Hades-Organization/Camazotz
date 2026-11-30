@@ -532,45 +532,59 @@ pub(crate) fn best_fit(
     best.map(|(_, found)| found)
 }
 
+/// Caminho do pedido que a folha da resposta repete, com as mensagens em que isso aconteceu.
+pub(crate) struct EchoCandidate {
+    pub path: Path,
+    pub hits: Vec<usize>,
+}
+
+/// Se as folhas de resposta bastam para afirmar um eco. Vale sobre a união dos tipos de pedido ligados à resposta: um
+/// tipo raro sozinho não chega ao mínimo e não pode vetar o eco dos demais.
+pub(crate) fn echo_sample_holds<'a>(answered: impl Iterator<Item = &'a Leaf>) -> bool {
+    let values: Vec<&[u8]> = answered
+        .filter(|leaf| leaf.occurrence == 0)
+        .map(|leaf| leaf.value.as_slice())
+        .collect();
+    values.len() >= MIN_ECHO_PAIRS && values.iter().collect::<BTreeSet<_>>().len() >= 2
+}
+
 /// Eco: a folha repete, na primeira ocorrência, o valor de uma folha do pedido pareado. `pairs` liga a mensagem de
-/// resposta à de pedido. Devolve o caminho do pedido e a confiança.
-pub(crate) fn find_echo(
+/// resposta à de pedido. Devolve todos os caminhos do pedido que batem, sem mínimo de amostra: quem chama exige
+/// `echo_sample_holds`.
+pub(crate) fn echo_candidates(
     response: &[Leaf],
     request: &BTreeMap<Path, Vec<Leaf>>,
     pairs: &BTreeMap<usize, usize>,
-) -> Option<(Path, f32, Vec<usize>)> {
+) -> Vec<EchoCandidate> {
     let first_of = |samples: &[Leaf], message: usize| -> Option<Vec<u8>> {
         samples
             .iter()
             .find(|leaf| leaf.message == message && leaf.occurrence == 0)
             .map(|leaf| leaf.value.clone())
     };
-    let answered: Vec<(usize, Vec<u8>)> = response
+    let answered: Vec<(usize, &[u8])> = response
         .iter()
         .filter(|leaf| leaf.occurrence == 0)
-        .map(|leaf| (leaf.message, leaf.value.clone()))
+        .map(|leaf| (leaf.message, leaf.value.as_slice()))
         .collect();
-    let distinct: BTreeSet<&Vec<u8>> = answered.iter().map(|(_, value)| value).collect();
-    if answered.len() < MIN_ECHO_PAIRS || distinct.len() < 2 {
-        return None;
-    }
-    request.iter().find_map(|(path, samples)| {
-        let mut hits = Vec::new();
-        for (message, value) in &answered {
-            let Some(asked) = pairs.get(message).and_then(|ask| first_of(samples, *ask)) else {
-                continue;
-            };
-            if &asked == value {
-                hits.push(*message);
-            }
-        }
-        let holds = hits.len() >= MIN_ECHO_PAIRS && hits.len() as f32 >= MIN_ECHO_SHARE * answered.len() as f32;
-        holds.then(|| {
-            let step = hits.len().div_ceil(8).max(1);
-            let evidence = hits.iter().copied().step_by(step).collect();
-            (path.clone(), confidence_from_count(hits.len()), evidence)
+    request
+        .iter()
+        .filter_map(|(path, samples)| {
+            let hits: Vec<usize> = answered
+                .iter()
+                .filter(|(message, value)| {
+                    let asked = pairs.get(message).and_then(|ask| first_of(samples, *ask));
+                    asked.is_some_and(|asked| asked == *value)
+                })
+                .map(|(message, _)| *message)
+                .collect();
+            let holds = !hits.is_empty() && hits.len() as f32 >= MIN_ECHO_SHARE * answered.len() as f32;
+            holds.then(|| EchoCandidate {
+                path: path.clone(),
+                hits,
+            })
         })
-    })
+        .collect()
 }
 
 #[cfg(test)]
@@ -762,7 +776,24 @@ mod tests {
         )]);
         let response: Vec<Leaf> = (0..6).map(|index| leaf(100 + index, index as u8)).collect();
         let pairs: BTreeMap<usize, usize> = (0..6).map(|index| (100 + index, index)).collect();
-        let (path, _, _) = find_echo(&response, &request, &pairs).expect("echo");
-        assert_eq!(path, vec![vec![0x30], vec![0x02]]);
+        let found = echo_candidates(&response, &request, &pairs);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, vec![vec![0x30], vec![0x02]]);
+        assert!(echo_sample_holds(response.iter()));
+    }
+
+    #[test]
+    fn given_fewer_pairs_than_the_minimum_when_looking_for_echo_then_the_path_is_still_a_candidate() {
+        let leaf = |message: usize| Leaf {
+            message,
+            occurrence: 0,
+            value: vec![9, 7],
+        };
+        let request: BTreeMap<Path, Vec<Leaf>> = BTreeMap::from([(vec![vec![0x30], vec![0x02]], vec![leaf(0)])]);
+        let response = vec![leaf(100)];
+        let pairs = BTreeMap::from([(100, 0)]);
+        assert_eq!(echo_candidates(&response, &request, &pairs).len(), 1);
+        assert!(!echo_sample_holds(response.iter()));
+        assert!(echo_candidates(&[], &request, &pairs).is_empty());
     }
 }

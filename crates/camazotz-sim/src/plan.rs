@@ -585,7 +585,7 @@ impl Plan {
         shift: Option<(usize, isize)>,
     ) -> Response {
         state.sent_unprompted += 1;
-        self.render_shifted(state, kind, bytes, None, shift)
+        self.render_shifted(state, kind, bytes, None, None, shift)
     }
 
     pub fn new_session(&self) -> SessionState {
@@ -716,7 +716,14 @@ impl Plan {
         // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
         let mut response = exchange.map(|exchange| {
             let write_failure = kind.and_then(|index| self.store_write(index, request));
-            let mut response = self.render(state, exchange.response_type, &exchange.response, Some(request));
+            let mut response = self.render_shifted(
+                state,
+                exchange.response_type,
+                &exchange.response,
+                Some(request),
+                Some(&exchange.request),
+                None,
+            );
             if write_failure.is_some() {
                 response.rewrite_reason = write_failure;
             }
@@ -889,7 +896,7 @@ impl Plan {
             // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
             // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
             let comparable = |bytes: &[u8]| {
-                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed) {
+                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed, &[]) {
                     return content;
                 }
                 let layout = ty.resolved(bytes)?;
@@ -918,6 +925,18 @@ impl Plan {
                 .map(|(_, exchange)| exchange)
                 .collect();
             if closest.is_empty() {
+                // Escrita com valor novo: a resposta gravada copia o bloco escrito, que por isso não distingue o
+                // pedido; o simulador o troca pelo do pedido atual.
+                let copying = self.copying_candidates(kind, request, &of_kind);
+                if !copying.is_empty() {
+                    let (pool, dependent) = state_pool(&copying, state);
+                    let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
+                    return Found {
+                        exchange: pool.get(turn).copied(),
+                        dependent,
+                        selection: Some(NEAREST),
+                    };
+                }
                 // Nenhuma troca com o cabeçalho igual: o pedido pode só diferir em valores que mudam sozinhos dentro
                 // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
                 // Só tipos de texto: os tokens da parecença são separadores de texto, e num pedido binário ou TLV
@@ -966,7 +985,13 @@ impl Plan {
     /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
     /// muda sozinho) e a árvore com as folhas ecoadas vazias. `None` quando o tipo não tem essa chave; `Some(None)`
     /// quando o pedido não fecha como a estrutura.
-    fn tlv_request_content(&self, kind: usize, bytes: &[u8], echoed: &[usize]) -> Option<Option<Vec<u8>>> {
+    fn tlv_request_content(
+        &self,
+        kind: usize,
+        bytes: &[u8],
+        echoed: &[usize],
+        blank: &[String],
+    ) -> Option<Option<Vec<u8>>> {
         let key = self.types[kind].request_key.as_ref()?;
         let content = || {
             let prefix = bytes.get(..key.offset())?;
@@ -974,10 +999,31 @@ impl Plan {
             head.fields.retain(|field| field.offset + field.width <= key.offset());
             let layout = head.resolved(prefix)?;
             let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
-            out.extend(key.neutral(bytes)?);
+            out.extend(key.neutral(bytes, blank)?);
             Some(out)
         };
         Some(content())
+    }
+
+    /// As trocas do tipo cuja resposta copiou um bloco do próprio pedido e cujo pedido, sem esse bloco, tem o
+    /// conteúdo de `request`.
+    fn copying_candidates<'a>(&self, kind: usize, request: &[u8], of_kind: &[&'a Exchange]) -> Vec<&'a Exchange> {
+        let echoed = self.echoed_request_fields(&self.spec.messages[kind].id);
+        of_kind
+            .iter()
+            .copied()
+            .filter(|exchange| {
+                let Some(plan) = &self.types[exchange.response_type].tlv else {
+                    return false;
+                };
+                let copied = plan.copied_blocks(&exchange.request, &exchange.response);
+                if copied.is_empty() {
+                    return false;
+                }
+                let content = |bytes: &[u8]| self.tlv_request_content(kind, bytes, &echoed, &copied).flatten();
+                content(request).is_some_and(|wanted| content(&exchange.request) == Some(wanted))
+            })
+            .collect()
     }
 
     /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
@@ -1004,7 +1050,7 @@ impl Plan {
         };
         let tlv = self.types[kind].request_key.is_some();
         let wanted = if tlv {
-            self.tlv_request_content(kind, request, &echoed).flatten()
+            self.tlv_request_content(kind, request, &echoed, &[]).flatten()
         } else {
             ty.resolved(request).map(|layout| comparable(&layout, request))
         };
@@ -1012,7 +1058,7 @@ impl Plan {
             exchange.request_type == kind
                 && wanted.as_ref().is_some_and(|wanted| {
                     if tlv {
-                        self.tlv_request_content(kind, &exchange.request, &echoed)
+                        self.tlv_request_content(kind, &exchange.request, &echoed, &[])
                             .flatten()
                             .as_ref()
                             == Some(wanted)
@@ -1139,9 +1185,10 @@ impl Plan {
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
-        self.render_shifted(state, kind, recorded, request, None)
+        self.render_shifted(state, kind, recorded, request, None, None)
     }
 
+    /// `recorded_request`: o pedido gravado que `recorded` respondeu.
     /// `shift`: (fim do trecho, delta) quando `recorded` já traz o corpo reescrito com outra largura.
     fn render_shifted(
         &self,
@@ -1149,6 +1196,7 @@ impl Plan {
         kind: usize,
         recorded: &[u8],
         request: Option<&[u8]>,
+        recorded_request: Option<&[u8]>,
         shift: Option<(usize, isize)>,
     ) -> Response {
         // A identidade troca a mensagem gravada antes de tudo: corpo, eco, tamanho e checksum partem do valor novo.
@@ -1201,7 +1249,7 @@ impl Plan {
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
                         (None, Some(tlv)) => {
-                            let patched = tlv.apply(base, request, emitted)?;
+                            let patched = tlv.apply(base, request, recorded_request, emitted)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
