@@ -53,6 +53,7 @@ mod tests {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 

@@ -60,6 +60,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass, rule
         evidence: Vec::new(),
         rule,
         delimiter: None,
+        width_from: None,
     }
 }
 

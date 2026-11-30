@@ -253,6 +253,7 @@ mod tests {
                 endianness: Endianness::Big,
             })),
             delimiter: None,
+            width_from: None,
         }
     }
 

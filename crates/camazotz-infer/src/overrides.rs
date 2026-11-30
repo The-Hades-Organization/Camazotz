@@ -345,6 +345,7 @@ mod tests {
             evidence: vec![1, 3],
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 

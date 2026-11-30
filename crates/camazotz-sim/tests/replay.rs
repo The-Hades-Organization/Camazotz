@@ -45,6 +45,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         evidence: Vec::new(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

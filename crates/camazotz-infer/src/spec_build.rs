@@ -410,6 +410,7 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         evidence: finding.messages.clone(),
         rule: Some(FieldRule::Checksum(finding.rule)),
         delimiter: None,
+        width_from: None,
     });
     carved.sort_by_key(|field| field.offset);
     for (index, field) in carved.iter_mut().enumerate() {

@@ -225,6 +225,7 @@ fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
         evidence: item.fitted.members.iter().copied().step_by(step).collect(),
         rule: None,
         delimiter: None,
+        width_from: None,
     });
 }
 
@@ -399,6 +400,7 @@ fn unknown_field(index: usize, offset: usize, width: usize, evidence: &[usize]) 
         evidence: evidence.to_vec(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

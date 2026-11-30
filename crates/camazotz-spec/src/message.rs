@@ -228,14 +228,15 @@ impl MessageType {
         self.request_ids().any(|id| id == request_id)
     }
 
-    /// Algum campo tem largura variável (`delimiter`).
+    /// Algum campo tem largura variável (`delimiter` ou `width_from`).
     pub fn has_variable_fields(&self) -> bool {
-        self.fields.iter().any(|field| field.delimiter.is_some())
+        self.fields.iter().any(Field::is_variable)
     }
 
     /// O tipo com `offset` e `width` de cada campo refeitos para `message`. Campo com `delimiter` mede até a primeira
-    /// ocorrência do byte (ou até o fim, se não houver); a folga entre campos da referência é mantida; o token delimitado vazio fica com largura zero. `None` quando
-    /// a mensagem não comporta os campos. Sem campo variável devolve uma cópia.
+    /// ocorrência do byte (ou até o fim, se não houver); campo com `width_from` mede o valor do campo citado; a folga
+    /// entre campos da referência é mantida; o campo variável vazio fica com largura zero. `None` quando a mensagem
+    /// não comporta os campos. Sem campo variável devolve uma cópia.
     pub fn resolved(&self, message: &[u8]) -> Option<MessageType> {
         self.resolved_until(message, self.fields.len())
     }
@@ -256,20 +257,26 @@ impl MessageType {
         }
         let mut cursor = self.fields.first().map_or(0, |field| field.offset);
         let mut previous_end = cursor;
-        for (field, original) in resolved.fields.iter_mut().zip(&self.fields).take(count) {
+        for (index, original) in self.fields.iter().enumerate().take(count) {
             cursor += original.offset.saturating_sub(previous_end);
             previous_end = original.offset + original.width;
             let rest = message.get(cursor..)?;
-            let width = match original.delimiter {
-                Some(delimiter) => rest.iter().position(|byte| *byte == delimiter).unwrap_or(rest.len()),
-                None => original.width,
+            let width = if let Some(delimiter) = original.delimiter {
+                rest.iter().position(|byte| *byte == delimiter).unwrap_or(rest.len())
+            } else if let Some(source) = original.width_from {
+                // O campo citado vem antes, então já está resolvido para esta mensagem.
+                let source = resolved.fields[..index].get(source)?;
+                let bytes = message.get(source.offset..source.offset + source.width)?;
+                usize::try_from(source.unsigned(bytes)?).ok()?
+            } else {
+                original.width
             };
-            // Um token delimitado pode vir vazio (o parâmetro ausente); o campo fixo nunca tem largura zero.
-            if (width == 0 && original.delimiter.is_none()) || width > rest.len() {
+            // Um campo variável pode vir vazio (o parâmetro ausente); o campo fixo nunca tem largura zero.
+            if (width == 0 && !original.is_variable()) || width > rest.len() {
                 return None;
             }
-            field.offset = cursor;
-            field.width = width;
+            resolved.fields[index].offset = cursor;
+            resolved.fields[index].width = width;
             cursor += width;
         }
         Some(resolved)
@@ -342,6 +349,7 @@ mod resolved_tests {
             evidence: vec![],
             rule: None,
             delimiter,
+            width_from: None,
         }
     }
 
@@ -391,6 +399,27 @@ mod resolved_tests {
         assert_eq!(spans, vec![(0, 0), (0, 1), (1, 2)]);
         let fixed = message_type(vec![field(0, 2, None), field(2, 1, Some(0))]);
         assert_eq!(fixed.resolved(b"a"), None);
+    }
+
+    fn sized(offset: usize, width: usize, source: usize) -> Field {
+        Field {
+            width_from: Some(source),
+            ..field(offset, width, None)
+        }
+    }
+
+    #[test]
+    fn a_field_takes_its_width_from_the_earlier_field_in_each_message() {
+        let ty = message_type(vec![field(0, 2, None), sized(2, 3, 0), field(5, 2, None)]);
+        let spans = |message: &[u8]| {
+            let resolved = ty.resolved(message)?;
+            Some(resolved.fields.iter().map(|f| (f.offset, f.width)).collect::<Vec<_>>())
+        };
+        assert_eq!(spans(b"\x00\x05abcdeID"), Some(vec![(0, 2), (2, 5), (7, 2)]));
+        assert_eq!(spans(b"\x00\x00ID"), Some(vec![(0, 2), (2, 0), (2, 2)]));
+        assert_eq!(spans(b"\x00\x05abID"), None);
+        assert_eq!(spans(b"\x00"), None);
+        assert_eq!(ty.field_span(b"\x00\x01aID", 2), Some(3..5));
     }
 
     #[test]

@@ -113,6 +113,7 @@ A type whose `opcode` has a `mask` covers every flag combination of that opcode.
 | `evidence` | Indexes of the capture messages that support the classification |
 | `rule` | Optional, only with `size`, `counter`, `echo`, `timestamp`, `checksum` or `session_id`: how to recompute the field, see below |
 | `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
+| `width_from` | Optional integer: index, in the same `fields` list, of an earlier field whose value is the width of this one, see below |
 
 ### Semantic classes
 
@@ -134,6 +135,8 @@ A type whose `opcode` has a `mask` covers every flag combination of that opcode.
 ### Variable-width fields
 
 Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. In the file the field always has `width` of at least 1; in a message where the token is empty (two delimiters in a row) the walk gives it width 0, and the simulator accepts that.
+
+A field with `width_from` runs from where the previous field ended for as many bytes as the value of the field it names (read as an unsigned integer in that field's `endianness`), as in a text preceded by its length. The named field comes earlier in the list, has fixed width of at most 8 bytes, and a field never has both `delimiter` and `width_from`. A value of 0 gives an empty field; a value that runs past the end of the message means the message does not fit the type. Offsets of the following fields are recomputed as for `delimiter`, and a reader that does not know `width_from` treats the field as fixed-width.
 
 ### Field rule
 

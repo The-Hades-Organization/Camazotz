@@ -25,6 +25,7 @@ fn field_with(offset: usize, width: usize, semantics: SemanticClass) -> Field {
         evidence: (0..8).collect(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

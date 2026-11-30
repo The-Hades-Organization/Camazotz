@@ -258,4 +258,31 @@ pub struct Field {
     /// `offset` e `width` descrevem então a mensagem de referência; `MessageType::resolved` refaz ambos por mensagem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delimiter: Option<u8>,
+    /// Largura variável: o índice, na lista de campos do mesmo tipo, do campo anterior cujo valor (inteiro sem sinal,
+    /// na ordem de bytes dele) é a largura deste em bytes. Zero vale (o texto vazio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_from: Option<usize>,
+}
+
+/// Maior largura, em bytes, de um campo que dá a largura de outro.
+pub const MAX_WIDTH_SOURCE_BYTES: usize = 8;
+
+impl Field {
+    /// A largura muda de mensagem para mensagem (`delimiter` ou `width_from`).
+    pub fn is_variable(&self) -> bool {
+        self.delimiter.is_some() || self.width_from.is_some()
+    }
+
+    /// O valor do campo lido como inteiro sem sinal; `None` quando está vazio ou passa de
+    /// [`MAX_WIDTH_SOURCE_BYTES`].
+    pub fn unsigned(&self, bytes: &[u8]) -> Option<u64> {
+        if bytes.is_empty() || bytes.len() > MAX_WIDTH_SOURCE_BYTES {
+            return None;
+        }
+        let push = |value: u64, byte: &u8| (value << 8) | u64::from(*byte);
+        Some(match self.endianness {
+            Endianness::Big => bytes.iter().fold(0, push),
+            Endianness::Little => bytes.iter().rev().fold(0, push),
+        })
+    }
 }

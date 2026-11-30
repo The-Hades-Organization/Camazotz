@@ -188,6 +188,7 @@ impl TypeFields {
                 evidence: field.messages.clone(),
                 rule: None,
                 delimiter: field.delimiter,
+                width_from: None,
             })
             .collect()
     }

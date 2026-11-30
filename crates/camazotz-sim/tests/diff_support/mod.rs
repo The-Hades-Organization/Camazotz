@@ -28,6 +28,7 @@ fn field(name: &str, offset: usize, semantics: SemanticClass) -> Field {
         evidence: vec![0],
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

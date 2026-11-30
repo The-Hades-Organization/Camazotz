@@ -42,8 +42,8 @@ pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{
     ChecksumAlgorithm, ChecksumPosition, ChecksumRule, Confidence, CounterRule, CrcParams, EchoRule, Endianness, Field,
-    FieldRule, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding, TimestampFormat,
-    TimestampRule,
+    FieldRule, MAX_WIDTH_SOURCE_BYTES, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding,
+    TimestampFormat, TimestampRule,
 };
 pub use framing::{
     FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming, StreamFraming,

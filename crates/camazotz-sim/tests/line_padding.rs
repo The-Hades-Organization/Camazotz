@@ -25,6 +25,7 @@ fn constant(name: &str, offset: usize, bytes: &[u8]) -> Field {
         evidence: Vec::new(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

@@ -39,6 +39,7 @@ fn wide_constant() -> Field {
         evidence: Vec::new(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 
