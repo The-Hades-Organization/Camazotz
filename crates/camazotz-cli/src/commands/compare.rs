@@ -5,7 +5,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use camazotz_capture::DeviceRole as CaptureRole;
+use camazotz_capture::{DeviceRole as CaptureRole, Direction};
+use camazotz_infer::TypeAnalysis;
 use camazotz_spec::{Change, ChangeKind, Comparison, Spec, compare};
 use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
@@ -102,7 +103,7 @@ fn load_version<'a>(path: &'a Path, profile: &Profile) -> Result<Version<'a>, Cl
     }
     let dataset = Dataset::load(path, profile)?;
     let Inferred { spec, types } = infer_spec(&dataset, profile, &InferOptions::default())?;
-    if lacks_request_type(&spec, &types) {
+    if lacks_traffic_in_both_directions(&types) || lacks_request_type(&spec, &types) {
         return Err(no_request_type_error(false));
     }
     Ok(Version {
@@ -110,6 +111,13 @@ fn load_version<'a>(path: &'a Path, profile: &Profile) -> Result<Version<'a>, Cl
         source: Source::Capture,
         spec,
     })
+}
+
+/// Sem mensagem em um dos sentidos não há o que comparar: não existe pedido pareado com resposta.
+fn lacks_traffic_in_both_directions(types: &TypeAnalysis) -> bool {
+    [Direction::ToDevice, Direction::FromDevice]
+        .iter()
+        .any(|side| types.messages.iter().all(|message| message.direction != *side))
 }
 
 fn starts_with_brace(path: &Path) -> Result<bool, CliError> {
