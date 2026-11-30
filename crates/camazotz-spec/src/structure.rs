@@ -373,6 +373,23 @@ pub(crate) fn validate(structures: &[Structure], messages: &[MessageType]) -> Re
     Ok(())
 }
 
+/// Um passo de `request_path` que casa um bloco de qualquer tag: o eco de uma resposta comum a vários tipos de
+/// pedido, que se separam justamente por essa tag.
+const ANY_STEP: &str = "*";
+
+/// Se o caminho de um nó (`path`) é alcançado pelo caminho `pattern` de um eco.
+pub fn path_matches(pattern: &str, path: &str) -> bool {
+    let (pattern, path) = (normalized_path(pattern), normalized_path(path));
+    let (mut wanted, mut steps) = (pattern.split('/'), path.split('/'));
+    loop {
+        match (wanted.next(), steps.next()) {
+            (None, None) => return true,
+            (Some(want), Some(step)) if want == step || (want == ANY_STEP && !step.is_empty()) => {}
+            _ => return false,
+        }
+    }
+}
+
 fn validate_nodes(
     id: &str,
     message: &MessageType,
@@ -428,7 +445,7 @@ fn validate_nodes(
                     (Some(path), _) => structures.iter().any(|other| {
                         other.message == request.id
                             && matches!(&other.shape, StructureShape::Tlv { nodes, .. }
-                                if nodes.iter().any(|candidate| candidate.path == *path))
+                                if nodes.iter().any(|candidate| path_matches(path, &candidate.path)))
                     }),
                     (None, Some(index)) => *index < request.fields.len(),
                     (None, None) => false,

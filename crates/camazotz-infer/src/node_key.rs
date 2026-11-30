@@ -101,7 +101,43 @@ pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Re
             spec = candidate;
         }
     }
+    for key in shared_response_keys(&spec) {
+        let mut candidate = spec.clone();
+        candidate.tlv_keys.push(key);
+        if candidate.validate().is_ok() && confirmed(&candidate, flows, types) {
+            spec = candidate;
+        }
+    }
     Ok(spec)
+}
+
+/// A resposta comum a vários tipos de pedido não tem opcode (a tag externa abre toda mensagem e a de segundo nível não
+/// está num deslocamento fixo): o nó de segundo nível, o único dela, é o que a reconhece.
+fn shared_response_keys(spec: &Spec) -> Vec<TlvTypeKey> {
+    spec.messages
+        .iter()
+        .filter(|message| {
+            message.role == MessageRole::Response && !message.responds_to_also.is_empty() && message.opcode.is_none()
+        })
+        .filter_map(|message| {
+            let structure = spec
+                .structures
+                .iter()
+                .find(|structure| structure.message == message.id)?;
+            let StructureShape::Tlv { nodes, .. } = &structure.shape else {
+                return None;
+            };
+            let mut second = nodes
+                .iter()
+                .filter(|node| node.constructed && node.path.matches('/').count() == 2);
+            let path = second.next()?.path.clone();
+            second.next().is_none().then(|| TlvTypeKey {
+                message: message.id.clone(),
+                path,
+                value: None,
+            })
+        })
+        .collect()
 }
 
 /// Para cada tipo do grupo, o candidato que ele carrega quase sempre e os outros quase nunca; `None` se algum tipo

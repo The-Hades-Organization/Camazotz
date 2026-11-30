@@ -33,7 +33,7 @@ pub(crate) struct Proposal {
 }
 
 /// Lê o comprimento de um bloco em `message[at..]`: devolve (bytes do cabeçalho, tamanho do valor).
-fn read_length(message: &[u8], at: usize) -> Option<(usize, usize)> {
+pub(crate) fn read_length(message: &[u8], at: usize) -> Option<(usize, usize)> {
     let first = *message.get(at)?;
     if first < 0x80 {
         return Some((1, usize::from(first)));
@@ -50,7 +50,7 @@ fn read_length(message: &[u8], at: usize) -> Option<(usize, usize)> {
 }
 
 /// O conteúdo do bloco único que ocupa a mensagem inteira, ou `None`.
-fn outer_value(message: &[u8]) -> Option<&[u8]> {
+pub(crate) fn outer_value(message: &[u8]) -> Option<&[u8]> {
     let (header, size) = read_length(message, 1)?;
     let start = 1 + header;
     (start + size == message.len()).then(|| &message[start..])
