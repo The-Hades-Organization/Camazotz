@@ -379,15 +379,19 @@ impl RecordKey {
             return Err(BadRecord);
         }
         let mut buffer = cipher.to_vec();
-        let blocks = buffer.chunks_exact_mut(AES_BLOCK);
+        let (blocks, _) = buffer.as_chunks_mut::<AES_BLOCK>();
         match key_len {
             16 => {
                 let mut decryptor = cbc::Decryptor::<Aes128>::new_from_slices(&self.key, iv).map_err(|_| BadRecord)?;
-                blocks.for_each(|block| decryptor.decrypt_block_mut(block.into()));
+                blocks
+                    .iter_mut()
+                    .for_each(|block| decryptor.decrypt_block_mut(block.into()));
             }
             32 => {
                 let mut decryptor = cbc::Decryptor::<Aes256>::new_from_slices(&self.key, iv).map_err(|_| BadRecord)?;
-                blocks.for_each(|block| decryptor.decrypt_block_mut(block.into()));
+                blocks
+                    .iter_mut()
+                    .for_each(|block| decryptor.decrypt_block_mut(block.into()));
             }
             _ => return Err(BadRecord),
         }
@@ -425,9 +429,16 @@ fn xor_nonce(iv: &[u8], seq: u64) -> Vec<u8> {
     nonce
 }
 
+/// Tamanho do nonce do AES-GCM e do ChaCha20-Poly1305 (RFC 8446 seção 5.3).
+const AEAD_NONCE_LEN: usize = 12;
+
 fn aead_open(aead: AeadKind, key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, BadRecord> {
     let payload = Payload { msg: sealed, aad };
-    let nonce = nonce.try_into().map_err(|_| BadRecord)?;
+    // `into` entra em pânico com tamanho errado; todo AEAD aqui usa nonce de 12 bytes.
+    if nonce.len() != AEAD_NONCE_LEN {
+        return Err(BadRecord);
+    }
+    let nonce = nonce.into();
     match aead {
         AeadKind::Aes128Gcm => Aes128Gcm::new_from_slice(key)
             .map_err(|_| BadRecord)?

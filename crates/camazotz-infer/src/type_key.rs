@@ -79,7 +79,7 @@ pub(crate) fn token(message: &[u8], field: KeyField) -> Option<&[u8]> {
 }
 
 /// Terminadores de linha: onde um comando sem argumento acaba (`LIST\n`), sem que o terminador entre no token.
-const LINE_TERMINATORS: [u8; 2] = [b'\r', b'\n'];
+const LINE_TERMINATORS: &[u8; 2] = b"\r\n";
 
 /// O valor textual do token, se for legível (ASCII imprimível, tamanho limitado). O token acaba no primeiro
 /// terminador de linha, para que um comando sem argumento tenha o mesmo valor que os demais.
