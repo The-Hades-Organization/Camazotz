@@ -193,7 +193,11 @@ pub(crate) fn classify(field: &Field, textual: bool, sensitive: Option<Sensitive
         }
         _ => {}
     }
-    if is_number_width(field.width) { Kind::Number } else { Kind::Bytes }
+    if is_number_width(field.width) {
+        Kind::Number
+    } else {
+        Kind::Bytes
+    }
 }
 
 /// Os layouts de todos os tipos da especificação, na ordem dela.
@@ -209,10 +213,7 @@ fn build<'a>(spec: &'a Spec, message: &'a MessageType, ident: String) -> Layout<
     let textual = is_textual(message);
     let mut sorted: Vec<usize> = (0..message.fields.len()).collect();
     sorted.sort_by_key(|index| message.fields[*index].offset);
-    let structure = spec
-        .structures
-        .iter()
-        .find(|candidate| candidate.message == message.id);
+    let structure = spec.structures.iter().find(|candidate| candidate.message == message.id);
     let body = spec.bodies.iter().find(|candidate| candidate.message == message.id);
 
     let mut used = HashSet::new();
@@ -309,14 +310,22 @@ fn open_window(mut steps: Vec<Step<'_>>) -> Vec<Step<'_>> {
         _ => false,
     });
     let Some(position) = position else { return steps };
-    let variable_before = steps[..position]
-        .iter()
-        .any(|step| matches!(step, Step::Field(FieldStep { kind: Kind::Delimited(_), .. })));
+    let variable_before = steps[..position].iter().any(|step| {
+        matches!(
+            step,
+            Step::Field(FieldStep {
+                kind: Kind::Delimited(_),
+                ..
+            })
+        )
+    });
     if variable_before {
         return steps;
     }
     let rest = steps.split_off(position + 1);
-    let Some(Step::Field(size)) = steps.last() else { return steps };
+    let Some(Step::Field(size)) = steps.last() else {
+        return steps;
+    };
     let Some(FieldRule::Size(rule)) = size.field.rule else {
         return steps;
     };
@@ -399,14 +408,21 @@ pub(crate) fn describe(spec: &Spec, layout: &Layout<'_>, step: &FieldStep<'_>) -
         (SemanticClass::Size, _) => Some("size".to_owned()),
         (SemanticClass::Variants { values }, _) => Some(format!(
             "one of {}",
-            values.iter().map(|value| hex_literal(value)).collect::<Vec<_>>().join(", ")
+            values
+                .iter()
+                .map(|value| hex_literal(value))
+                .collect::<Vec<_>>()
+                .join(", ")
         )),
         _ => None,
     }
 }
 
 fn request_field_name<'a>(spec: &'a Spec, response: &MessageType, index: usize) -> Option<&'a str> {
-    let request = spec.messages.iter().find(|m| Some(&m.id) == response.responds_to.as_ref())?;
+    let request = spec
+        .messages
+        .iter()
+        .find(|m| Some(&m.id) == response.responds_to.as_ref())?;
     request.fields.get(index).map(|field| field.name.as_str())
 }
 

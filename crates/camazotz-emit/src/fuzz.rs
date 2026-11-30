@@ -122,7 +122,12 @@ impl Grammar {
         for (position, (name, alternatives)) in self.rules.iter().enumerate() {
             let body: Vec<String> = alternatives
                 .iter()
-                .map(|symbols| format!("[{}]", symbols.iter().map(|s| json_string(s)).collect::<Vec<_>>().join(", ")))
+                .map(|symbols| {
+                    format!(
+                        "[{}]",
+                        symbols.iter().map(|s| json_string(s)).collect::<Vec<_>>().join(", ")
+                    )
+                })
                 .collect();
             let comma = if position + 1 == self.rules.len() { "" } else { "," };
             let _ = writeln!(out, "  {}: [{}]{comma}", json_string(name), body.join(", "));
@@ -293,7 +298,11 @@ impl<'a> Builder<'a> {
     }
 
     fn random_byte(&mut self, textual: bool) -> String {
-        if textual { self.grammar.printable() } else { self.grammar.byte() }
+        if textual {
+            self.grammar.printable()
+        } else {
+            self.grammar.byte()
+        }
     }
 
     fn field(&mut self, layout: &Layout<'a>, step: &FieldStep<'a>, out: &mut Vec<String>, fixups: &mut Vec<Fixup>) {
@@ -313,7 +322,9 @@ impl<'a> Builder<'a> {
             (Kind::Constant(value), _) => out.extend(literal(value)),
             (_, SemanticClass::Variants { values }) => {
                 let name = format!("{}_{}", layout.ident, step.name);
-                let symbol = self.grammar.define(&name, || values.iter().map(|value| literal(value)).collect());
+                let symbol = self
+                    .grammar
+                    .define(&name, || values.iter().map(|value| literal(value)).collect());
                 out.push(symbol);
             }
             (Kind::Number, SemanticClass::Enumeration { values }) => {
@@ -354,7 +365,11 @@ impl<'a> Builder<'a> {
     /// Fixups do campo: o que a especificação diz dele e a gramática não escreve.
     fn field_fixups(&mut self, layout: &Layout<'a>, step: &FieldStep<'a>, fixups: &mut Vec<Fixup>) {
         let field = step.field;
-        let format = if step.kind == Kind::DecimalText { ", \"format\": \"ascii_decimal\"" } else { "" };
+        let format = if step.kind == Kind::DecimalText {
+            ", \"format\": \"ascii_decimal\""
+        } else {
+            ""
+        };
         let head = |field: &Field| {
             format!(
                 "\"offset\": {}, \"width\": {}, \"endianness\": \"{}\"",
@@ -441,9 +456,18 @@ impl<'a> Builder<'a> {
         fixups: &mut Vec<Fixup>,
     ) {
         match &structure.shape {
-            StructureShape::Tlv { tag, length, max_depth, nodes } => {
+            StructureShape::Tlv {
+                tag,
+                length,
+                max_depth,
+                nodes,
+            } => {
                 let depth = self.options.max_depth.min(*max_depth);
-                let blocks = TlvGrammar { layout: &layout.ident, nodes, depth };
+                let blocks = TlvGrammar {
+                    layout: &layout.ident,
+                    nodes,
+                    depth,
+                };
                 let level = blocks.level(self, "");
                 out.extend(level);
                 let constructed: Vec<String> = nodes
@@ -475,9 +499,9 @@ impl<'a> Builder<'a> {
                 }
                 self.replace(&record_symbol, vec![symbols]);
                 let list_name = format!("{}_records", layout.ident);
-                let list = self
-                    .grammar
-                    .define(&list_name, || (0..=MAX_RECORDS).map(|n| vec![record_symbol.clone(); n]).collect());
+                let list = self.grammar.define(&list_name, || {
+                    (0..=MAX_RECORDS).map(|n| vec![record_symbol.clone(); n]).collect()
+                });
                 out.push(list);
                 if let Some(index) = count_field {
                     let count = &layout.message.fields[*index];
@@ -539,7 +563,11 @@ impl<'a> Builder<'a> {
                 .find(|layout| layout.message.id == id)
                 .map(|layout| format!("<{}>", layout.ident))
         };
-        let direction_of = |id: &str| all.iter().find(|layout| layout.message.id == id).map(|l| l.message.direction);
+        let direction_of = |id: &str| {
+            all.iter()
+                .find(|layout| layout.message.id == id)
+                .map(|l| l.message.direction)
+        };
         let state_name = |state: &str, left: usize| format!("<session_{}_{left}>", crate::layout::snake(state));
         let mut rules: Vec<(String, Vec<Vec<String>>)> = Vec::new();
         let mut seen = HashSet::new();
@@ -553,11 +581,15 @@ impl<'a> Builder<'a> {
             let mut alternatives = vec![Vec::new()];
             if left > 0 {
                 for transition in machine.transitions.iter().filter(|t| t.from == state) {
-                    let Some(direction) = direction_of(&transition.message_type) else { continue };
+                    let Some(direction) = direction_of(&transition.message_type) else {
+                        continue;
+                    };
                     let next = state_name(&transition.to, left - 1);
                     pending.push((transition.to.clone(), left - 1));
                     if direction == self.options.direction {
-                        let Some(message) = symbol_of(&transition.message_type) else { continue };
+                        let Some(message) = symbol_of(&transition.message_type) else {
+                            continue;
+                        };
                         any_message = true;
                         alternatives.push(vec![message, next]);
                     } else {
@@ -614,7 +646,10 @@ fn length_json(length: LengthForm) -> String {
 
 fn form_json(width: usize, endianness: Option<Endianness>) -> String {
     let endianness = endianness.unwrap_or(Endianness::Big);
-    format!("{{\"form\": \"fixed\", \"width\": {width}, \"endianness\": \"{}\"}}", endianness_name(endianness))
+    format!(
+        "{{\"form\": \"fixed\", \"width\": {width}, \"endianness\": \"{}\"}}",
+        endianness_name(endianness)
+    )
 }
 
 /// Blocos TLV como nonterminais por nível: cada caminho de nó tem o seu, a profundidade corta onde `--max-depth` manda.
@@ -631,7 +666,11 @@ impl TlvGrammar<'_> {
         for node in self.children(parent) {
             let block = self.block(builder, node);
             let normalized = normalized_path(&node.path);
-            let name = format!("{}_blocks_{}", self.layout, normalized.trim_start_matches('/').replace('/', "_"));
+            let name = format!(
+                "{}_blocks_{}",
+                self.layout,
+                normalized.trim_start_matches('/').replace('/', "_")
+            );
             let occurrences: Vec<Vec<String>> = match node.occurs.unwrap_or(Occurs::One) {
                 Occurs::One => vec![vec![block]],
                 Occurs::Optional => vec![Vec::new(), vec![block]],
@@ -659,7 +698,11 @@ impl TlvGrammar<'_> {
     /// `<..._blk_30>` = tag, marca de abertura, valor, marca de fechamento.
     fn block(&self, builder: &mut Builder<'_>, node: &StructureNode) -> String {
         let normalized = normalized_path(&node.path);
-        let name = format!("{}_blk_{}", self.layout, normalized.trim_start_matches('/').replace('/', "_"));
+        let name = format!(
+            "{}_blk_{}",
+            self.layout,
+            normalized.trim_start_matches('/').replace('/', "_")
+        );
         let symbol = format!("<{name}>");
         if builder.grammar.names.contains(&symbol) {
             return symbol;
@@ -688,7 +731,9 @@ impl TlvGrammar<'_> {
     fn leaf(&self, builder: &mut Builder<'_>, node: &StructureNode, block: &str) -> String {
         let byte = builder.grammar.byte();
         let printable = builder.grammar.printable();
-        let range = node.length_range.map_or((0, 4), |range| (range.min, range.max.min(256)));
+        let range = node
+            .length_range
+            .map_or((0, 4), |range| (range.min, range.max.min(256)));
         let mut alternatives: Vec<Vec<String>> = Vec::new();
         match &node.class {
             Some(NodeClass::Constant { value }) => alternatives.push(literal(value)),
@@ -696,7 +741,11 @@ impl TlvGrammar<'_> {
                 alternatives.extend(values.iter().map(|value| literal(value)));
             }
             class => {
-                let filler = if matches!(class, Some(NodeClass::String { .. })) { printable } else { byte };
+                let filler = if matches!(class, Some(NodeClass::String { .. })) {
+                    printable
+                } else {
+                    byte
+                };
                 for length in [range.0, range.1] {
                     alternatives.push(vec![filler.clone(); length]);
                 }
@@ -722,7 +771,9 @@ fn json_documents(fields: &[JsonField]) -> Vec<String> {
             if field.optional && index % 2 == 0 {
                 continue;
             }
-            let Some(path) = parse_json_path(&field.path) else { continue };
+            let Some(path) = parse_json_path(&field.path) else {
+                continue;
+            };
             let leaf = json_leaf(field, index);
             root.insert(&path, leaf);
         }

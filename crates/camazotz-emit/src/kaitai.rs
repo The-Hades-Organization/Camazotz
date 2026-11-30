@@ -2,6 +2,7 @@
 //! interpretador. O interpretador lê os bytes de uma mensagem com o mesmo modelo que o YAML descreve, e é com ele que
 //! os testes provam que o arquivo chega ao fim de cada mensagem do corpus com o tipo que a especificação atribui.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -36,7 +37,10 @@ impl std::fmt::Display for KaitaiError {
         match self {
             Self::NoMessage => f.write_str("specification has no message type"),
             Self::InvalidName(name) => {
-                write!(f, "`{name}` is not a valid Kaitai id: use letters, digits and `_`, starting with a letter")
+                write!(
+                    f,
+                    "`{name}` is not a valid Kaitai id: use letters, digits and `_`, starting with a letter"
+                )
             }
         }
     }
@@ -127,11 +131,20 @@ impl KsyEncoding {
 pub enum KsyKind {
     Contents(Vec<u8>),
     /// Inteiro sem sinal; sem ordem, vale a de `meta.endian`.
-    Uint { width: usize, endian: Option<KsyEndian> },
-    Str { encoding: KsyEncoding, size: KsySize },
+    Uint {
+        width: usize,
+        endian: Option<KsyEndian>,
+    },
+    Str {
+        encoding: KsyEncoding,
+        size: KsySize,
+    },
     Bytes(KsySize),
     /// Outro tipo do arquivo, opcionalmente dentro de um trecho de tamanho dado.
-    Sub { type_id: String, size: Option<KsySize> },
+    Sub {
+        type_id: String,
+        size: Option<KsySize>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +188,10 @@ pub enum KsyDispatch {
         cases: Vec<(u64, String)>,
     },
     /// Token de texto no início da mensagem, até o byte.
-    Key { terminator: u8, cases: Vec<(String, String)> },
+    Key {
+        terminator: u8,
+        cases: Vec<(String, String)>,
+    },
 }
 
 /// Blocos tag-comprimento-valor: tipos `tlv_items` e `tlv_item`, recursivos.
@@ -203,6 +219,8 @@ pub struct KsyFile {
     pub tlv: Option<KsyTlv>,
     /// Tipos de mensagem de cada sentido, para o teste achar o tipo certo.
     pub directions: BTreeMap<String, Direction>,
+    /// Identificador do tipo no `.ksy` de cada tipo de mensagem, pelo id da especificação.
+    pub idents: BTreeMap<String, String>,
 }
 
 /// Gera o `.ksy` da especificação.
@@ -238,8 +256,10 @@ pub fn build_kaitai(spec: &Spec, options: &KaitaiOptions) -> Result<(KsyFile, us
         rules_kept: 0,
     };
     let mut directions = BTreeMap::new();
+    let mut idents = BTreeMap::new();
     for layout in &all {
         directions.insert(layout.ident.clone(), layout.message.direction);
+        idents.insert(layout.message.id.clone(), layout.ident.clone());
         builder.message(layout);
     }
     let top = if all
@@ -273,10 +293,7 @@ pub fn build_kaitai(spec: &Spec, options: &KaitaiOptions) -> Result<(KsyFile, us
         .filter(|layout| layout.message.direction != top)
         .map(|layout| layout.ident.as_str())
         .collect();
-    let mut doc = format!(
-        "The top-level type parses {} messages.",
-        direction_name(top)
-    );
+    let mut doc = format!("The top-level type parses {} messages.", direction_name(top));
     if !other.is_empty() {
         let _ = write!(
             doc,
@@ -293,7 +310,11 @@ pub fn build_kaitai(spec: &Spec, options: &KaitaiOptions) -> Result<(KsyFile, us
             machine.initial
         );
     }
-    let fallback = if dispatch.is_none() { selected.first().map(|layout| layout.ident.clone()) } else { None };
+    let fallback = if dispatch.is_none() {
+        selected.first().map(|layout| layout.ident.clone())
+    } else {
+        None
+    };
     Ok((
         KsyFile {
             id,
@@ -305,6 +326,7 @@ pub fn build_kaitai(spec: &Spec, options: &KaitaiOptions) -> Result<(KsyFile, us
             enums: builder.enums,
             tlv: builder.tlv,
             directions,
+            idents,
         },
         builder.rules_kept,
     ))
@@ -321,14 +343,22 @@ fn direction_name(direction: Direction) -> &'static str {
 fn valid_id(name: &str) -> Result<String, KaitaiError> {
     let id = snake(name);
     let letters = name.chars().any(|c| c.is_ascii_alphabetic());
-    if !letters || name.chars().any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ' | '.'))) {
+    if !letters
+        || name
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ' | '.')))
+    {
         return Err(KaitaiError::InvalidName(name.to_owned()));
     }
     Ok(id)
 }
 
 fn endian_of(endianness: Endianness) -> KsyEndian {
-    if endianness == Endianness::Big { KsyEndian::Big } else { KsyEndian::Little }
+    if endianness == Endianness::Big {
+        KsyEndian::Big
+    } else {
+        KsyEndian::Little
+    }
 }
 
 /// A ordem comum a todos os números de mais de um byte, quando há uma só (`meta.endian`).
@@ -387,7 +417,9 @@ fn dispatch(selected: &[&Layout<'_>], file_endian: Option<KsyEndian>) -> Option<
                 cases.push((opcode.value, layout.ident.clone()));
             }
         }
-        let endian = (first.width > 1).then(|| endian_of(first.endianness)).filter(|e| Some(*e) != file_endian);
+        let endian = (first.width > 1)
+            .then(|| endian_of(first.endianness))
+            .filter(|e| Some(*e) != file_endian);
         let explicit = if first.width > 1 && file_endian.is_none() {
             Some(endian_of(first.endianness))
         } else {
@@ -407,7 +439,8 @@ fn dispatch(selected: &[&Layout<'_>], file_endian: Option<KsyEndian>) -> Option<
         let Some(key) = layout.message.type_key.as_ref().filter(|key| key.index == 0) else {
             continue;
         };
-        if *separator.get_or_insert(key.separator) == key.separator && !cases.iter().any(|(value, _)| *value == key.value)
+        if *separator.get_or_insert(key.separator) == key.separator
+            && !cases.iter().any(|(value, _)| *value == key.value)
         {
             cases.push((key.value.clone(), layout.ident.clone()));
         }
@@ -434,7 +467,9 @@ impl Builder<'_> {
         let seq = self.steps(layout, &layout.steps, &layout.ident);
         let mut notes = Vec::new();
         if layout.message.opcode.is_none() && layout.message.type_key.is_none() {
-            notes.push("Has neither an opcode nor a type key: it is not in the switch of the top-level type.".to_owned());
+            notes.push(
+                "Has neither an opcode nor a type key: it is not in the switch of the top-level type.".to_owned(),
+            );
         }
         if !layout.omitted.is_empty() {
             let names: Vec<String> = layout
@@ -455,7 +490,11 @@ impl Builder<'_> {
         let mut seq = Vec::new();
         for step in steps {
             match step {
-                Step::Lead(width) => seq.push(plain("lead", KsyKind::Bytes(KsySize::Fixed(*width)), Some("Bytes the specification does not describe."))),
+                Step::Lead(width) => seq.push(plain(
+                    "lead",
+                    KsyKind::Bytes(KsySize::Fixed(*width)),
+                    Some("Bytes the specification does not describe."),
+                )),
                 Step::Field(field) => seq.push(self.field(layout, field)),
                 Step::Window(window) => {
                     let type_id = format!("{owner}_body");
@@ -469,7 +508,11 @@ impl Builder<'_> {
                         "body",
                         KsyKind::Sub {
                             type_id,
-                            size: Some(KsySize::Expr(size_expr(&window.size_name, window.rule, window.consumed))),
+                            size: Some(KsySize::Expr(size_expr(
+                                &window.size_name,
+                                window.rule,
+                                window.consumed,
+                            ))),
                         },
                         None,
                     ));
@@ -477,10 +520,17 @@ impl Builder<'_> {
                 Step::Structure(field, structure) => seq.push(self.structure(layout, field, structure)),
                 Step::Body(field, body) => seq.push(plain(
                     &field.name,
-                    KsyKind::Str { encoding: KsyEncoding::Utf8, size: KsySize::Eos },
+                    KsyKind::Str {
+                        encoding: KsyEncoding::Utf8,
+                        size: KsySize::Eos,
+                    },
                     Some(&body_doc(body)),
                 )),
-                Step::Rest => seq.push(plain("rest", KsyKind::Bytes(KsySize::Eos), Some("The rest of the message."))),
+                Step::Rest => seq.push(plain(
+                    "rest",
+                    KsyKind::Bytes(KsySize::Eos),
+                    Some("The rest of the message."),
+                )),
             }
         }
         seq
@@ -491,7 +541,10 @@ impl Builder<'_> {
         let mut doc = describe(self.spec, layout, step);
         let expressed_size = matches!(field.rule, Some(FieldRule::Size(rule))
             if rule.span != SizeSpan::NextField && layout_has_window(layout, step.index))
-            || layout.fields().iter().any(|other| other.measured_by.is_some_and(|(index, _)| index == step.index));
+            || layout
+                .fields()
+                .iter()
+                .any(|other| other.measured_by.is_some_and(|(index, _)| index == step.index));
         if field.rule.is_some() && !expressed_size {
             self.rules_kept += 1;
         }
@@ -511,16 +564,28 @@ impl Builder<'_> {
             }
             Kind::DecimalText => {
                 doc = Some(join_doc(doc, "decimal digits in ASCII"));
-                KsyKind::Str { encoding: KsyEncoding::Ascii, size: KsySize::Fixed(step.width()) }
+                KsyKind::Str {
+                    encoding: KsyEncoding::Ascii,
+                    size: KsySize::Fixed(step.width()),
+                }
             }
-            Kind::Text(encoding) => KsyKind::Str { encoding: encoding_of(*encoding), size: self.sized(layout, step) },
-            Kind::Delimited(byte) => KsyKind::Str { encoding: KsyEncoding::Ascii, size: KsySize::Terminator(*byte) },
+            Kind::Text(encoding) => KsyKind::Str {
+                encoding: encoding_of(*encoding),
+                size: self.sized(layout, step),
+            },
+            Kind::Delimited(byte) => KsyKind::Str {
+                encoding: KsyEncoding::Ascii,
+                size: KsySize::Terminator(*byte),
+            },
             Kind::Bytes => KsyKind::Bytes(self.sized(layout, step)),
         };
         if let SemanticClass::Variants { values } = &field.semantics {
             doc = Some(join_doc(
                 doc,
-                &format!("variants: {}", values.iter().map(|v| hex_literal(v)).collect::<Vec<_>>().join(", ")),
+                &format!(
+                    "variants: {}",
+                    values.iter().map(|v| hex_literal(v)).collect::<Vec<_>>().join(", ")
+                ),
             ));
         }
         KsySeq {
@@ -544,7 +609,12 @@ impl Builder<'_> {
 
     fn structure(&mut self, layout: &Layout<'_>, field: &FieldStep<'_>, structure: &Structure) -> KsySeq {
         match &structure.shape {
-            StructureShape::Tlv { tag, length, max_depth, nodes } => {
+            StructureShape::Tlv {
+                tag,
+                length,
+                max_depth,
+                nodes,
+            } => {
                 let mut constructed: Vec<Vec<u8>> = Vec::new();
                 let mut kept = false;
                 for node in nodes.iter().filter(|node| node.constructed) {
@@ -567,7 +637,10 @@ impl Builder<'_> {
                 });
                 plain(
                     &field.name,
-                    KsyKind::Sub { type_id: TLV_ITEMS.to_owned(), size: Some(KsySize::Eos) },
+                    KsyKind::Sub {
+                        type_id: TLV_ITEMS.to_owned(),
+                        size: Some(KsySize::Eos),
+                    },
                     Some(&format!(
                         "Nested blocks, up to {max_depth} levels deep (Kaitai has no depth limit; a reader should enforce it)."
                     )),
@@ -589,10 +662,13 @@ impl Builder<'_> {
                     let kind = match classify(item, false, None) {
                         Kind::Constant(bytes) => KsyKind::Contents(bytes),
                         Kind::Number => self.uint(item.width, item.endianness),
-                        Kind::Text(encoding) => {
-                            KsyKind::Str { encoding: encoding_of(encoding), size: KsySize::Fixed(item.width) }
+                        Kind::Text(encoding) => KsyKind::Str {
+                            encoding: encoding_of(encoding),
+                            size: KsySize::Fixed(item.width),
+                        },
+                        Kind::DecimalText | Kind::Delimited(_) | Kind::Bytes => {
+                            KsyKind::Bytes(KsySize::Fixed(item.width))
                         }
-                        Kind::DecimalText | Kind::Delimited(_) | Kind::Bytes => KsyKind::Bytes(KsySize::Fixed(item.width)),
                     };
                     seq.push(plain(&name, kind, None));
                 }
@@ -602,7 +678,11 @@ impl Builder<'_> {
                     seq,
                 });
                 let count = count_field.and_then(|index| {
-                    layout.fields().into_iter().find(|candidate| candidate.index == index).map(|f| f.name.clone())
+                    layout
+                        .fields()
+                        .into_iter()
+                        .find(|candidate| candidate.index == index)
+                        .map(|f| f.name.clone())
                 });
                 KsySeq {
                     id: "records".to_owned(),
@@ -652,7 +732,11 @@ fn size_expr(field: &str, rule: SizeRule, consumed: usize) -> KsySizeExpr {
         field: field.to_owned(),
         scale: rule.scale,
         delta: rule.delta,
-        minus: if rule.span == SizeSpan::WholeMessage { consumed } else { 0 },
+        minus: if rule.span == SizeSpan::WholeMessage {
+            consumed
+        } else {
+            0
+        },
     }
 }
 
@@ -664,7 +748,14 @@ fn body_doc(body: &MessageBody) -> String {
     let fields = body.schema.json_fields();
     let listed: Vec<String> = fields
         .iter()
-        .map(|field| format!("{}: {}{}", field.path, field.json_type.as_str(), if field.optional { "?" } else { "" }))
+        .map(|field| {
+            format!(
+                "{}: {}{}",
+                field.path,
+                field.json_type.as_str(),
+                if field.optional { "?" } else { "" }
+            )
+        })
         .collect();
     format!("JSON document. Schema: {}.", listed.join(", "))
 }
@@ -697,7 +788,11 @@ impl KsyKind {
                 line(format!("contents: [{}]", items.join(", ")));
             }
             Self::Uint { width, endian } => {
-                let suffix = if *width > 1 { endian.map_or("", KsyEndian::suffix) } else { "" };
+                let suffix = if *width > 1 {
+                    endian.map_or("", KsyEndian::suffix)
+                } else {
+                    ""
+                };
                 match enum_id {
                     Some(id) => {
                         line(format!("type: u{width}{suffix}"));
@@ -764,7 +859,11 @@ impl KsyFile {
             (Some(KsyDispatch::Key { cases, .. }), _) => {
                 out.push_str("    type:\n      switch-on: selector\n      cases:\n");
                 for (value, id) in cases {
-                    let _ = writeln!(out, "        {}: {id}", quote(&format!("\"{}\"", value.replace('"', "\\\""))));
+                    let _ = writeln!(
+                        out,
+                        "        {}: {id}",
+                        quote(&format!("\"{}\"", value.replace('"', "\\\"")))
+                    );
                 }
             }
             (None, Some(id)) => {
@@ -773,8 +872,14 @@ impl KsyFile {
             (None, None) => out.push_str("    size-eos: true\n"),
         }
         match &self.dispatch {
-            Some(KsyDispatch::Opcode { offset, width, endian, .. }) => {
-                let suffix = if *width > 1 { endian.map_or("", KsyEndian::suffix) } else { "" };
+            Some(KsyDispatch::Opcode {
+                offset, width, endian, ..
+            }) => {
+                let suffix = if *width > 1 {
+                    endian.map_or("", KsyEndian::suffix)
+                } else {
+                    ""
+                };
                 out.push_str("instances:\n  selector:\n");
                 let _ = writeln!(out, "    pos: {offset}");
                 let _ = writeln!(out, "    type: u{width}{suffix}");
@@ -838,7 +943,11 @@ impl KsyTlv {
     fn tag_type(&self) -> String {
         match self.tag {
             TagForm::Fixed { width, endianness } => {
-                let suffix = if width > 1 { endianness.map_or("be", |e| endian_of(e).suffix()) } else { "" };
+                let suffix = if width > 1 {
+                    endianness.map_or("be", |e| endian_of(e).suffix())
+                } else {
+                    ""
+                };
                 format!("u{width}{suffix}")
             }
             TagForm::Base128 => "u1".to_owned(),
@@ -846,20 +955,35 @@ impl KsyTlv {
     }
 
     fn render(&self, out: &mut String) {
-        let _ = writeln!(out, "  {TLV_ITEMS}:\n    seq:\n      - id: items\n        type: {TLV_ITEM}\n        repeat: eos");
-        let _ = writeln!(out, "  {TLV_ITEM}:\n    seq:\n      - id: tag\n        type: {}", self.tag_type());
+        let _ = writeln!(
+            out,
+            "  {TLV_ITEMS}:\n    seq:\n      - id: items\n        type: {TLV_ITEM}\n        repeat: eos"
+        );
+        let _ = writeln!(
+            out,
+            "  {TLV_ITEM}:\n    seq:\n      - id: tag\n        type: {}",
+            self.tag_type()
+        );
         if self.tag == TagForm::Base128 {
             out.push_str("        repeat: until\n        repeat-until: _ < 128\n");
         }
         match self.length {
             LengthForm::Fixed { width, endianness } => {
-                let suffix = if width > 1 { endianness.map_or("be", |e| endian_of(e).suffix()) } else { "" };
+                let suffix = if width > 1 {
+                    endianness.map_or("be", |e| endian_of(e).suffix())
+                } else {
+                    ""
+                };
                 let _ = writeln!(out, "      - id: len\n        type: u{width}{suffix}");
             }
             LengthForm::ShortLong => {
                 out.push_str("      - id: len_first\n        type: u1\n");
                 for (extra, ty) in [(1, "u1"), (2, "u2be"), (4, "u4be")] {
-                    let _ = writeln!(out, "      - id: len_ext_{extra}\n        type: {ty}\n        if: len_first == {}", SHORT_LONG_THRESHOLD + extra);
+                    let _ = writeln!(
+                        out,
+                        "      - id: len_ext_{extra}\n        type: {ty}\n        if: len_first == {}",
+                        SHORT_LONG_THRESHOLD + extra
+                    );
                 }
                 let _ = writeln!(
                     out,
@@ -873,7 +997,12 @@ impl KsyTlv {
             TagForm::Fixed { endianness, .. } => self
                 .constructed
                 .iter()
-                .map(|raw| format!("        {}: {TLV_ITEMS}", read_uint(raw, endianness.map(endian_of).or(Some(KsyEndian::Big))).unwrap_or(0)))
+                .map(|raw| {
+                    format!(
+                        "        {}: {TLV_ITEMS}",
+                        read_uint(raw, endianness.map(endian_of).or(Some(KsyEndian::Big))).unwrap_or(0)
+                    )
+                })
                 .collect(),
             TagForm::Base128 => Vec::new(),
         };
@@ -934,7 +1063,16 @@ impl KsyFile {
     /// O tipo que o tipo raiz escolhe para a mensagem; `None` quando nenhum caso casa.
     pub fn dispatch_type(&self, bytes: &[u8]) -> Option<String> {
         match (&self.dispatch, &self.fallback) {
-            (Some(KsyDispatch::Opcode { offset, width, endian, mask, cases }), _) => {
+            (
+                Some(KsyDispatch::Opcode {
+                    offset,
+                    width,
+                    endian,
+                    mask,
+                    cases,
+                }),
+                _,
+            ) => {
                 let raw = read_uint(bytes.get(*offset..offset + width)?, endian.or(self.endian))?;
                 let value = mask.map_or(raw, |mask| raw & mask);
                 cases.iter().find(|(case, _)| *case == value).map(|(_, id)| id.clone())
@@ -950,9 +1088,22 @@ impl KsyFile {
 
     /// Lê a mensagem como o tipo `type_id`; só vale quando o tipo chega ao fim dos bytes.
     pub fn parse(&self, type_id: &str, bytes: &[u8]) -> Result<(), KsyError> {
+        self.parse_deep(type_id, bytes).map(|_| ())
+    }
+
+    /// Como [`parse`](Self::parse); devolve também o nível mais fundo de blocos TLV aninhados que a leitura seguiu
+    /// (0 quando a mensagem não tem blocos).
+    pub fn parse_deep(&self, type_id: &str, bytes: &[u8]) -> Result<usize, KsyError> {
         let ksy = self.find(type_id)?;
-        let used = self.parse_type(ksy, bytes, 0)?;
-        if used == bytes.len() { Ok(()) } else { Err(KsyError::Trailing { left: bytes.len() - used }) }
+        let deepest = Cell::new(0);
+        let used = self.parse_type(ksy, bytes, 0, &deepest)?;
+        if used == bytes.len() {
+            Ok(deepest.get())
+        } else {
+            Err(KsyError::Trailing {
+                left: bytes.len() - used,
+            })
+        }
     }
 
     fn find(&self, type_id: &str) -> Result<&KsyType, KsyError> {
@@ -963,21 +1114,25 @@ impl KsyFile {
     }
 
     /// Lê um tipo no início de `stream`; devolve quantos bytes ele consumiu.
-    fn parse_type(&self, ksy: &KsyType, stream: &[u8], depth: usize) -> Result<usize, KsyError> {
+    fn parse_type(&self, ksy: &KsyType, stream: &[u8], depth: usize, deepest: &Cell<usize>) -> Result<usize, KsyError> {
         let mut at = 0;
         let mut values: HashMap<&str, u64> = HashMap::new();
         for item in &ksy.seq {
             let times = match &item.repeat {
                 None => Some(1),
-                Some(KsyRepeat::Count(field)) => {
-                    Some(usize::try_from(*values.get(field.as_str()).ok_or_else(|| KsyError::Size { field: item.id.clone() })?)
-                        .map_err(|_| KsyError::Size { field: item.id.clone() })?)
-                }
+                Some(KsyRepeat::Count(field)) => Some(
+                    usize::try_from(
+                        *values
+                            .get(field.as_str())
+                            .ok_or_else(|| KsyError::Size { field: item.id.clone() })?,
+                    )
+                    .map_err(|_| KsyError::Size { field: item.id.clone() })?,
+                ),
                 Some(KsyRepeat::Eos) => None,
             };
             let mut count = 0;
             while times.is_none_or(|times| count < times) && (times.is_some() || at < stream.len()) {
-                let used = self.parse_item(item, &stream[at..], &mut values, depth)?;
+                let used = self.parse_item(item, &stream[at..], &mut values, depth, deepest)?;
                 at += used;
                 count += 1;
                 if used == 0 && times.is_none() {
@@ -994,6 +1149,7 @@ impl KsyFile {
         rest: &[u8],
         values: &mut HashMap<&'t str, u64>,
         depth: usize,
+        deepest: &Cell<usize>,
     ) -> Result<usize, KsyError> {
         let truncated = || KsyError::Truncated { field: item.id.clone() };
         let sized = |size: &KsySize, values: &HashMap<&str, u64>| -> Result<usize, KsyError> {
@@ -1001,11 +1157,17 @@ impl KsyFile {
                 KsySize::Fixed(width) => Ok(*width),
                 KsySize::Eos => Ok(rest.len()),
                 KsySize::Expr(expr) => {
-                    let base = values.get(expr.field.as_str()).ok_or_else(|| KsyError::Size { field: item.id.clone() })?;
-                    let total = i128::from(*base) * i128::from(expr.scale) + i128::from(expr.delta) - expr.minus as i128;
+                    let base = values
+                        .get(expr.field.as_str())
+                        .ok_or_else(|| KsyError::Size { field: item.id.clone() })?;
+                    let total =
+                        i128::from(*base) * i128::from(expr.scale) + i128::from(expr.delta) - expr.minus as i128;
                     usize::try_from(total).map_err(|_| KsyError::Size { field: item.id.clone() })
                 }
-                KsySize::Terminator(byte) => Ok(rest.iter().position(|candidate| candidate == byte).unwrap_or(rest.len())),
+                KsySize::Terminator(byte) => Ok(rest
+                    .iter()
+                    .position(|candidate| candidate == byte)
+                    .unwrap_or(rest.len())),
             }
         };
         match &item.kind {
@@ -1032,10 +1194,13 @@ impl KsyFile {
             }
             KsyKind::Sub { type_id, size } => {
                 if type_id == TLV_ITEMS {
-                    let tlv = self.tlv.as_ref().ok_or_else(|| KsyError::UnknownType(type_id.clone()))?;
+                    let tlv = self
+                        .tlv
+                        .as_ref()
+                        .ok_or_else(|| KsyError::UnknownType(type_id.clone()))?;
                     let width = size.as_ref().map_or(Ok(rest.len()), |size| sized(size, values))?;
                     let slice = rest.get(..width).ok_or_else(truncated)?;
-                    tlv.parse_items(slice, depth, &item.id)?;
+                    tlv.parse_items(slice, depth, &item.id, deepest)?;
                     return Ok(width);
                 }
                 let inner = self.find(type_id)?;
@@ -1043,10 +1208,10 @@ impl KsyFile {
                     Some(size) => {
                         let width = sized(size, values)?;
                         let slice = rest.get(..width).ok_or_else(truncated)?;
-                        self.parse_type(inner, slice, depth + 1)?;
+                        self.parse_type(inner, slice, depth + 1, deepest)?;
                         Ok(width)
                     }
-                    None => self.parse_type(inner, rest, depth + 1),
+                    None => self.parse_type(inner, rest, depth + 1, deepest),
                 }
             }
         }
@@ -1055,16 +1220,26 @@ impl KsyFile {
 
 impl KsyTlv {
     /// Todos os blocos de uma região, descendo nos construídos.
-    fn parse_items(&self, region: &[u8], depth: usize, field: &str) -> Result<(), KsyError> {
+    fn parse_items(&self, region: &[u8], depth: usize, field: &str, deepest: &Cell<usize>) -> Result<(), KsyError> {
         if depth > INTERPRETER_MAX_DEPTH {
-            return Err(KsyError::Size { field: field.to_owned() });
+            return Err(KsyError::Size {
+                field: field.to_owned(),
+            });
         }
-        let truncated = || KsyError::Truncated { field: field.to_owned() };
+        let truncated = || KsyError::Truncated {
+            field: field.to_owned(),
+        };
         let mut at = 0;
         while at < region.len() {
             let tag_width = match self.tag {
                 TagForm::Fixed { width, .. } => width,
-                TagForm::Base128 => region[at..].iter().position(|byte| *byte < 0x80).ok_or_else(truncated)? + 1,
+                TagForm::Base128 => {
+                    region[at..]
+                        .iter()
+                        .position(|byte| *byte < 0x80)
+                        .ok_or_else(truncated)?
+                        + 1
+                }
             };
             let tag = region.get(at..at + tag_width).ok_or_else(truncated)?;
             at += tag_width;
@@ -1081,23 +1256,34 @@ impl KsyTlv {
                     } else {
                         let extra = usize::from(first) - SHORT_LONG_THRESHOLD;
                         if !(1..=SHORT_LONG_MAX_EXTENSION).contains(&extra) {
-                            return Err(KsyError::Size { field: field.to_owned() });
+                            return Err(KsyError::Size {
+                                field: field.to_owned(),
+                            });
                         }
                         let raw = region.get(at + 1..at + 1 + extra).ok_or_else(truncated)?;
-                        (1 + extra, raw.iter().fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)))
+                        (
+                            1 + extra,
+                            raw.iter().fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)),
+                        )
                     }
                 }
             };
             at += length_width;
-            let length = usize::try_from(length).map_err(|_| KsyError::Size { field: field.to_owned() })?;
-            let value = region.get(at..at.checked_add(length).ok_or_else(truncated)?).ok_or_else(truncated)?;
+            let length = usize::try_from(length).map_err(|_| KsyError::Size {
+                field: field.to_owned(),
+            })?;
+            let value = region
+                .get(at..at.checked_add(length).ok_or_else(truncated)?)
+                .ok_or_else(truncated)?;
             at += length;
             let descends = match self.tag {
                 TagForm::Fixed { .. } => self.constructed.iter().any(|raw| raw == tag),
                 TagForm::Base128 => false,
             };
             if descends {
-                self.parse_items(value, depth + 1, field)?;
+                // O nível de um bloco construído é o dos blocos que ele contém.
+                deepest.set(deepest.get().max(depth + 1));
+                self.parse_items(value, depth + 1, field, deepest)?;
             }
         }
         Ok(())

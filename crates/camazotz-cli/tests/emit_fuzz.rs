@@ -134,7 +134,9 @@ impl Fuzz {
         let alternatives = self.grammar[symbol]
             .as_array()
             .unwrap_or_else(|| panic!("nonterminal {symbol} is not defined"));
-        let alternative = alternatives[rng.below(alternatives.len())].as_array().expect("alternative");
+        let alternative = alternatives[rng.below(alternatives.len())]
+            .as_array()
+            .expect("alternative");
         for part in alternative {
             self.expand(part.as_str().expect("symbol"), rng, out, budget);
         }
@@ -191,14 +193,22 @@ fn encode_length(length: usize, form: &Value) -> Vec<u8> {
     match form["form"].as_str().expect("length form") {
         "short_long" if length < 0x80 => vec![length as u8],
         "short_long" => {
-            let significant: Vec<u8> = (length as u32).to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
+            let significant: Vec<u8> = (length as u32)
+                .to_be_bytes()
+                .into_iter()
+                .skip_while(|b| *b == 0)
+                .collect();
             let mut out = vec![0x80 | significant.len() as u8];
             out.extend(significant);
             out
         }
         "fixed" => {
             let width = form["width"].as_u64().expect("width") as usize;
-            let endianness = if form["endianness"] == "little" { Endianness::Little } else { Endianness::Big };
+            let endianness = if form["endianness"] == "little" {
+                Endianness::Little
+            } else {
+                Endianness::Big
+            };
             encode_value(length as u64, width, endianness)
         }
         other => panic!("unknown length form {other}"),
@@ -206,7 +216,11 @@ fn encode_length(length: usize, form: &Value) -> Vec<u8> {
 }
 
 fn endianness(value: &Value) -> Endianness {
-    if value == "little" { Endianness::Little } else { Endianness::Big }
+    if value == "little" {
+        Endianness::Little
+    } else {
+        Endianness::Big
+    }
 }
 
 fn write_value(bytes: &mut [u8], offset: usize, width: usize, order: Endianness, value: u64, decimal: bool) {
@@ -254,7 +268,9 @@ fn apply_fixup(fixup: &Value, bytes: &mut Vec<u8>, counter: &mut u64) {
         }
         "checksum" => {
             let checksum: ChecksumRule = serde_json::from_value(rule.clone()).expect("checksum rule");
-            let expected = checksum.expected(bytes, width, offset).expect("the message holds the checksum");
+            let expected = checksum
+                .expected(bytes, width, offset)
+                .expect("the message holds the checksum");
             bytes[offset..offset + width].copy_from_slice(&expected);
         }
         other => panic!("unknown fixup rule {other}"),
@@ -408,7 +424,9 @@ fn collect_messages(fuzz: &Fuzz, symbol: &str, messages: &BTreeSet<String>, rng:
         return;
     }
     let alternatives = fuzz.grammar[symbol].as_array().expect("session nonterminal");
-    let alternative = alternatives[rng.below(alternatives.len())].as_array().expect("alternative");
+    let alternative = alternatives[rng.below(alternatives.len())]
+        .as_array()
+        .expect("alternative");
     for part in alternative {
         collect_messages(fuzz, part.as_str().expect("symbol"), messages, rng, out);
     }
@@ -422,13 +440,21 @@ fn read_short_long(bytes: &[u8]) -> Option<(usize, usize)> {
     }
     let count = usize::from(first & 0x7f);
     let digits = bytes.get(1..=count)?;
-    Some((digits.iter().fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte)), 1 + count))
+    Some((
+        digits.iter().fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte)),
+        1 + count,
+    ))
 }
 
 #[test]
 fn given_nesttlv_when_a_value_is_longer_than_127_then_its_length_is_in_the_long_form() {
     let fuzz = Fuzz::load("nesttlv", Direction::ClientToDevice);
-    let offset = fuzz.fixups.values().flatten().find(|f| f["rule"]["kind"] == "tlv").expect("a tlv fixup")["offset"]
+    let offset = fuzz
+        .fixups
+        .values()
+        .flatten()
+        .find(|f| f["rule"]["kind"] == "tlv")
+        .expect("a tlv fixup")["offset"]
         .as_u64()
         .expect("offset") as usize;
     let mut long_form = 0;
@@ -444,9 +470,16 @@ fn given_nesttlv_when_a_value_is_longer_than_127_then_its_length_is_in_the_long_
         }
         // Bloco de nível mais alto: tag de 1 byte, comprimento, valor; tem de consumir a mensagem inteira.
         let (length, used) = read_short_long(&bytes[offset + 1..]).expect("the top block has a length");
-        assert_eq!(offset + 1 + used + length, bytes.len(), "the top block spans the message: {bytes:02x?}");
+        assert_eq!(
+            offset + 1 + used + length,
+            bytes.len(),
+            "the top block spans the message: {bytes:02x?}"
+        );
         if length >= 0x80 {
-            assert!(bytes[offset + 1] & 0x80 != 0 && used > 1, "{length} bytes need the long form");
+            assert!(
+                bytes[offset + 1] & 0x80 != 0 && used > 1,
+                "{length} bytes need the long form"
+            );
             long_form += 1;
         }
     }
@@ -462,7 +495,10 @@ fn given_nesttlv_when_limiting_the_depth_then_the_grammar_stops_at_that_depth() 
     assert!(emit_fuzz(&spec, &shallow, &["--max-depth", "1"]).status.success());
     assert!(emit_fuzz(&spec, &deep, &["--max-depth", "16"]).status.success());
     let size = |path: &Path| std::fs::metadata(path.join("grammar.json")).expect("grammar").len();
-    assert!(size(&shallow) < size(&deep), "a lower --max-depth gives a smaller grammar");
+    assert!(
+        size(&shallow) < size(&deep),
+        "a lower --max-depth gives a smaller grammar"
+    );
 }
 
 #[test]
@@ -471,7 +507,12 @@ fn given_a_max_depth_outside_the_range_when_emitting_then_it_exits_2() {
     let spec = infer("modbus", &dir);
     for value in ["0", "65"] {
         let output = emit_fuzz(&spec, &dir.join("out"), &["--max-depth", value]);
-        assert_eq!(output.status.code(), Some(2), "--max-depth {value}: {}", stderr(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "--max-depth {value}: {}",
+            stderr(&output)
+        );
     }
 }
 
@@ -484,12 +525,18 @@ fn given_a_spec_without_messages_when_emitting_then_it_exits_1() {
     // Tudo o que aponta para um tipo de mensagem (estados, seletores, tempos...) sai junto, senão a especificação deixa
     // de carregar; fica só o que descreve o protocolo.
     let object = spec.as_object_mut().expect("spec is an object");
-    object.retain(|key, value| matches!(key.as_str(), "protocol" | "messages") || !(value.is_array() || value.is_object()));
+    object.retain(|key, value| {
+        matches!(key.as_str(), "protocol" | "messages") || !(value.is_array() || value.is_object())
+    });
     let empty = dir.join("empty.json");
     std::fs::write(&empty, serde_json::to_vec(&spec).expect("serialize")).expect("write the spec");
     let output = emit_fuzz(&empty, &dir.join("out"), &[]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert!(stderr(&output).contains("specification has no message type"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("specification has no message type"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -502,7 +549,10 @@ fn given_an_existing_output_dir_when_emitting_then_files_of_the_user_are_left_al
     std::fs::write(out.join("grammar.json"), "stale").expect("write a stale grammar");
     assert!(emit_fuzz(&spec, &out, &[]).status.success());
     assert_eq!(std::fs::read_to_string(out.join("notes.txt")).expect("read"), "mine");
-    assert_ne!(std::fs::read_to_string(out.join("grammar.json")).expect("read"), "stale");
+    assert_ne!(
+        std::fs::read_to_string(out.join("grammar.json")).expect("read"),
+        "stale"
+    );
 }
 
 /// Especificação de `crcframe` em que um campo constante de 4 bytes do tipo `to_device.op_0x01` guarda um valor
@@ -536,9 +586,16 @@ fn spec_with_serial(dir: &Path, masked: bool) -> PathBuf {
 fn given_a_masked_serial_when_emitting_then_no_recorded_value_appears_in_the_output() {
     let dir = workdir("masked");
     let control = dir.join("control");
-    assert!(emit_fuzz(&spec_with_serial(&dir, false), &control, &[]).status.success());
+    assert!(
+        emit_fuzz(&spec_with_serial(&dir, false), &control, &[])
+            .status
+            .success()
+    );
     let literal = std::fs::read_to_string(control.join("grammar.json")).expect("read the grammar");
-    assert!(literal.contains("QZXJ"), "without the mark the constant is a literal (control)");
+    assert!(
+        literal.contains("QZXJ"),
+        "without the mark the constant is a literal (control)"
+    );
 
     let out = dir.join("out");
     let output = emit_fuzz(&spec_with_serial(&dir, true), &out, &[]);
