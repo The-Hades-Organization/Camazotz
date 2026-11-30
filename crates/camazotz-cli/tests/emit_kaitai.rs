@@ -134,7 +134,8 @@ fn given_a_corpus_capture_when_interpreting_the_model_then_every_message_is_read
                 continue;
             };
             let expected = ksy_id(&file, &expected);
-            if message.direction == Direction::ClientToDevice {
+            // Tipo fora do switch (sem opcode nem chave) só se lê pelo nome.
+            if message.direction == Direction::ClientToDevice && file.in_switch(&expected) {
                 let chosen = file.dispatch_type(&message.bytes);
                 if chosen.as_deref() != Some(expected.as_str()) {
                     failures.push(format!("#{index}: the switch chose {chosen:?}, expected {expected}"));

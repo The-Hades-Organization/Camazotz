@@ -3,7 +3,25 @@ meta:
 doc: 'The top-level type parses client_to_device messages. Types of the other direction (from_device_key_sensor_list, from_device_key_reboot, from_device_key_config_set, from_device_key_session_keepalive, from_device_key_device_status, from_device_key_time_sync, from_device_key_firmware_version, from_device_key_device_info, from_device_key_network_stats, from_device_key_config_get, from_device_key_log_tail, from_device_key_sensor_read) are types of this file; parse them by name. Conversation state machine (documentation only): 20 states, 38 transitions, initial state `s0`.'
 seq:
   - id: message
-    type: to_device_key_sensor_list
+    type:
+      switch-on: probe.token
+      cases:
+        '"/Sensor/List"': to_device_key_sensor_list
+        '"/Reboot"': to_device_key_reboot
+        '"/Config/Set"': to_device_key_config_set
+        '"/Session/Keepalive"': to_device_key_session_keepalive
+        '"/Device/Status"': to_device_key_device_status
+        '"/Time/Sync"': to_device_key_time_sync
+        '"/Firmware/Version"': to_device_key_firmware_version
+        '"/Device/Info"': to_device_key_device_info
+        '"/Network/Stats"': to_device_key_network_stats
+        '"/Config/Get"': to_device_key_config_get
+        '"/Log/Tail"': to_device_key_log_tail
+        '"/Sensor/Read"': to_device_key_sensor_read
+instances:
+  probe:
+    pos: 0
+    type: key_probe
 types:
   to_device_key_sensor_list:
     seq:
@@ -995,3 +1013,15 @@ types:
         type: str
         size-eos: true
         encoding: UTF-8
+  key_probe:
+    seq:
+      - id: skipped
+        type: str
+        terminator: 0
+        encoding: ASCII
+        repeat: expr
+        repeat-expr: 3
+      - id: token
+        type: str
+        terminator: 0
+        encoding: ASCII

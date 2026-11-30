@@ -187,8 +187,9 @@ pub enum KsyDispatch {
         mask: Option<u64>,
         cases: Vec<(u64, String)>,
     },
-    /// Token de texto no início da mensagem, até o byte.
+    /// Token de texto do cabeçalho: o de posição `index` ao dividir a mensagem pelo byte `terminator`.
     Key {
+        index: usize,
         terminator: u8,
         cases: Vec<(String, String)>,
     },
@@ -433,19 +434,23 @@ fn dispatch(selected: &[&Layout<'_>], file_endian: Option<KsyEndian>) -> Option<
             cases,
         });
     }
-    let mut separator = None;
+    let mut reference = None;
     let mut cases: Vec<(String, String)> = Vec::new();
     for layout in selected {
-        let Some(key) = layout.message.type_key.as_ref().filter(|key| key.index == 0) else {
+        let Some(key) = layout.message.type_key.as_ref() else {
             continue;
         };
-        if *separator.get_or_insert(key.separator) == key.separator
+        if *reference.get_or_insert((key.index, key.separator)) == (key.index, key.separator)
             && !cases.iter().any(|(value, _)| *value == key.value)
         {
             cases.push((key.value.clone(), layout.ident.clone()));
         }
     }
-    separator.map(|terminator| KsyDispatch::Key { terminator, cases })
+    reference.map(|(index, terminator)| KsyDispatch::Key {
+        index,
+        terminator,
+        cases,
+    })
 }
 
 struct Builder<'a> {
@@ -856,8 +861,9 @@ impl KsyFile {
                     let _ = writeln!(out, "        {value}: {id}");
                 }
             }
-            (Some(KsyDispatch::Key { cases, .. }), _) => {
-                out.push_str("    type:\n      switch-on: selector\n      cases:\n");
+            (Some(KsyDispatch::Key { index, cases, .. }), _) => {
+                let selector = if *index == 0 { "selector" } else { "probe.token" };
+                let _ = writeln!(out, "    type:\n      switch-on: {selector}\n      cases:");
                 for (value, id) in cases {
                     let _ = writeln!(
                         out,
@@ -884,10 +890,16 @@ impl KsyFile {
                 let _ = writeln!(out, "    pos: {offset}");
                 let _ = writeln!(out, "    type: u{width}{suffix}");
             }
-            Some(KsyDispatch::Key { terminator, .. }) => {
+            Some(KsyDispatch::Key {
+                index: 0, terminator, ..
+            }) => {
                 out.push_str("instances:\n  selector:\n    pos: 0\n    type: str\n");
                 let _ = writeln!(out, "    terminator: {terminator}");
                 out.push_str("    encoding: ASCII\n");
+            }
+            Some(KsyDispatch::Key { .. }) => {
+                // Token depois do primeiro: a sonda lê do início e descarta os anteriores.
+                out.push_str("instances:\n  probe:\n    pos: 0\n    type: key_probe\n");
             }
             None => {}
         }
@@ -915,6 +927,15 @@ impl KsyFile {
             if ksy.seq.is_empty() {
                 out.push_str("      []\n");
             }
+        }
+        if let Some(KsyDispatch::Key { index, terminator, .. }) = &self.dispatch
+            && *index > 0
+        {
+            out.push_str("  key_probe:\n    seq:\n      - id: skipped\n        type: str\n");
+            let _ = writeln!(out, "        terminator: {terminator}\n        encoding: ASCII");
+            let _ = writeln!(out, "        repeat: expr\n        repeat-expr: {index}");
+            out.push_str("      - id: token\n        type: str\n");
+            let _ = writeln!(out, "        terminator: {terminator}\n        encoding: ASCII");
         }
         if let Some(tlv) = &self.tlv {
             tlv.render(&mut out);
@@ -1060,6 +1081,15 @@ impl std::error::Error for KsyError {}
 const INTERPRETER_MAX_DEPTH: usize = 64;
 
 impl KsyFile {
+    /// Se o tipo `type_id` é um caso do `switch` do tipo raiz (os demais ficam fora dele, só por nome).
+    pub fn in_switch(&self, type_id: &str) -> bool {
+        match &self.dispatch {
+            Some(KsyDispatch::Opcode { cases, .. }) => cases.iter().any(|(_, id)| id == type_id),
+            Some(KsyDispatch::Key { cases, .. }) => cases.iter().any(|(_, id)| id == type_id),
+            None => self.fallback.as_deref() == Some(type_id),
+        }
+    }
+
     /// O tipo que o tipo raiz escolhe para a mensagem; `None` quando nenhum caso casa.
     pub fn dispatch_type(&self, bytes: &[u8]) -> Option<String> {
         match (&self.dispatch, &self.fallback) {
@@ -1077,9 +1107,17 @@ impl KsyFile {
                 let value = mask.map_or(raw, |mask| raw & mask);
                 cases.iter().find(|(case, _)| *case == value).map(|(_, id)| id.clone())
             }
-            (Some(KsyDispatch::Key { terminator, cases }), _) => {
-                let end = bytes.iter().position(|byte| byte == terminator).unwrap_or(bytes.len());
-                let token = String::from_utf8_lossy(&bytes[..end]);
+            (
+                Some(KsyDispatch::Key {
+                    index,
+                    terminator,
+                    cases,
+                }),
+                _,
+            ) => {
+                // O token de posição `index`; faltar um terminador antes dele é falha de leitura, como no Kaitai.
+                let mut parts = bytes.split(|byte| byte == terminator);
+                let token = String::from_utf8_lossy(parts.nth(*index)?);
                 cases.iter().find(|(case, _)| *case == token).map(|(_, id)| id.clone())
             }
             (None, fallback) => fallback.clone(),
