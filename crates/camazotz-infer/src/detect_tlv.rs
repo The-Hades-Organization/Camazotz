@@ -510,13 +510,16 @@ pub(crate) fn unexplained(
         .sum()
 }
 
+/// Ordem entre codificações que valem, a menor ganha: mensagens consumidas, bytes sem explicação, profundidade.
+type Rank = (Reverse<usize>, usize, Reverse<usize>);
+
 /// A melhor codificação para as regiões, ou `None` (nenhuma vale, ou passou do teto de nós).
 pub(crate) fn best_fit(
     regions: &[(usize, &[u8])],
     sessions: &dyn Fn(usize) -> SessionId,
     message_len: &dyn Fn(usize) -> usize,
 ) -> Option<Fitted> {
-    let mut best: Option<((Reverse<usize>, usize, Reverse<usize>), Fitted)> = None;
+    let mut best: Option<(Rank, Fitted)> = None;
     for encoding in candidates() {
         let Ok(found) = fit(regions, encoding) else { continue };
         let Some(found) = found else { continue };
