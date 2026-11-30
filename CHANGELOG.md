@@ -27,7 +27,7 @@ The specification format changes are additive: specifications written by 0.3.0 s
 - An id that follows a length-prefixed text (the `mqtt` publish acknowledgement) is inferred and echoed.
 - Status byte streams and header blocks with interleaved frames no longer get a wrong or missing framing that left the recording without request/response pairs.
 - Sensitive values in TLV leaves are detected, hidden in the report, left out of the generated `nom` crate, masked by `mask` and replaced by the simulator identity.
-- `diff` over UDP compares the first datagram of each device.
+- `diff` in listen mode over UDP compares the first datagram of each device.
 - With `--tls-keylog`, a flow that ends while still in TLS detection is no longer lost.
 - Fidelity on the corpus: `mqtt` N1 76.0% to 98.1% (N2 84.4% to 90.5%).
 
@@ -35,15 +35,16 @@ The specification format changes are additive: specifications written by 0.3.0 s
 
 The 0.3.0 limits not covered by the entries above still apply.
 
-- Field width from a size field: a variable-length size of up to 2 bytes does not fit the layout (the specification has no variable-length integer), and text prefixed by a 1-byte length is not inferred. The Wireshark dissector, Kaitai and `nom` outputs treat a `width_from` field as fixed width. Pairing by a repeated value links only responses sent by the device, and `fidelity` on `mqtt` warns that one echo rule has no request to check it against.
+- Field width from a size field: a variable-length size of up to 2 bytes does not fit the layout (the specification has no variable-length integer), and text prefixed by a 1-byte length is not inferred. The Wireshark dissector, Kaitai, `nom` and fuzz outputs treat a `width_from` field as fixed width, and `compare` does not report a change in `width_from`. Pairing by a repeated value links only responses sent by the device, and `fidelity` on `mqtt` warns that one echo rule has no request to check it against.
 - `mqtt`: 2 of 104 measured exchanges still differ (the simulator answers where the recording has no response).
 - TLV: inference sometimes marks a value as constructed when it is not (the simulator tolerates it); when several response types share the outer tag, only one of them gets it as opcode; only the first sibling of a repeated tag is echoed; a fixed byte window that disagrees with a block on any pair stays.
 - TLV: a single response type with no second-level block that answers several request types under a common tag gets no opcode, and `fidelity` finds no request/response pair.
 - The parser written by `emit nom` accepts base-128 tags of any width.
-- Sensitive TLV leaves: the `emit fuzz` output still carries the constant of a marked leaf, `validate` does not check the `path` of a mark, a leaf classified as string or volatile is not detected, and a leaf only takes a simulator identity value of the same width.
+- Sensitive TLV leaves: the `emit fuzz` output still carries the constant or the enumeration values of a marked leaf, reading a specification does not validate the `path` of a mark, a leaf classified as string or volatile is not detected, and a leaf only takes a simulator identity value of the same width.
 - Status byte framing: the message type comes from the high four bits of the status, the channel in the low bits is not echoed, requests sent in one segment are paired as a group, and streams whose data is under half of the bytes are not detected. A binary protocol with high header bytes and mostly low data can be read as status bytes.
 - Interleaved header blocks: there is one response type with no request link, so the sequence header in a reply is the recorded one; interleaved frames are not sent at the recorded pace, and the simulator does not separate interleaved frames sent by the client.
-- Neither new framing is supported by `emit dissector` or framed by `validate`.
+- Neither new framing is supported by `emit dissector` (the dissector declares no reassembly) or by `diff`, `accept` and `fidelity` against real targets, and `compare` does not report a change in `framing`.
+- `emit nom --capture` does not handle `width_from` when it zeroes sensitive bytes: a sensitive field that has `width_from`, or comes after one, can be written in part to the test messages of the generated crate. Check that file before sharing the crate.
 - `diff` in listen mode: `fidelity` does not score the first datagram over UDP.
 - The write-to-read check (N3) classifies a recorded response without the pending request.
 

@@ -192,13 +192,16 @@ Optional `states` section: the conversation as a deterministic automaton, learne
 
 ## Sensitive fields
 
-Optional top-level array `sensitive`, absent when empty. Each entry marks a field whose values must not leave the machine:
+Optional top-level array `sensitive`, absent when empty. Each entry marks a field, or one leaf of its TLV structure, whose values must not leave the machine:
 
 | Key | Values | Meaning |
 |---|---|---|
 | `message` | string | `id` of the message type |
 | `field` | string | `name` of a field of that type |
 | `kind` | `credential`, `serial`, `mac`, `ip`, `custom` | Class of the value; decides the shape of its pseudonym and the label in reports |
+| `path` | string, optional | Path of a leaf in the TLV structure of the field, as in a structure node. Absent: the whole field is marked |
+
+With `path`, the report, `mask`, the `emit nom` crate and the simulator identity act on that leaf only. The path is not validated against the structure when the specification is read, and a build older than 0.3.1 ignores it.
 
 `infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
 
@@ -321,7 +324,7 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 | `record` | `records` only: the fields of one record, with the keys of a message field and offsets from the record start. |
 | `confidence`, `evidence` | As in a message field. |
 
-**Inference.** `infer` tries each tag and length form on the region of every message (at least 3 messages, 95% of them consumed exactly), descends into a value that parses as blocks in every message where its tag appears (down to depth 8, at most 4096 nodes per message; past that the type stays flat), keeps the encoding that leaves the fewest leaf bytes unexplained (a tie goes to the deeper tree, then to `short_long`). When one encoding covers more than half of the structured messages, a type that picked another one takes it too, as long as it closes at least the same messages: a type whose lengths are all in the long form also closes with `base128` tags that swallow the length bytes. `infer` then classifies each leaf by path with the field detectors. A structure is kept only with at least 2 recurring leaves when nested (4 when flat) and only when the specification still validates with it. The message type of a single-block message comes from the first byte and the tag of the first inner block that varies, not from the length byte. A table whose size is `count * k` with a constant record width `k` (2 to 64) becomes a `records` structure. Types with no nesting keep the specification they had.
+**Inference.** `infer` tries each tag and length form on the region of every message (at least 3 messages, 95% of them consumed exactly), descends into a value that parses as blocks in every message where its tag appears (down to depth 8, at most 4096 nodes per message; past that the type stays flat), keeps the encoding that consumes the most messages (between equals, the one that leaves the fewest leaf bytes unexplained, then the deeper tree, then `short_long`). When one encoding covers more than half of the structured messages, a type that picked another one takes it too, as long as it closes at least the same messages: a type whose lengths are all in the long form also closes with `base128` tags that swallow the length bytes. `infer` then classifies each leaf by path with the field detectors. A structure is kept only with at least 2 recurring leaves when nested (4 when flat) and only when the specification still validates with it. The message type of a single-block message comes from the first byte and the tag of the first inner block that varies, not from the length byte. A table whose size is `count * k` with a constant record width `k` (2 to 64) becomes a `records` structure. Types with no nesting keep the specification they had.
 
 **Simulator.** The field is rebuilt from its tree: the recorded bytes are parsed, the dynamic leaves are written, and every length is re-encoded from the bottom up, in the form it had (a length that crosses 127 moves to the long form and back); a `fixed` length that no longer fits fails the response. Only `echo` and `counter` leaves are rewritten, and only the first occurrence of a path among siblings with the same tag: the echo copies the value, of any width, of `request_path` from the request being answered. A request is matched without its echoed leaves, so an id of a width never recorded still finds its type.
 
@@ -442,7 +445,7 @@ The optional `framing` object says how the messages of a direction are separated
 
 **Simulator.** It separates the requests by the declared framing (`from_device` only records what inference found). With a header block, a request of a type it does not know is still separated; the type of a request comes from the tokens of the start line (method and resource) through `type_key`. With `status_byte`, a request ends after its fixed number of data bytes, or at the next status byte; a status with no fixed number takes the data bytes that have arrived.
 
-Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout, and the simulator does not separate interleaved frames sent by the client. `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` or `status_byte` response stream and says so.
+Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout, and the simulator does not separate interleaved frames sent by the client. `emit dissector` declares no reassembly for a stream with `framing`, so over TCP it reads each segment as one message, and `diff`, `accept` and `fidelity` against real targets do not frame a header block or `status_byte` response stream and say so. `compare` does not report a change in `framing`.
 
 ## Segmentation
 
