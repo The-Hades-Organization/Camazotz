@@ -188,7 +188,8 @@ fn given_every_corpus_when_inferring_with_alignment_then_the_specification_has_n
     }
 }
 
-/// Critério 3: os JSON em `snapshots/alignment` foram gerados pela v0.2.2, antes do segmentador novo.
+/// Critério 3: os JSON em `snapshots/alignment` foram gerados antes do segmentador novo; o de `bannerbin` foi regenerado
+/// depois do pareamento de pedido e resposta, que muda a saída de qualquer segmentador.
 #[test]
 fn given_every_corpus_when_inferring_with_alignment_then_the_specification_is_byte_identical_to_the_one_before() {
     for (protocol, role) in CORPORA {
