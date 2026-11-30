@@ -425,8 +425,8 @@ fn dissector(args: &DissectorArgs) -> Result<(), CliError> {
 /// Enquadramento detectado traduzido para o do dissector; `None` quando a análise não achou nenhum.
 fn dissector_framing(framing: &Framing) -> Option<DissectorFraming> {
     Some(match framing {
-        // O dissector ainda não sabe separar bloco de cabeçalhos: sem enquadramento declarado.
-        Framing::None | Framing::HeaderBlock(_) => return None,
+        // O dissector ainda não sabe separar bloco de cabeçalhos nem byte de status: sem enquadramento declarado.
+        Framing::None | Framing::HeaderBlock(_) | Framing::StatusByte(_) => return None,
         Framing::Datagram => DissectorFraming::Datagram,
         Framing::FixedSize { size } => DissectorFraming::FixedSize { size: *size },
         Framing::Delimiter { delimiter } => DissectorFraming::Delimiter {

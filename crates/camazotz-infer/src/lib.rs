@@ -3,7 +3,8 @@
 //!
 //! Implementadas até agora: as etapas de mensagens, tipos e campos. [`Flow::collect`] agrupa as mensagens da captura em
 //! fluxos direcionais, [`analyze`] detecta o enquadramento (prefixo de tamanho, delimitador, tamanho fixo ou
-//! datagrama), separa as mensagens, diz se o fluxo é texto ou binário e marca trechos de entropia alta.
+//! datagrama; bloco de cabeçalhos e byte de status também), separa as mensagens, diz se o fluxo é texto ou binário e
+//! marca trechos de entropia alta.
 //! [`infer_types`] agrupa as mensagens em tipos, acha o campo de opcode, registra o sentido e pareia pedidos com
 //! respostas. [`infer_fields`] alinha as mensagens de cada tipo, divide em campos e infere largura e ordem dos bytes.
 //! Cada decisão leva nota de confiança e evidência. Classes semânticas ficam para a etapa de detectores.
@@ -55,6 +56,7 @@ mod segment_consensus;
 mod segment_delta;
 mod selector;
 mod spec_build;
+mod status_byte;
 mod structure_build;
 mod timing;
 mod tlv_key;
@@ -78,7 +80,7 @@ pub use fields::{FieldAnalysis, FieldLength, InferredField, Segmenter, TypeField
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
     AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,
-    MIN_CONFIDENCE, Split, detect_stream_framing, split,
+    MIN_CONFIDENCE, Split, StatusFraming, detect_stream_framing, split,
 };
 pub use framing_header::with_framing;
 pub use fsm::{DEFAULT_K, MAX_K, StatesOptions, alternating_order, infer_states};

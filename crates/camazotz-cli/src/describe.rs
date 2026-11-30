@@ -21,12 +21,23 @@ pub fn framing(framing: &Framing) -> String {
                 length.digits, length.trailer
             )
         }
-        Framing::HeaderBlock(block) => match &block.length_header {
-            Some(name) => format!(
-                "header block ending at an empty line, body sized by the `{}` header",
-                String::from_utf8_lossy(name)
+        Framing::HeaderBlock(block) => {
+            let body = match &block.length_header {
+                Some(name) => format!("body sized by the `{}` header", String::from_utf8_lossy(name)),
+                None => "no body".to_string(),
+            };
+            let frames = block
+                .interleaved
+                .map(|marker| format!(", binary frames interleaved (marker 0x{marker:02x})"))
+                .unwrap_or_default();
+            format!("header block ending at an empty line, {body}{frames}")
+        }
+        Framing::StatusByte(status) => match status.block {
+            Some(block) => format!(
+                "status byte and 7-bit data, blocks from 0x{:02x} to 0x{:02x}",
+                block.start, block.end
             ),
-            None => "header block ending at an empty line, no body".to_string(),
+            None => "status byte and 7-bit data".to_string(),
         },
         Framing::FixedSize { size } => format!("fixed size, {size} bytes"),
         Framing::None => "none detected".to_string(),

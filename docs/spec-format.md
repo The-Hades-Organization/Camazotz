@@ -411,14 +411,31 @@ The optional `framing` object says how the messages of a direction are separated
 
 | Key | Type | Meaning |
 |---|---|---|
-| `kind` | string | `header_block` (the only kind so far): a start line, headers `Name: value` ended by CRLF, an empty line and a body |
-| `length_header` | string, optional | Name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: the message ends at the empty line |
+| `kind` | string | `header_block`, `interleaved_header_block` or `status_byte` |
+| `length_header` | string, optional | `header_block` and `interleaved_header_block`: name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: every message ends at the empty line |
+| `marker` | number | `interleaved_header_block`: the byte that opens a binary frame between two header blocks. It is followed by a 1-byte channel, the content size in 16 bits (big endian) and the content |
+| `block` | object, optional | `status_byte`: `start` and `end`, the status bytes that open and close a block with no size field |
+| `data_bytes` | array, optional | `status_byte`: entries `from`, `to` (status range, inclusive) and `count`, the number of data bytes after those status bytes. A status outside every range has no fixed number |
 
-**Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+`header_block` is a start line, headers `Name: value` ended by CRLF, an empty line and a body. `status_byte` is a binary stream where each message opens with a status byte (0x80 or above) and its data bytes are below 0x80:
 
-**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, (`from_device` only records what inference found). The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+```json
+"framing": {
+  "to_device": {
+    "kind": "status_byte",
+    "block": { "start": 240, "end": 247 },
+    "data_bytes": [ { "from": 144, "to": 159, "count": 2 }, { "from": 192, "to": 207, "count": 1 } ]
+  }
+}
+```
 
-Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
+**Inference (header block).** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. A direction where no block has a body is accepted without a size header when every block has at least one header line. Binary frames between blocks are accepted when the same marker byte opens them. The block reading wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+
+**Inference (status byte).** The detector requires every flow to open with a status byte, at least two different status values outside blocks a fixed number of data bytes for most of the messages and data bytes making up at least half of the stream. The block pair is the one whose end status only ever follows the start status. The number of data bytes comes from the recording, per status value, and covers the whole 16-value range (same high four bits) when every value seen in a range below 0xF0 agrees.
+
+**Simulator.** It separates the requests by the declared framing (`from_device` only records what inference found). With a header block, a request of a type it does not know is still separated; the type of a request comes from the tokens of the start line (method and resource) through `type_key`. With `status_byte`, a request ends after its fixed number of data bytes, or at the next status byte; a status with no fixed number takes the data bytes that have arrived.
+
+Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout, and the simulator does not separate interleaved frames sent by the client. `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` or `status_byte` response stream and says so.
 
 ## Segmentation
 

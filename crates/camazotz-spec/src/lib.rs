@@ -45,7 +45,10 @@ pub use field::{
     FieldRule, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding, TimestampFormat,
     TimestampRule,
 };
-pub use framing::{StreamFraming, StreamFramings};
+pub use framing::{
+    FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming, StreamFraming,
+    StreamFramings,
+};
 pub use json_scan::{
     JsonNode, JsonScan, MAX_DEPTH as JSON_MAX_DEPTH, MAX_NODES as JSON_MAX_NODES, item_path, key_path,
     scan as scan_json, scan_prefix as scan_json_prefix,
