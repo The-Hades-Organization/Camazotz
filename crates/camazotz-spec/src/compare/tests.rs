@@ -32,7 +32,13 @@ fn unknown(offset: usize, width: usize) -> Field {
 }
 
 fn enumeration(offset: usize, values: &[u64]) -> Field {
-    field_with(offset, 1, SemanticClass::Enumeration { values: values.to_vec() })
+    field_with(
+        offset,
+        1,
+        SemanticClass::Enumeration {
+            values: values.to_vec(),
+        },
+    )
 }
 
 fn opcode_type(id: &str, role: MessageRole, value: u64, fields: Vec<Field>) -> MessageType {
@@ -107,7 +113,10 @@ fn given_type_only_in_new_when_compared_then_type_added_not_breaking() {
     let changes = changes_of(vec![], vec![request("a", 5, vec![])]);
     assert_eq!(kinds(&changes), [ChangeKind::TypeAdded]);
     assert!(!changes[0].breaking);
-    assert_eq!(changes[0].type_ref.as_ref().unwrap().to_string(), "client_to_device request op=0x05");
+    assert_eq!(
+        changes[0].type_ref.as_ref().unwrap().to_string(),
+        "client_to_device request op=0x05"
+    );
 }
 
 #[test]
@@ -128,8 +137,16 @@ fn given_response_type_missing_in_new_when_compared_then_removal_is_not_breaking
 
 #[test]
 fn given_response_answering_another_request_when_compared_then_responds_to_changed() {
-    let old = vec![request("a", 1, vec![]), request("b", 2, vec![]), response("r", 0x81, "a", vec![])];
-    let new = vec![request("a", 1, vec![]), request("b", 2, vec![]), response("r", 0x81, "b", vec![])];
+    let old = vec![
+        request("a", 1, vec![]),
+        request("b", 2, vec![]),
+        response("r", 0x81, "a", vec![]),
+    ];
+    let new = vec![
+        request("a", 1, vec![]),
+        request("b", 2, vec![]),
+        response("r", 0x81, "b", vec![]),
+    ];
     let changes = changes_of(old, new);
     assert_eq!(kinds(&changes), [ChangeKind::RespondsToChanged]);
     assert!(changes[0].breaking);
@@ -137,14 +154,20 @@ fn given_response_answering_another_request_when_compared_then_responds_to_chang
 
 #[test]
 fn given_field_only_in_new_when_compared_then_field_added() {
-    let change = only_change(vec![unknown(1, 2)], vec![unknown(1, 2), field_with(3, 1, SemanticClass::Counter)]);
+    let change = only_change(
+        vec![unknown(1, 2)],
+        vec![unknown(1, 2), field_with(3, 1, SemanticClass::Counter)],
+    );
     assert_eq!(change.kind, ChangeKind::FieldAdded);
     assert!(change.breaking);
 }
 
 #[test]
 fn given_field_only_in_old_when_compared_then_field_removed() {
-    let change = only_change(vec![unknown(1, 2), field_with(3, 1, SemanticClass::Counter)], vec![unknown(1, 2)]);
+    let change = only_change(
+        vec![unknown(1, 2), field_with(3, 1, SemanticClass::Counter)],
+        vec![unknown(1, 2)],
+    );
     assert_eq!(change.kind, ChangeKind::FieldRemoved);
     assert!(change.breaking);
 }
@@ -176,7 +199,10 @@ fn given_other_byte_order_when_compared_then_endianness_changed() {
 
 #[test]
 fn given_other_semantic_class_when_compared_then_class_changed_and_breaking() {
-    let change = only_change(vec![field_with(4, 2, SemanticClass::Counter)], vec![field_with(4, 2, SemanticClass::Timestamp)]);
+    let change = only_change(
+        vec![field_with(4, 2, SemanticClass::Counter)],
+        vec![field_with(4, 2, SemanticClass::Timestamp)],
+    );
     assert_eq!(change.kind, ChangeKind::FieldClassChanged);
     assert!(change.breaking);
 }
@@ -250,7 +276,11 @@ fn given_layouts_at_or_above_the_threshold_when_compared_then_types_match_under_
 fn given_low_confidence_field_when_it_changes_then_it_is_uncertain_and_not_breaking() {
     let mut weak = unknown(4, 4);
     weak.confidence = Confidence::new(0.3).unwrap();
-    let comparison = compare(&spec_of(one_request(vec![unknown(4, 2)])), &spec_of(one_request(vec![weak]))).unwrap();
+    let comparison = compare(
+        &spec_of(one_request(vec![unknown(4, 2)])),
+        &spec_of(one_request(vec![weak])),
+    )
+    .unwrap();
     let change = &comparison.changes[0];
     assert!(change.uncertain);
     assert!(!change.breaking);
@@ -308,7 +338,11 @@ fn given_edge_only_in_new_when_compared_then_transition_added_not_breaking() {
     let old = two_request_spec(conversation("a", "", &["s0", "s1"]));
     let new = two_request_spec(conversation("a", "b", &["s0", "s1", "s2"]));
     let comparison = compare(&old, &new).unwrap();
-    let added: Vec<_> = comparison.changes.iter().filter(|c| c.kind == ChangeKind::TransitionAdded).collect();
+    let added: Vec<_> = comparison
+        .changes
+        .iter()
+        .filter(|c| c.kind == ChangeKind::TransitionAdded)
+        .collect();
     assert_eq!(added.len(), 1, "{:?}", comparison.changes);
     assert!(added.iter().all(|change| !change.breaking));
     assert_eq!(comparison.summary.transitions_added, 1);
@@ -319,7 +353,12 @@ fn given_edge_only_in_old_when_compared_then_transition_removed_breaking() {
     let old = two_request_spec(conversation("a", "b", &["s0", "s1", "s2"]));
     let new = two_request_spec(conversation("a", "", &["s0", "s1"]));
     let comparison = compare(&old, &new).unwrap();
-    assert!(comparison.changes.iter().any(|c| c.kind == ChangeKind::TransitionRemoved && c.breaking));
+    assert!(
+        comparison
+            .changes
+            .iter()
+            .any(|c| c.kind == ChangeKind::TransitionRemoved && c.breaking)
+    );
 }
 
 #[test]
@@ -361,7 +400,10 @@ fn given_swapped_inputs_when_compared_then_added_and_removed_trade_places() {
     ];
     let forward = changes_of(old.clone(), new.clone());
     let backward = changes_of(new, old);
-    let mut mirrored: Vec<_> = forward.iter().map(|change| Comparison::mirrored_kind(change.kind)).collect();
+    let mut mirrored: Vec<_> = forward
+        .iter()
+        .map(|change| Comparison::mirrored_kind(change.kind))
+        .collect();
     let mut found: Vec<_> = backward.iter().map(|change| change.kind).collect();
     mirrored.sort_by_key(|kind| kind.as_str());
     found.sort_by_key(|kind| kind.as_str());
@@ -370,8 +412,14 @@ fn given_swapped_inputs_when_compared_then_added_and_removed_trade_places() {
 
 #[test]
 fn given_breaking_block_and_plain_block_when_ordered_then_breaking_block_comes_first_and_transitions_last() {
-    let old = vec![request("a", 1, vec![enumeration(2, &[0])]), request("b", 2, vec![unknown(1, 2)])];
-    let new = vec![request("a", 1, vec![enumeration(2, &[0, 1])]), request("b", 2, vec![unknown(1, 4)])];
+    let old = vec![
+        request("a", 1, vec![enumeration(2, &[0])]),
+        request("b", 2, vec![unknown(1, 2)]),
+    ];
+    let new = vec![
+        request("a", 1, vec![enumeration(2, &[0, 1])]),
+        request("b", 2, vec![unknown(1, 4)]),
+    ];
     let changes = changes_of(old, new);
     assert_eq!(changes[0].type_ref.as_ref().unwrap().key, "op=0x02");
     assert_eq!(changes[1].type_ref.as_ref().unwrap().key, "op=0x01");
@@ -385,5 +433,8 @@ fn given_a_change_when_serialized_then_json_uses_the_documented_keys() {
     assert_eq!(value["type"], "client_to_device request op=0x03");
     assert_eq!(value["old"], json!({ "offset": 4, "width": 2 }));
     assert_eq!(value["new"], json!({ "offset": 4, "width": 4 }));
-    assert_eq!((value["breaking"].clone(), value["uncertain"].clone()), (json!(true), json!(false)));
+    assert_eq!(
+        (value["breaking"].clone(), value["uncertain"].clone()),
+        (json!(true), json!(false))
+    );
 }

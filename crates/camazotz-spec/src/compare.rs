@@ -38,7 +38,12 @@ impl fmt::Display for CompareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TransportMismatch { old, new } => {
-                write!(f, "cannot compare a {} and a {} specification", transport_name(*old), transport_name(*new))
+                write!(
+                    f,
+                    "cannot compare a {} and a {} specification",
+                    transport_name(*old),
+                    transport_name(*new)
+                )
             }
         }
     }
@@ -236,7 +241,11 @@ pub fn compare(old: &Spec, new: &Spec) -> Result<Comparison, CompareError> {
         changes.push(type_change(ChangeKind::TypeRemoved, type_ref, breaking));
     }
     for index in &matching.added {
-        changes.push(type_change(ChangeKind::TypeAdded, matching.new_refs[*index].clone(), false));
+        changes.push(type_change(
+            ChangeKind::TypeAdded,
+            matching.new_refs[*index].clone(),
+            false,
+        ));
     }
     for (old_index, new_index) in &matching.pairs {
         let context = TypeContext {
@@ -401,7 +410,11 @@ enum Side {
 }
 
 fn index_by_id(messages: &[MessageType]) -> HashMap<String, usize> {
-    messages.iter().enumerate().map(|(index, ty)| (ty.id.clone(), index)).collect()
+    messages
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| (ty.id.clone(), index))
+        .collect()
 }
 
 fn has_identity(ty: &MessageType) -> bool {
@@ -539,7 +552,9 @@ fn join_keys(keys: &BTreeSet<TypeRef>) -> String {
 }
 
 fn find_structure<'a>(structures: &'a [Structure], id: &str, field: usize) -> Option<&'a Structure> {
-    structures.iter().find(|entry| entry.message == id && entry.field == field)
+    structures
+        .iter()
+        .find(|entry| entry.message == id && entry.field == field)
 }
 
 fn find_body<'a>(bodies: &'a [MessageBody], id: &str, field: usize) -> Option<&'a MessageBody> {
@@ -576,12 +591,7 @@ impl Scope {
 }
 
 /// Casa e compara os campos de duas listas; devolve as posições dos pares casados.
-fn diff_fields(
-    old: &[Field],
-    new: &[Field],
-    scope: &Scope,
-    mut emit: impl FnMut(Change),
-) -> Vec<(usize, usize)> {
+fn diff_fields(old: &[Field], new: &[Field], scope: &Scope, mut emit: impl FnMut(Change)) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     let mut new_taken = vec![false; new.len()];
     let mut old_left = Vec::new();
@@ -604,7 +614,9 @@ fn diff_fields(
         let nearest = new
             .iter()
             .enumerate()
-            .filter(|(new_index, other)| !new_taken[*new_index] && class_name(&other.semantics) == class_name(&field.semantics))
+            .filter(|(new_index, other)| {
+                !new_taken[*new_index] && class_name(&other.semantics) == class_name(&field.semantics)
+            })
             .min_by_key(|(_, other)| (other.offset.abs_diff(field.offset), other.offset))
             .map(|(new_index, _)| new_index);
         match nearest {
@@ -649,7 +661,12 @@ fn field_presence(kind: ChangeKind, field: &Field, scope: &Scope) -> Change {
         breaking: true,
         uncertain: is_low_confidence(field),
         place: scope.place(field.offset),
-        what: if kind == ChangeKind::FieldRemoved { "removed" } else { "added" }.to_string(),
+        what: if kind == ChangeKind::FieldRemoved {
+            "removed"
+        } else {
+            "added"
+        }
+        .to_string(),
         order: (field.offset, String::new()),
     }
 }
@@ -660,17 +677,18 @@ fn is_low_confidence(field: &Field) -> bool {
 
 fn diff_field_pair(old: &Field, new: &Field, scope: &Scope, emit: &mut impl FnMut(Change)) {
     let uncertain = is_low_confidence(old) || is_low_confidence(new);
-    let make = |kind: ChangeKind, breaking: bool, uncertain: bool, what: String, old_json: Value, new_json: Value| Change {
-        kind,
-        type_ref: None,
-        old: scope.locate(old_json),
-        new: scope.locate(new_json),
-        breaking,
-        uncertain,
-        place: scope.place(old.offset),
-        what,
-        order: (old.offset, kind.as_str().to_string()),
-    };
+    let make =
+        |kind: ChangeKind, breaking: bool, uncertain: bool, what: String, old_json: Value, new_json: Value| Change {
+            kind,
+            type_ref: None,
+            old: scope.locate(old_json),
+            new: scope.locate(new_json),
+            breaking,
+            uncertain,
+            place: scope.place(old.offset),
+            what,
+            order: (old.offset, kind.as_str().to_string()),
+        };
     if old.offset != new.offset {
         emit(make(
             ChangeKind::FieldMoved,
@@ -763,7 +781,15 @@ fn diff_values(old: &Field, new: &Field, uncertain: bool, make: &Maker<'_>, emit
             diff_value_sets(old, new, uncertain, make, emit, a.iter().map(name), b.iter().map(name));
         }
         (SemanticClass::Variants { values: a }, SemanticClass::Variants { values: b }) => {
-            diff_value_sets(old, new, uncertain, make, emit, a.iter().map(|v| hex_text(v)), b.iter().map(|v| hex_text(v)));
+            diff_value_sets(
+                old,
+                new,
+                uncertain,
+                make,
+                emit,
+                a.iter().map(|v| hex_text(v)),
+                b.iter().map(|v| hex_text(v)),
+            );
         }
         (SemanticClass::String { encoding: a }, SemanticClass::String { encoding: b }) if a != b => {
             emit(make(
@@ -861,9 +887,7 @@ fn diff_structure(
             },
         ) => {
             if old_tag != new_tag || old_length != new_length {
-                let describe = |tag: &crate::structure::TagForm, length: &crate::structure::LengthForm| {
-                    json!({ "tag": tag, "length": length })
-                };
+                let describe = |tag: &crate::structure::TagForm, length: &crate::structure::LengthForm| json!({ "tag": tag, "length": length });
                 emit(container(
                     "structure tag or length form changed",
                     describe(old_tag, old_length),
@@ -930,7 +954,12 @@ fn diff_nodes(old: &[StructureNode], new: &[StructureNode], container: usize, em
             breaking: true,
             uncertain: node_low_confidence(node),
             place: place(&node.path),
-            what: if kind == ChangeKind::FieldRemoved { "removed" } else { "added" }.to_string(),
+            what: if kind == ChangeKind::FieldRemoved {
+                "removed"
+            } else {
+                "added"
+            }
+            .to_string(),
             order: (container, node.path.clone()),
         }
     };
@@ -946,19 +975,26 @@ fn diff_nodes(old: &[StructureNode], new: &[StructureNode], container: usize, em
     }
 }
 
-fn diff_node_pair(old: &StructureNode, new: &StructureNode, container: usize, place: &str, emit: &mut impl FnMut(Change)) {
+fn diff_node_pair(
+    old: &StructureNode,
+    new: &StructureNode,
+    container: usize,
+    place: &str,
+    emit: &mut impl FnMut(Change),
+) {
     let uncertain = node_low_confidence(old) || node_low_confidence(new);
-    let make = |kind: ChangeKind, breaking: bool, uncertain: bool, what: String, old_json: Value, new_json: Value| Change {
-        kind,
-        type_ref: None,
-        old: old_json,
-        new: new_json,
-        breaking,
-        uncertain,
-        place: place.to_string(),
-        what,
-        order: (container, format!("{}/{}", old.path, kind.as_str())),
-    };
+    let make =
+        |kind: ChangeKind, breaking: bool, uncertain: bool, what: String, old_json: Value, new_json: Value| Change {
+            kind,
+            type_ref: None,
+            old: old_json,
+            new: new_json,
+            breaking,
+            uncertain,
+            place: place.to_string(),
+            what,
+            order: (container, format!("{}/{}", old.path, kind.as_str())),
+        };
     let (old_class, new_class) = (node_class_name(old.class.as_ref()), node_class_name(new.class.as_ref()));
     if old_class != new_class {
         let one_unknown = old_class == "unknown" || new_class == "unknown";
@@ -1005,7 +1041,10 @@ fn diff_node_pair(old: &StructureNode, new: &StructureNode, container: usize, pl
                     ChangeKind::EnumValuesAdded,
                     false,
                     uncertain,
-                    format!("enumeration values added {}", added.iter().map(|v| v.as_str()).collect::<Vec<_>>().join(", ")),
+                    format!(
+                        "enumeration values added {}",
+                        added.iter().map(|v| v.as_str()).collect::<Vec<_>>().join(", ")
+                    ),
                     json!({ "path": old.path }),
                     json!({ "path": new.path, "values": added }),
                 ));
@@ -1071,7 +1110,13 @@ fn json_field_signature(field: &JsonField) -> Value {
     json!({ "type": field.json_type, "optional": field.optional, "class": class })
 }
 
-fn diff_body(old: &MessageBody, new: &MessageBody, old_field: &Field, new_field: &Field, emit: &mut impl FnMut(Change)) {
+fn diff_body(
+    old: &MessageBody,
+    new: &MessageBody,
+    old_field: &Field,
+    new_field: &Field,
+    emit: &mut impl FnMut(Change),
+) {
     let (old_signature, new_signature) = (body_signature(old), body_signature(new));
     if old_signature == new_signature {
         return;
@@ -1093,9 +1138,9 @@ fn diff_body(old: &MessageBody, new: &MessageBody, old_field: &Field, new_field:
         .collect();
     let uncertain = is_low_confidence(old_field)
         || is_low_confidence(new_field)
-        || changed
-            .iter()
-            .any(|path| confidence(old, path) < UNCERTAIN_CONFIDENCE_BELOW || confidence(new, path) < UNCERTAIN_CONFIDENCE_BELOW);
+        || changed.iter().any(|path| {
+            confidence(old, path) < UNCERTAIN_CONFIDENCE_BELOW || confidence(new, path) < UNCERTAIN_CONFIDENCE_BELOW
+        });
     emit(Change {
         kind: ChangeKind::FieldRuleChanged,
         type_ref: None,
@@ -1173,8 +1218,12 @@ fn transition_changes(old: &Spec, new: &Spec, matching: &Matching) -> Vec<Change
             order: (0, format!("{previous} -> {}", edge.1)),
         }
     };
-    let removed = old_edges.difference(&new_edges).map(|edge| change(ChangeKind::TransitionRemoved, edge, true));
-    let added = new_edges.difference(&old_edges).map(|edge| change(ChangeKind::TransitionAdded, edge, false));
+    let removed = old_edges
+        .difference(&new_edges)
+        .map(|edge| change(ChangeKind::TransitionRemoved, edge, true));
+    let added = new_edges
+        .difference(&old_edges)
+        .map(|edge| change(ChangeKind::TransitionAdded, edge, false));
     removed.chain(added).collect()
 }
 
