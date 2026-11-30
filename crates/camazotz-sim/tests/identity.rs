@@ -125,6 +125,7 @@ fn spec() -> Spec {
         message: message.to_owned(),
         field: field.to_owned(),
         kind,
+        path: None,
     })
     .collect();
     spec

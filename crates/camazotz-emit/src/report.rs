@@ -212,18 +212,33 @@ fn write_pairing(out: &mut String, spec: &Spec, message: &MessageType) {
     }
 }
 
+/// A classe da marca que cobre o campo todo.
 fn is_sensitive(spec: &Spec, message: &MessageType, field: &Field) -> Option<SensitiveKind> {
     spec.sensitive
         .iter()
-        .find(|mark| mark.message == message.id && mark.field == field.name)
+        .find(|mark| mark.message == message.id && mark.field == field.name && mark.path.is_none())
+        .map(|mark| mark.kind)
+}
+
+/// A classe da marca de uma folha da estrutura do campo; sem `path`, a de qualquer folha dele.
+fn sensitive_leaf(spec: &Spec, message: &MessageType, field: &Field, path: Option<&str>) -> Option<SensitiveKind> {
+    spec.sensitive
+        .iter()
+        .find(|mark| {
+            mark.message == message.id
+                && mark.field == field.name
+                && mark
+                    .path
+                    .as_deref()
+                    .is_some_and(|marked| path.is_none_or(|wanted| marked == wanted))
+        })
         .map(|mark| mark.kind)
 }
 
 fn has_sensitive_field(spec: &Spec, message: &MessageType) -> bool {
-    message
-        .fields
-        .iter()
-        .any(|field| is_sensitive(spec, message, field).is_some())
+    message.fields.iter().any(|field| {
+        is_sensitive(spec, message, field).is_some() || sensitive_leaf(spec, message, field, None).is_some()
+    })
 }
 
 fn write_field_table(out: &mut String, message: &MessageType, spec: &Spec) {
@@ -241,7 +256,14 @@ fn write_field_table(out: &mut String, message: &MessageType, spec: &Spec) {
             field.offset,
             field.width,
             endianness_text(field.endianness),
-            cell(&match is_sensitive(spec, message, field) {
+            cell(&match is_sensitive(spec, message, field).or_else(|| {
+                // A constante do campo da estrutura traz os bytes da folha sensível junto.
+                let holds_bytes = matches!(
+                    field.semantics,
+                    SemanticClass::Constant { .. } | SemanticClass::Variants { .. }
+                );
+                sensitive_leaf(spec, message, field, None).filter(|_| holds_bytes)
+            }) {
                 Some(kind) => format!("masked ({})", kind.as_str()),
                 None => class_text(&field.semantics),
             }),
@@ -288,16 +310,20 @@ fn write_structures(out: &mut String, spec: &Spec, message: &MessageType, contex
         match &structure.shape {
             StructureShape::Tlv { tag, length, nodes, .. } => {
                 let _ = writeln!(out, "### Nested blocks in field {}\n", code(&field.name));
-                let masked = is_sensitive(spec, message, field);
+                let whole = is_sensitive(spec, message, field);
                 out.push_str("```text\n");
                 for node in nodes {
                     let depth = path_steps(&node.path).map_or(1, |steps| steps.len());
+                    let masked = whole.or_else(|| sensitive_leaf(spec, message, field, Some(&node.path)));
                     let class = if node.constructed {
                         "block".to_string()
                     } else {
-                        node.class
-                            .as_ref()
-                            .map_or_else(|| "unknown".to_string(), node_class_text)
+                        match &node.class {
+                            None => "unknown".to_string(),
+                            Some(NodeClass::Constant { .. }) if masked.is_some() => "constant".to_string(),
+                            Some(NodeClass::Enumeration { .. }) if masked.is_some() => "enumeration".to_string(),
+                            Some(class) => node_class_text(class),
+                        }
                     };
                     let range = node
                         .length_range
