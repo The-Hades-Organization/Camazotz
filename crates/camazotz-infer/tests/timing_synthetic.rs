@@ -62,6 +62,7 @@ fn protocol() -> Protocol {
         transport: SpecTransport::Udp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     }
 }
 

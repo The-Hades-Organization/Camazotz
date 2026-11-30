@@ -21,6 +21,9 @@ use crate::type_key::{self, KeyField};
 
 /// Parcela mínima das respostas de um tipo ligadas ao mesmo tipo de pedido para registrar a ligação.
 const MIN_LINK_SHARE: f32 = 0.5;
+/// Parte mínima dos pares de uma resposta que um tipo de pedido precisa ter para entrar no vínculo dos pedidos TLV que
+/// dividem a tag externa: abaixo disso são pares espúrios, não um método.
+const MIN_TLV_LINK_SHARE: f32 = 0.1;
 
 /// Se o segundo tipo de pedido leva esta parcela das respostas, a ligação é ambígua.
 const AMBIGUOUS_LINK_SHARE: f32 = 0.3;
@@ -534,6 +537,38 @@ fn link_requests(
             continue;
         };
         let share = best_pairs.len() as f32 / total as f32;
+        // Pedidos TLV que dividem a tag externa e uma resposta só (a tag de resposta comum): sem método no pedido nem
+        // id ecoado num deslocamento fixo ou, na falta dele, a ordem da sessão. Vale pelo eco, ou pela ordem só quando
+        // toda sessão alterna um para um; o tipo do pedido sai da chave de segundo nível (`node_key`).
+        let tlv_link: BTreeMap<usize, Vec<(usize, usize)>> = by_request
+            .iter()
+            .filter(|(_, pairs)| pairs.len() as f32 >= MIN_TLV_LINK_SHARE * total as f32)
+            .map(|(kind, pairs)| (*kind, pairs.clone()))
+            .collect();
+        if tlv_link.len() > 1
+            && shares_outer_tag(&result.types, &tlv_link, bytes)
+            && (matches!(method, PairingMethod::Echo { .. })
+                || (matches!(method, PairingMethod::Order)
+                    && sessions
+                        .iter()
+                        .all(|session| session.requests.len() == session.responses.len())))
+        {
+            let linked_total = tlv_link.values().map(Vec::len).sum();
+            let basis = if matches!(method, PairingMethod::Echo { .. }) {
+                LinkBasis::EchoedId
+            } else {
+                LinkBasis::SessionOrder
+            };
+            result.types[response_type].responds_to = Some(link_all_methods(
+                &result.types,
+                &tlv_link,
+                *best_type,
+                linked_total,
+                confidence,
+                basis,
+            ));
+            continue;
+        }
         // JSON por linha: o método mora no pedido e a resposta é uma só (sem método), então ela responde a um tipo de
         // pedido por método. Com o id ecoado confirmando cada par, o vínculo sai com todos esses tipos; só pela ordem
         // da fila nada prova que a resposta é de um método, e o vínculo fica de fora.
@@ -574,8 +609,14 @@ fn link_requests(
                         .keys()
                         .all(|request| best_pairs_are_by_method(&result.types[*request])),
                 ) {
-                    result.types[response_type].responds_to =
-                        Some(link_all_methods(&result.types, &by_echo, best, echo_total, confidence));
+                    result.types[response_type].responds_to = Some(link_all_methods(
+                        &result.types,
+                        &by_echo,
+                        best,
+                        echo_total,
+                        confidence,
+                        LinkBasis::EchoedId,
+                    ));
                     linked_to_all = true;
                 }
             }
@@ -668,6 +709,22 @@ fn pair_by_echoed_token(
     })
 }
 
+/// O que sustenta os pares de um vínculo a vários tipos de pedido.
+#[derive(Clone, Copy)]
+enum LinkBasis {
+    EchoedId,
+    SessionOrder,
+}
+
+impl LinkBasis {
+    fn text(self) -> &'static str {
+        match self {
+            Self::EchoedId => "the echoed id confirms each pair",
+            Self::SessionOrder => "the session order pairs each response with its request (every session alternates)",
+        }
+    }
+}
+
 /// O vínculo de uma resposta sem método a todos os tipos de pedido que ela responde: o mais frequente é o principal e
 /// os demais vão em ordem de `id`, para a especificação sair igual a cada execução.
 fn link_all_methods(
@@ -676,6 +733,7 @@ fn link_all_methods(
     best_type: usize,
     total: usize,
     confidence: f32,
+    basis: LinkBasis,
 ) -> Pairing {
     let mut also: Vec<AlsoPairing> = by_request
         .iter()
@@ -691,11 +749,46 @@ fn link_all_methods(
         confidence,
         pairs: by_request[&best_type].clone(),
         evidence: vec![format!(
-            "the {total} paired response(s) of this type answer {} request types and the echoed id confirms each pair",
-            by_request.len()
+            "the {total} paired response(s) of this type answer {} request types and {}",
+            by_request.len(),
+            basis.text()
         )],
         also,
     }
+}
+
+/// A mensagem é um bloco TLV externo inteiro: tag construída e comprimento (curto, `0x81` ou `0x82`) que cobre o resto.
+fn is_outer_tlv_block(bytes: &[u8]) -> bool {
+    let Some((&tag, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if tag & 0x20 == 0 {
+        return false;
+    }
+    match rest {
+        [short, ..] if *short < 0x80 => usize::from(*short) + 2 == bytes.len(),
+        [0x81, len, ..] => usize::from(*len) + 3 == bytes.len(),
+        [0x82, high, low, ..] => usize::from(u16::from_be_bytes([*high, *low])) + 4 == bytes.len(),
+        _ => false,
+    }
+}
+
+/// Todos os tipos de pedido do vínculo são blocos TLV externos, começam pela mesma tag (primeiro byte) e nenhum tem
+/// chave própria de tipo.
+fn shares_outer_tag(
+    types: &[InferredType],
+    by_request: &BTreeMap<usize, Vec<(usize, usize)>>,
+    bytes: &[&[u8]],
+) -> bool {
+    let mut first: Option<u8> = None;
+    by_request.keys().all(|request| {
+        let kind = &types[*request];
+        kind.type_key.is_none()
+            && kind.messages.iter().all(|message| {
+                let data = bytes[*message];
+                is_outer_tlv_block(data) && data.first().is_some_and(|tag| *first.get_or_insert(*tag) == *tag)
+            })
+    })
 }
 
 fn best_pairs_are_by_method(request: &InferredType) -> bool {

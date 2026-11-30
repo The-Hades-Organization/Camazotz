@@ -87,6 +87,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let mut endpoint = field("endpoint", 18, 5, SemanticClass::Volatile, None);
     endpoint.delimiter = Some(0);

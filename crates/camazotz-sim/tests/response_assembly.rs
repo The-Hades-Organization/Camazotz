@@ -119,6 +119,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let recorded_body = response_body(1_700_000_000, RECORDED_ID);
     let mut endpoint_in = field("endpoint", 1, RECORDED_ENDPOINT.len(), SemanticClass::Volatile, None);

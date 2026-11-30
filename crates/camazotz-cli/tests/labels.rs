@@ -122,6 +122,26 @@ fn given_a_label_on_a_pcap_when_inferred_then_it_is_a_usage_error() {
 }
 
 #[test]
+fn given_a_label_and_decryption_when_inferred_then_it_is_a_usage_error() {
+    let dir = workdir("label-decrypt");
+    let recording = dir.join("session.cmzrelay");
+    labelled_recording(&recording);
+
+    let out = infer(
+        &recording,
+        &dir.join("spec.json"),
+        &["--label", "alpha", "--decrypt-plugin", "/nonexistent/plugin"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("--label cannot be combined with decryption"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!dir.join("spec.json").exists());
+}
+
+#[test]
 fn given_no_relay_listening_when_marking_then_it_fails_without_creating_a_socket() {
     let dir = workdir("mark-offline");
     let socket = dir.join("absent.sock");

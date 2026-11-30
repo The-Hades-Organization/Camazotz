@@ -65,6 +65,7 @@ fn spec_with(device_role: DeviceRole) -> Spec {
         transport: Transport::Tcp,
         device_role,
         port: None,
+        decryption: None,
     });
     let counter = FieldRule::Counter(CounterRule {
         step: Some(1),

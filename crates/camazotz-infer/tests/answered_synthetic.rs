@@ -109,6 +109,7 @@ fn spec_with_answered() -> Spec {
         transport: SpecTransport::Udp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     };
     let spec = build_spec(protocol, &types, &fields, &detections).expect("valid specification");
     with_answered_opcodes(spec, &flows, &types, Some(&arrival)).expect("valid specification")

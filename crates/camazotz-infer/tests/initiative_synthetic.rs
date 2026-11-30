@@ -58,6 +58,7 @@ fn spec(unsolicited: u64) -> Spec {
         transport: SpecTransport::Udp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     };
     infer_spec(protocol, &flows(unsolicited)).expect("especificação válida")
 }

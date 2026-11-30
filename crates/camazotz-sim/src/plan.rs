@@ -25,7 +25,7 @@ use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
-use crate::matcher::{classify, is_answered, signature_len};
+use crate::matcher::{classify_in, is_answered, signature_len};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
     NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
@@ -283,7 +283,7 @@ impl Plan {
         let classified: Vec<Option<usize>> = recording
             .messages()
             .iter()
-            .map(|message| classify(&spec.messages, message.direction, &message.bytes))
+            .map(|message| classify_in(&spec, message.direction, &message.bytes))
             .collect();
 
         let mut samples: Vec<Vec<&[u8]>> = vec![Vec::new(); spec.messages.len()];
@@ -501,7 +501,7 @@ impl Plan {
 
     /// `id` do tipo de pedido que `request` casa, sem mexer em sessão nenhuma (o mesmo critério de `respond`).
     pub(crate) fn request_type_of(&self, request: &[u8]) -> Option<&str> {
-        classify(&self.spec.messages, Direction::ClientToDevice, request)
+        classify_in(&self.spec, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request)
             .map(|index| self.spec.messages[index].id.as_str())
     }
@@ -653,7 +653,7 @@ impl Plan {
         }
         let aligned = self.align_padding(request);
         let request = aligned.as_ref();
-        let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
+        let kind = classify_in(&self.spec, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
         // Sessão que terminou e pedido que abre outra: o cursor recomeça antes de o estado ser lido.
@@ -1231,7 +1231,7 @@ impl Plan {
     }
 
     fn is_request(&self, bytes: &[u8]) -> bool {
-        classify(&self.spec.messages, Direction::ClientToDevice, bytes)
+        classify_in(&self.spec, Direction::ClientToDevice, bytes)
             .is_some_and(|index| self.spec.messages[index].role == MessageRole::Request)
     }
 
@@ -1264,7 +1264,7 @@ impl Plan {
         if buffer.is_empty() {
             return (None, Frame::Incomplete);
         }
-        let matched = classify(&self.spec.messages, Direction::ClientToDevice, buffer)
+        let matched = classify_in(&self.spec, Direction::ClientToDevice, buffer)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         if let Some(kind) = matched {
             return (Some(kind), self.frame_by_rule(self.types[kind].frame, buffer));
@@ -1695,7 +1695,7 @@ pub(crate) fn answered_request<'a>(
     request: Option<&[u8]>,
 ) -> Option<&'a MessageType> {
     let classified = request
-        .and_then(|bytes| classify(&spec.messages, Direction::ClientToDevice, bytes))
+        .and_then(|bytes| classify_in(spec, Direction::ClientToDevice, bytes))
         .map(|index| &spec.messages[index])
         .filter(|candidate| ty.answers(&candidate.id));
     classified.or_else(|| {

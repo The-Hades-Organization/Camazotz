@@ -9,6 +9,7 @@
 mod actions;
 mod body;
 mod checksum;
+mod compare;
 mod data;
 mod error;
 mod fidelity;
@@ -25,12 +26,17 @@ mod spec;
 mod states;
 mod structure;
 mod timing;
+mod tlv_key;
 
 pub use actions::MessageActions;
 pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };
 pub use checksum::encode_value;
+pub use compare::{
+    Change, ChangeKind, CompareError, Comparison, LAYOUT_SIMILARITY_MIN, Summary, TypeRef, UNCERTAIN_CONFIDENCE_BELOW,
+    UNCERTAIN_EVIDENCE_BELOW, compare,
+};
 pub use data::{AccessKind, DataAccess, DataLink, DataModel, DataRef, DataTarget};
 pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
@@ -46,10 +52,10 @@ pub use json_scan::{
 };
 pub use message::{
     BoundaryProposer, Direction, DisputedBoundary, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode,
-    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey,
+    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey, trim_line_terminator,
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
-pub use protocol::{DeviceRole, Protocol, Transport};
+pub use protocol::{Decryption, DecryptionMethod, DeviceRole, MAX_PLUGIN_NAME_LEN, Protocol, Transport};
 pub use selector::{Selector, SelectorSource, TypeSelectors};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
@@ -59,3 +65,4 @@ pub use structure::{
     StructureShape, TagForm, ValueLengthRange, normalized_path, parent_path, path_steps, read_leaf, walk_blocks,
 };
 pub use timing::{DurationStats, TimingModel, TypeTiming};
+pub use tlv_key::TlvTypeKey;

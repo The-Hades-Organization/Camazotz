@@ -1,6 +1,6 @@
 //! Casamento de uma mensagem com um tipo da especificação.
 
-use camazotz_spec::{Direction, Field, MessageType, SemanticClass, TYPE_KEY_HEADER_REACH};
+use camazotz_spec::{Direction, Field, MessageType, SemanticClass, Spec, TYPE_KEY_HEADER_REACH};
 
 use crate::wire::{NumberFormat, Place};
 
@@ -137,9 +137,44 @@ fn constants_matching(message: &MessageType, bytes: &[u8]) -> usize {
 /// de tamanho variável as constantes depois de um campo variável só valem para o tamanho em que foram gravadas, e o
 /// opcode já diz de que tipo a mensagem é.
 pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) -> Option<usize> {
+    classify_among(messages, direction, bytes, &|_| false)
+}
+
+/// Como `classify`, mas reconhece também os tipos de pedido que dividem a tag externa e se distinguem por um nó TLV de
+/// segundo nível (`Spec::tlv_keys`): o tipo com chave casa quando o nó está na mensagem, o opcode (se ele tem um) e as
+/// constantes externas conferem; os outros tipos são escolhidos como antes, sem os que têm chave, que só valem pela chave.
+pub fn classify_in(spec: &Spec, direction: Direction, bytes: &[u8]) -> Option<usize> {
+    if spec.tlv_keys.is_empty() {
+        return classify(&spec.messages, direction, bytes);
+    }
+    let keyed = |index: usize| spec.tlv_key_of(index).is_some();
+    let by_key = spec.messages.iter().enumerate().find(|(index, message)| {
+        message.direction == direction
+            && keyed(*index)
+            && opcode_matches(message, bytes) != Some(false)
+            && outer_constants_match(message, bytes)
+            && spec.tlv_key_holds(*index, bytes) == Some(true)
+    });
+    by_key
+        .map(|(index, _)| index)
+        .or_else(|| classify_among(&spec.messages, direction, bytes, &keyed))
+}
+
+/// Os campos constantes do tipo (fora do nó TLV, que a chave confere) conferem com a mensagem: a chave sozinha não
+/// basta para um tipo que também declara constantes externas.
+fn outer_constants_match(message: &MessageType, bytes: &[u8]) -> bool {
+    constants(message).all(|(field, end, value)| bytes.get(field.offset..end) == Some(value))
+}
+
+fn classify_among(
+    messages: &[MessageType],
+    direction: Direction,
+    bytes: &[u8],
+    skip: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
     let mut best: Option<(usize, usize)> = None;
     for (index, message) in messages.iter().enumerate() {
-        if message.direction != direction || !matches(message, bytes) {
+        if skip(index) || message.direction != direction || !matches(message, bytes) {
             continue;
         }
         let specificity = signature_len(message);
@@ -152,7 +187,10 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
     }
     let mut by_opcode: Option<(usize, usize)> = None;
     for (index, message) in messages.iter().enumerate() {
-        if message.direction != direction || message.type_key.is_some() || opcode_matches(message, bytes) != Some(true)
+        if skip(index)
+            || message.direction != direction
+            || message.type_key.is_some()
+            || opcode_matches(message, bytes) != Some(true)
         {
             continue;
         }

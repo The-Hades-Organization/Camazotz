@@ -58,6 +58,7 @@ fn spec_of(flows: &[Flow]) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Client,
         port: Some(9000),
+        decryption: None,
     };
     infer_spec(protocol, flows).expect("especificação válida")
 }

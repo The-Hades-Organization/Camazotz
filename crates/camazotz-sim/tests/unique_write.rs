@@ -89,6 +89,7 @@ fn spec() -> Spec {
         transport: Transport::Udp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let start = field("start", 0, 1, SemanticClass::Constant { value: vec![0x01] }, None);
     let write_request = MessageType {

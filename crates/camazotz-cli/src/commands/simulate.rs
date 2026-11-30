@@ -150,6 +150,9 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
     }
     let spec = load_spec(&args.spec)?;
     refuse_silent_spec(&spec)?;
+    if spec.protocol.decryption.is_some() {
+        eprintln!("note: the specification comes from decrypted traffic; the simulator serves plaintext");
+    }
     let role = match spec.protocol.device_role {
         camazotz_spec::DeviceRole::Server => camazotz_capture::DeviceRole::Server,
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
@@ -439,6 +442,7 @@ mod silent_spec_tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages.push(message);
         spec

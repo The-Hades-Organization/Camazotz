@@ -10,14 +10,17 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | textrpc (synthetic) | Text/hybrid, `0x00`-separated header, decimal ASCII length, path as type, ephemeral client port, device dials the server | 316 | [`textrpc/`](textrpc/NOTES.md) |
 | textrpc-real (synthetic) | `textrpc` with real-traffic irregularities: extra response token, variable-width header fields, bodies up to ~10 KB split across relay read blocks, a handshake with a layout of its own, a transaction id glued to the next token, a single-session file | 360 | [`textrpc-real/`](textrpc-real/NOTES.md) |
 | crcframe (synthetic) | Binary, `0xA5` start byte, length byte, a 4-byte session id the device assigns in its first response, CRC-16 (MODBUS parameters, low byte first) over everything before it | 260 | [`crcframe/`](crcframe/NOTES.md) |
+| twover (synthetic) | Two versions of one binary protocol (2-byte length prefix, opcodes `0x01`-`0x06`) with known differences: an opcode removed and one added, a field widened, an enumeration grown, a new transition. Input of `camazotz compare` | 836 | [`twover/`](twover/NOTES.md) |
 | bannerbin (synthetic) | Binary, the device speaks first (greeting on connect), `0xF0` ... `0xF7` start and end bytes, 1-3 byte commands with no length prefix, sometimes several in one segment, unsolicited report every 1 s | 374 | [`bannerbin/`](bannerbin/NOTES.md) |
 | textrpc-keyed (synthetic) | `textrpc` where the server asks in bursts and the device answers some of them out of order: transaction id glued to the endpoint, a resource path and optional parameter tokens (epoch, flag) in the header, so only the echoed id ties a response to its request | 208 | [`textrpc-keyed/`](textrpc-keyed/NOTES.md) |
 | xorlen (synthetic) | Binary, 4-byte length prefix, JSON body encrypted by an XOR autokey cipher with a public fictitious initial key, short messages and responses of varying size | 96 | [`xorlen/`](xorlen/NOTES.md) |
+| tlsrpc (synthetic) | Text lines (`GET`/`SET`/`LIST`) inside TLS, encrypted with ChaCha20-Poly1305: two TLS 1.3 sessions (one with a client `KeyUpdate` and no handshake secrets in the key log), one TLS 1.2 session, one TLS 1.3 session with no key; a key log accompanies the capture | 120 | [`tlsrpc/`](tlsrpc/NOTES.md) |
 | jsonline (synthetic) | JSON per line, device listens, `method` as the type, response with no method (only the echoed id), unsolicited notifications, 15 methods seen a few times each | 148 | [`jsonline/`](jsonline/NOTES.md) |
 | headertext (synthetic) | Text with a start line, `Name: value` headers ended by CRLF, an empty line and a body whose size is declared in a header (absent when the body is empty); requests with and without body, a missing resource with an error, 2 sessions in a different order | 144 | [`headertext/`](headertext/NOTES.md) |
 | mgmtudp (synthetic) | Binary over UDP, device listens, two clients on different source ports, `GET`/`SET`/`GETNEXT` by opcode, echoed 4-byte request id, a retransmitted request, two out-of-order answers, a client silent for 90 s (two sessions at the default idle) | 202 | [`mgmtudp/`](mgmtudp/NOTES.md) |
 | mixseg (synthetic) | Binary, 2-byte length prefix, a NUL-terminated name followed by fixed fields, two neighbouring numbers that grow alike, one response type over 256 bytes (block of readings) | 300 | [`mixseg/`](mixseg/NOTES.md) |
 | nesttlv (synthetic) | UDP, one datagram per message, nested tag-length-value blocks (short and long length forms, base 128 identifiers, a request id of 1 to 4 bytes echoed in the response) and a count-prefixed table of fixed-width records | 240 | [`nesttlv/`](nesttlv/NOTES.md) |
+| tlvkeyed (synthetic) | UDP, one datagram per message, three request types (get, get-next, set) under one outer tag that differ only by a depth-2 tag, one shared response tag | 240 | [`tlvkeyed/`](tlvkeyed/NOTES.md) |
 
 Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
@@ -30,16 +33,18 @@ python3 corpus/scripts/generate.py --check
 
 `textrpc-keyed` has its own generator, like `crcframe`: `python3 corpus/scripts/generate_keyed.py` (and `--check`).
 `xorlen` has its own generator too: `python3 corpus/scripts/generate_xorlen.py` (and `--check`).
+`tlsrpc` has its own generator too: `python3 corpus/scripts/generate_tlsrpc.py` (and `--check`).
 `bannerbin` has its own generator too: `python3 corpus/scripts/generate_bannerbin.py` (and `--check`).
 `jsonline` has its own generator too: `python3 corpus/scripts/generate_jsonline.py` (and `--check`).
 `headertext` has its own generator too: `python3 corpus/scripts/generate_headertext.py` (and `--check`).
 `mgmtudp` has its own generator too: `python3 corpus/scripts/generate_mgmtudp.py` (and `--check`).
 `mixseg` has its own generator too: `python3 corpus/scripts/generate_mixseg.py` (and `--check`).
 `nesttlv` has its own generator too: `python3 corpus/scripts/generate_nesttlv.py` (and `--check`).
+`tlvkeyed` has its own generator too: `python3 corpus/scripts/generate_tlvkeyed.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv` and `xorlen` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.

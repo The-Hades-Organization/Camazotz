@@ -55,6 +55,7 @@ fn protocol(transport: Transport, port: Option<u16>) -> Protocol {
         transport,
         device_role: DeviceRole::Server,
         port,
+        decryption: None,
     }
 }
 

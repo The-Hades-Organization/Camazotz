@@ -45,6 +45,7 @@ fn spec(messages: Vec<MessageType>) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = messages;
     spec

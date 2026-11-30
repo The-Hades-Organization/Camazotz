@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -61,6 +61,15 @@ pub struct Channel {
     pub port: u16,
     pub expected_level: Level,
     pub notes: Option<String>,
+    /// Como decifrar a captura deste canal, quando ela é cifrada.
+    pub decryption: Option<ChannelDecryption>,
+}
+
+/// Decifração declarada no manifesto; os caminhos são relativos à pasta do manifesto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelDecryption {
+    TlsKeylog(PathBuf),
+    Plugin { path: PathBuf, args: Vec<String> },
 }
 
 /// Roteiro de ações executadas pelo cliente legítimo durante a gravação.
@@ -121,6 +130,13 @@ pub enum ManifestError {
     EmptyAction {
         index: usize,
     },
+    BothDecryptions {
+        channel: String,
+    },
+    EmptyDecryptionPath {
+        channel: String,
+        key: &'static str,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -165,6 +181,15 @@ impl fmt::Display for ManifestError {
                 )
             }
             Self::EmptyAction { index } => write!(f, "script action #{index} is empty"),
+            Self::BothDecryptions { channel } => {
+                write!(
+                    f,
+                    "channel `{channel}`: `tls_keylog` and `decrypt_plugin` cannot be used together"
+                )
+            }
+            Self::EmptyDecryptionPath { channel, key } => {
+                write!(f, "channel `{channel}`: `{key}` must not be empty")
+            }
         }
     }
 }
@@ -199,6 +224,16 @@ struct RawChannel {
     port: i64,
     expected_level: String,
     notes: Option<String>,
+    tls_keylog: Option<String>,
+    decrypt_plugin: Option<RawDecryptPlugin>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDecryptPlugin {
+    path: String,
+    #[serde(default)]
+    args: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -309,6 +344,27 @@ impl RawChannel {
             channel: channel.clone(),
             value: self.expected_level,
         })?;
+        let decryption = match (self.tls_keylog, self.decrypt_plugin) {
+            (Some(_), Some(_)) => return Err(ManifestError::BothDecryptions { channel }),
+            (Some(path), None) if path.trim().is_empty() => {
+                return Err(ManifestError::EmptyDecryptionPath {
+                    channel,
+                    key: "tls_keylog",
+                });
+            }
+            (Some(path), None) => Some(ChannelDecryption::TlsKeylog(PathBuf::from(path))),
+            (None, Some(plugin)) if plugin.path.trim().is_empty() => {
+                return Err(ManifestError::EmptyDecryptionPath {
+                    channel,
+                    key: "decrypt_plugin.path",
+                });
+            }
+            (None, Some(plugin)) => Some(ChannelDecryption::Plugin {
+                path: PathBuf::from(plugin.path),
+                args: plugin.args,
+            }),
+            (None, None) => None,
+        };
         Ok(Channel {
             name: channel,
             role,
@@ -316,6 +372,7 @@ impl RawChannel {
             port,
             expected_level,
             notes: self.notes,
+            decryption,
         })
     }
 }

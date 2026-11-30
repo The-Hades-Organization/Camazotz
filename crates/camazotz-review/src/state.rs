@@ -376,6 +376,7 @@ pub(crate) mod tests_support {
             transport: Transport::Udp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         };
         let mut spec = Spec::new(protocol);
         spec.messages.push(ty);

@@ -124,6 +124,7 @@ fn boundary_f1(protocol: &str, role: DeviceRole, segmenter: Segmenter) -> f64 {
         port: None,
         filter: Filter::default(),
         udp_idle: std::time::Duration::from_secs(60),
+        decryption: None,
     };
     let dataset = Dataset::load(&corpus_dir(protocol).join("capture.pcap"), &profile).expect("load the capture");
     let types = infer_types(&dataset.flows, &dataset.analyses);

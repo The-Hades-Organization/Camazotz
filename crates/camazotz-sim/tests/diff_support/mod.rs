@@ -108,6 +108,7 @@ pub fn spec_with(transport: Transport, device_role: DeviceRole) -> Spec {
         transport,
         device_role,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("status-response-request", OP_STATUS),
