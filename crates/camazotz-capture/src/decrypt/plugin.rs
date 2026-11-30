@@ -127,6 +127,8 @@ fn read_line(reader: &mut impl BufRead) -> Line {
 impl PluginDecryptor {
     pub fn start(config: PluginConfig) -> Result<Self, DecryptError> {
         let shown = config.path.display().to_string();
+        // Todo programa de plugin é executado com os privilégios do usuário, venha da linha de comando ou do manifesto.
+        eprintln!("decrypt plugin: running {shown}");
         let mut child = Command::new(&config.path)
             .args(&config.args)
             .stdin(Stdio::piped())

@@ -104,3 +104,12 @@ fn given_the_example_plugin_when_measuring_fidelity_then_at_least_forty_exchange
     assert!(measured >= MIN_MEASURED, "only {measured} exchanges measured: {json}");
     assert!(n1 >= N1_FLOOR_PERCENT, "N1 is {n1:.1}%: {json}");
 }
+
+#[test]
+fn given_a_plugin_when_inferring_then_stderr_names_the_program_before_it_runs() {
+    let (_, output) = infer("announce");
+
+    let plugin = root().join("examples/decrypt-plugins/xor_autokey.py");
+    let expected = format!("decrypt plugin: running {}", text(&plugin));
+    assert!(stderr(&output).contains(&expected), "{}", stderr(&output));
+}
