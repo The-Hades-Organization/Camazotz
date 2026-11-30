@@ -11,8 +11,7 @@ use std::fmt;
 
 pub use keylog::{KeyLog, KeyLogError, MAX_KEYLOG_BYTES};
 pub use plugin::{
-    DEFAULT_PLUGIN_TIMEOUT_MS, MAX_PLUGIN_ANSWER_BYTES, MAX_PLUGIN_TIMEOUT_MS, MIN_PLUGIN_TIMEOUT_MS, PluginConfig,
-    PluginDecryptor,
+    DEFAULT_PLUGIN_TIMEOUT_MS, MAX_PLUGIN_TIMEOUT_MS, MIN_PLUGIN_TIMEOUT_MS, PluginConfig, PluginDecryptor,
 };
 
 use crate::{Content, Direction};

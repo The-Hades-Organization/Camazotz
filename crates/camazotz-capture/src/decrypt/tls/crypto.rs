@@ -2,7 +2,7 @@
 //! seção 5 e 6.3) e decifração de um registro. Só decifra: quem observa passivamente nunca cifra.
 
 use aes::{Aes128, Aes256};
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{Aead as _, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use chacha20poly1305::ChaCha20Poly1305;
@@ -50,13 +50,13 @@ impl MacHash {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Aead {
+pub enum AeadKind {
     Aes128Gcm,
     Aes256Gcm,
     ChaCha20Poly1305,
 }
 
-impl Aead {
+impl AeadKind {
     pub fn key_len(self) -> usize {
         match self {
             Self::Aes128Gcm => 16,
@@ -68,7 +68,7 @@ impl Aead {
 /// Como a suíte protege os registros.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protection {
-    Aead(Aead),
+    Aead(AeadKind),
     Cbc { key_len: usize, mac: MacHash },
 }
 
@@ -81,7 +81,7 @@ pub struct Suite {
     pub tls13: bool,
 }
 
-const fn aead12(id: u16, aead: Aead, hash: Hash) -> Suite {
+const fn aead12(id: u16, aead: AeadKind, hash: Hash) -> Suite {
     Suite {
         id,
         protection: Protection::Aead(aead),
@@ -99,7 +99,7 @@ const fn cbc(id: u16, key_len: usize, mac: MacHash, hash: Hash) -> Suite {
     }
 }
 
-const fn aead13(id: u16, aead: Aead, hash: Hash) -> Suite {
+const fn aead13(id: u16, aead: AeadKind, hash: Hash) -> Suite {
     Suite {
         id,
         protection: Protection::Aead(aead),
@@ -110,22 +110,22 @@ const fn aead13(id: u16, aead: Aead, hash: Hash) -> Suite {
 
 /// Suítes aceitas (RFC 8446 apêndice B.4, RFC 5288, RFC 5289, RFC 7905, RFC 5246 e RFC 3268).
 const SUITES: &[Suite] = &[
-    aead13(0x1301, Aead::Aes128Gcm, Hash::Sha256),
-    aead13(0x1302, Aead::Aes256Gcm, Hash::Sha384),
-    aead13(0x1303, Aead::ChaCha20Poly1305, Hash::Sha256),
+    aead13(0x1301, AeadKind::Aes128Gcm, Hash::Sha256),
+    aead13(0x1302, AeadKind::Aes256Gcm, Hash::Sha384),
+    aead13(0x1303, AeadKind::ChaCha20Poly1305, Hash::Sha256),
     // ECDHE_ECDSA, ECDHE_RSA, DHE_RSA, RSA com GCM.
-    aead12(0xc02b, Aead::Aes128Gcm, Hash::Sha256),
-    aead12(0xc02f, Aead::Aes128Gcm, Hash::Sha256),
-    aead12(0x009e, Aead::Aes128Gcm, Hash::Sha256),
-    aead12(0x009c, Aead::Aes128Gcm, Hash::Sha256),
-    aead12(0xc02c, Aead::Aes256Gcm, Hash::Sha384),
-    aead12(0xc030, Aead::Aes256Gcm, Hash::Sha384),
-    aead12(0x009f, Aead::Aes256Gcm, Hash::Sha384),
-    aead12(0x009d, Aead::Aes256Gcm, Hash::Sha384),
+    aead12(0xc02b, AeadKind::Aes128Gcm, Hash::Sha256),
+    aead12(0xc02f, AeadKind::Aes128Gcm, Hash::Sha256),
+    aead12(0x009e, AeadKind::Aes128Gcm, Hash::Sha256),
+    aead12(0x009c, AeadKind::Aes128Gcm, Hash::Sha256),
+    aead12(0xc02c, AeadKind::Aes256Gcm, Hash::Sha384),
+    aead12(0xc030, AeadKind::Aes256Gcm, Hash::Sha384),
+    aead12(0x009f, AeadKind::Aes256Gcm, Hash::Sha384),
+    aead12(0x009d, AeadKind::Aes256Gcm, Hash::Sha384),
     // ChaCha20-Poly1305: ECDHE_ECDSA, ECDHE_RSA, DHE_RSA.
-    aead12(0xcca9, Aead::ChaCha20Poly1305, Hash::Sha256),
-    aead12(0xcca8, Aead::ChaCha20Poly1305, Hash::Sha256),
-    aead12(0xccaa, Aead::ChaCha20Poly1305, Hash::Sha256),
+    aead12(0xcca9, AeadKind::ChaCha20Poly1305, Hash::Sha256),
+    aead12(0xcca8, AeadKind::ChaCha20Poly1305, Hash::Sha256),
+    aead12(0xccaa, AeadKind::ChaCha20Poly1305, Hash::Sha256),
     // CBC com HMAC-SHA1: ECDHE_ECDSA, ECDHE_RSA, RSA.
     cbc(0xc009, 16, MacHash::Sha1, Hash::Sha256),
     cbc(0xc013, 16, MacHash::Sha1, Hash::Sha256),
@@ -248,7 +248,7 @@ pub fn tls12_keys(
     encrypt_then_mac: bool,
 ) -> (RecordKey, RecordKey) {
     let (key_len, mac_len, iv_len) = match suite.protection {
-        Protection::Aead(Aead::ChaCha20Poly1305) => (32, 0, 12),
+        Protection::Aead(AeadKind::ChaCha20Poly1305) => (32, 0, 12),
         Protection::Aead(aead) => (aead.key_len(), 0, 4),
         Protection::Cbc { key_len, mac } => (key_len, mac.len(), 0),
     };
@@ -315,13 +315,13 @@ impl RecordKey {
         }
     }
 
-    fn open_tls13(&self, aead: Aead, seq: u64, header: &[u8; 5], body: &[u8]) -> Result<Vec<u8>, BadRecord> {
+    fn open_tls13(&self, aead: AeadKind, seq: u64, header: &[u8; 5], body: &[u8]) -> Result<Vec<u8>, BadRecord> {
         let nonce = xor_nonce(&self.iv, seq);
         aead_open(aead, &self.key, &nonce, header, body)
     }
 
-    fn open_tls12_aead(&self, aead: Aead, seq: u64, header: &[u8; 5], body: &[u8]) -> Result<Vec<u8>, BadRecord> {
-        let (nonce, sealed) = if aead == Aead::ChaCha20Poly1305 {
+    fn open_tls12_aead(&self, aead: AeadKind, seq: u64, header: &[u8; 5], body: &[u8]) -> Result<Vec<u8>, BadRecord> {
+        let (nonce, sealed) = if aead == AeadKind::ChaCha20Poly1305 {
             (xor_nonce(&self.iv, seq), body)
         } else {
             if body.len() < GCM_EXPLICIT_NONCE_LEN {
@@ -425,17 +425,17 @@ fn xor_nonce(iv: &[u8], seq: u64) -> Vec<u8> {
     nonce
 }
 
-fn aead_open(aead: Aead, key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, BadRecord> {
+fn aead_open(aead: AeadKind, key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, BadRecord> {
     let payload = Payload { msg: sealed, aad };
     let nonce = nonce.try_into().map_err(|_| BadRecord)?;
     match aead {
-        Aead::Aes128Gcm => Aes128Gcm::new_from_slice(key)
+        AeadKind::Aes128Gcm => Aes128Gcm::new_from_slice(key)
             .map_err(|_| BadRecord)?
             .decrypt(nonce, payload),
-        Aead::Aes256Gcm => Aes256Gcm::new_from_slice(key)
+        AeadKind::Aes256Gcm => Aes256Gcm::new_from_slice(key)
             .map_err(|_| BadRecord)?
             .decrypt(nonce, payload),
-        Aead::ChaCha20Poly1305 => ChaCha20Poly1305::new_from_slice(key)
+        AeadKind::ChaCha20Poly1305 => ChaCha20Poly1305::new_from_slice(key)
             .map_err(|_| BadRecord)?
             .decrypt(nonce, payload),
     }

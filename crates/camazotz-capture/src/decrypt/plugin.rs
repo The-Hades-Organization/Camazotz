@@ -204,7 +204,8 @@ impl PluginDecryptor {
             None => return Err(self.fail(session, "standard input is closed")),
         };
         if written.is_err() {
-            return Err(self.fail(session, &format!("exited before answering ({})", self.exit_text())));
+            let exit = self.exit_text();
+            return Err(self.fail(session, &format!("exited before answering ({exit})")));
         }
         let timeout = self.config.timeout;
         match self.lines.recv_timeout(timeout) {
@@ -213,7 +214,8 @@ impl PluginDecryptor {
             }
             Ok(Line::TooLong) => Err(self.fail(session, "the answer is longer than 16 MiB")),
             Ok(Line::Closed) | Err(RecvTimeoutError::Disconnected) => {
-                Err(self.fail(session, &format!("exited before answering ({})", self.exit_text())))
+                let exit = self.exit_text();
+                Err(self.fail(session, &format!("exited before answering ({exit})")))
             }
             Err(RecvTimeoutError::Timeout) => {
                 Err(self.fail(session, &format!("no answer within {} ms", timeout.as_millis())))
@@ -324,8 +326,8 @@ impl PluginDecryptor {
             method: Method::Plugin,
             counts: self.counts,
             versions: Vec::new(),
-            plugin_name: Some(self.name),
-            warnings: self.warnings,
+            plugin_name: Some(std::mem::take(&mut self.name)),
+            warnings: std::mem::take(&mut self.warnings),
             alerts: 0,
             early_data_skipped: 0,
         })

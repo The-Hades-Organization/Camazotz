@@ -397,10 +397,18 @@ impl Tls {
             match &state.handshake_key {
                 Some(key) => key.open(state.seq, header, body),
                 // Sem a chave do handshake: tenta a de aplicação; quem falha antes do primeiro sucesso é handshake.
-                None => state.key.as_ref().ok_or(BadRecord)?.open(state.seq, header, body),
+                None => state
+                    .key
+                    .as_ref()
+                    .ok_or(BadRecord)
+                    .and_then(|key| key.open(state.seq, header, body)),
             }
         } else {
-            state.key.as_ref().ok_or(BadRecord)?.open(state.seq, header, body)
+            state
+                .key
+                .as_ref()
+                .ok_or(BadRecord)
+                .and_then(|key| key.open(state.seq, header, body))
         };
         let plain = match opened {
             Ok(plain) => plain,
