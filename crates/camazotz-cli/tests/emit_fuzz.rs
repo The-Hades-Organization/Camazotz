@@ -481,7 +481,10 @@ fn given_a_spec_without_messages_when_emitting_then_it_exits_1() {
     let spec_path = infer("modbus", &dir);
     let mut spec = read_json(&spec_path);
     spec["messages"] = Value::Array(Vec::new());
-    spec.as_object_mut().expect("spec is an object").remove("states");
+    // Tudo o que aponta para um tipo de mensagem (estados, seletores, tempos...) sai junto, senão a especificação deixa
+    // de carregar; fica só o que descreve o protocolo.
+    let object = spec.as_object_mut().expect("spec is an object");
+    object.retain(|key, value| matches!(key.as_str(), "protocol" | "messages") || !(value.is_array() || value.is_object()));
     let empty = dir.join("empty.json");
     std::fs::write(&empty, serde_json::to_vec(&spec).expect("serialize")).expect("write the spec");
     let output = emit_fuzz(&empty, &dir.join("out"), &[]);
