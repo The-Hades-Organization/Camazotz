@@ -343,7 +343,7 @@ Several request types can share the outer tag of their structure (a get, a set a
 | `path` | Node of the structure, always two hexadecimal tag steps (`/30/a0`), as in `structures`, without `[]`. |
 | `value` | Optional, lowercase hexadecimal: the node must be a leaf with exactly this value. Without it the key is "the node exists". |
 
-A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. A response shared by several request types has no opcode when every message opens with the outer tag; its only depth-2 block is then written as its key. A specification without `tlv_keys` loads and behaves as before.
+A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. When a single response type answers several request types and every message opens with the outer tag, that type has no opcode. Its only depth-2 block is written as its key, which happens only if no other response type has that node. A specification without `tlv_keys` loads and behaves as before.
 
 ## Data
 
