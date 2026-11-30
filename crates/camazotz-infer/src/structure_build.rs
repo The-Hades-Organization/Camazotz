@@ -9,7 +9,7 @@ use camazotz_spec::{
 };
 
 use crate::detect_records::Records;
-use crate::detect_tlv::{self, Fitted, Path};
+use crate::detect_tlv::{self, Encoding, Fitted, Path};
 use crate::flow::Flow;
 use crate::framing::confidence_from_count;
 use crate::message_types::TypeAnalysis;
@@ -85,6 +85,8 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         }
     }
 
+    prefer_dominant_encoding(&mut found, types, &bytes);
+
     // Cada estrutura entra sozinha e só fica se a especificação continua válida (um eco de outro tipo pode apontar
     // para um campo que a fusão apaga); a que não passa deixa o tipo plano.
     // Pedidos primeiro: o eco de uma resposta se valida contra a estrutura do pedido, que precisa já estar na cópia.
@@ -155,6 +157,44 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         }
     }
     Ok(spec)
+}
+
+/// Um protocolo escreve os blocos de um jeito só. Um tipo cujas mensagens têm todas o comprimento na forma longa
+/// também fecha com a tag em base 128, que engole os bytes de comprimento e esconde os blocos de dentro (e o eco do
+/// id de correlação com eles). Quando uma codificação cobre mais da metade das mensagens estruturadas, o tipo que
+/// escolheu outra passa a usá-la, desde que ela feche ao menos as mesmas mensagens.
+fn prefer_dominant_encoding<'a>(found: &mut [Found], types: &TypeAnalysis, bytes: &dyn Fn(usize) -> &'a [u8]) {
+    let total: usize = found.iter().map(|item| item.fitted.members.len()).sum();
+    let covered = |encoding: Encoding| -> usize {
+        found
+            .iter()
+            .filter(|item| item.fitted.encoding == encoding)
+            .map(|item| item.fitted.members.len())
+            .sum()
+    };
+    let Some(dominant) = detect_tlv::candidates()
+        .into_iter()
+        .find(|encoding| covered(*encoding) * 2 > total)
+    else {
+        return;
+    };
+    for item in found.iter_mut().filter(|item| item.fitted.encoding != dominant) {
+        let regions: Vec<(usize, &[u8])> = types.types[item.type_index]
+            .messages
+            .iter()
+            .filter_map(|message| Some((*message, bytes(*message).get(item.start_offset..)?)))
+            .collect();
+        // O teto de nós estourado (`Err`) deixa o tipo com a leitura que ele já tinha.
+        let Ok(Some(refit)) = detect_tlv::fit(&regions, dominant) else {
+            continue;
+        };
+        if refit.members.len() < item.fitted.members.len() || !describes_a_structure(&refit) {
+            continue;
+        }
+        let reference = refit.members.first().map_or(0, |message| bytes(*message).len());
+        item.width = reference.saturating_sub(item.start_offset).max(1);
+        item.fitted = refit;
+    }
 }
 
 /// A leitura descreve uma estrutura de verdade: há bloco dentro de bloco com duas folhas recorrentes, ou ao menos
