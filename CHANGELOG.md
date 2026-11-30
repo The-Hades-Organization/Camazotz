@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - The simulator answers with the recorded exchange whose request is most similar to the received one (words compared,
   at least 60% in common) when no exchange has the same header, instead of staying silent on a value that changes by
   itself, such as a nonce or a timestamp.
+- UDP retransmission window: `max(2 x recorded response time, 1 s)` instead of twice the response time alone, so the 400 ms retransmission of `mgmtudp` is recognised; `simulate --udp-retransmit-ms` overrides it. Only request types whose responses echo a request field count as retransmitted; an identical request to any other type follows the rotation of the specification.
+- The most-similar-request fallback of the simulator now applies to text request types only; a binary or TLV request that no exchange matches stays unanswered, as before.
+- `simulate` prints a warning, with the message type and the node path, for a data link that targets a TLV node (it is dropped; the specification is still accepted).
 
 ### Known limits
 

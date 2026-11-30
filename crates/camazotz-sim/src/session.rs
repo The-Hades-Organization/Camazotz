@@ -75,6 +75,9 @@ pub struct Options {
     /// Papel cliente em TCP: disca de novo quando a conexão cai (no ritmo medido, ou com recuo exponencial). Desligado,
     /// a conexão que cai encerra o cliente, a menos que haja modelo de reconexão.
     pub reconnect: bool,
+    /// Servidor UDP: janela em que um pedido idêntico ao anterior é retransmissão; sem ela, vale
+    /// `max(2 × tempo de resposta gravado, 1 s)`.
+    pub udp_retransmit: Option<Duration>,
 }
 
 impl Default for Options {
@@ -88,6 +91,7 @@ impl Default for Options {
             timing: TimingMode::Recorded,
             seed: None,
             reconnect: true,
+            udp_retransmit: None,
         }
     }
 }
@@ -335,14 +339,20 @@ impl Simulator {
         }
     }
 
-    /// Janela em que um pedido idêntico ao anterior é retransmissão: o dobro do tempo de resposta gravado do tipo
-    /// da resposta, ou um segundo sem medida.
+    /// Janela em que um pedido idêntico ao anterior é retransmissão: a das opções, ou o dobro do tempo de resposta
+    /// gravado do tipo da resposta, nunca abaixo de um segundo (um cliente real retransmite bem depois do tempo médio
+    /// de resposta).
     fn retransmission_window(&self, response: &Response) -> Duration {
+        if let Some(window) = self.options.udp_retransmit {
+            return window;
+        }
         self.plan
             .kind_of(&response.type_id)
             .and_then(|kind| self.plan.timing().response.get(&kind))
             .and_then(|stats| Duration::try_from_secs_f64(stats.mean_ms * 2.0 / 1000.0).ok())
-            .unwrap_or(RETRANSMISSION_WINDOW_DEFAULT)
+            .map_or(RETRANSMISSION_WINDOW_DEFAULT, |twice| {
+                twice.max(RETRANSMISSION_WINDOW_DEFAULT)
+            })
     }
 
     /// Fecha a sessão de um peer que ficou calado: resumo no log, gancho `SessionClosed`.
@@ -453,9 +463,14 @@ impl Simulator {
             let datagram = &buffer[..length];
             let session = peer.session;
             // Pedido idêntico ao anterior dentro da janela: o cliente retransmitiu, e a resposta se repete sem
-            // andar a máquina de estados, os contadores nem os dados guardados.
+            // andar a máquina de estados, os contadores nem os dados guardados. Só vale para tipo com id de pedido
+            // ecoado; sem eco, o pedido idêntico é novo e segue o rodízio da spec.
             if let Some(last) = &peer.last_exchange
                 && last.request == datagram
+                && self
+                    .plan
+                    .request_type_of(datagram)
+                    .is_some_and(|id| self.plan.request_has_echo(id))
                 && now.saturating_duration_since(last.at) <= self.retransmission_window(&last.response)
             {
                 let response = last.response.clone();

@@ -146,3 +146,61 @@ fn given_a_udp_recording_when_inferred_then_the_framing_is_datagram() {
     let (_, summary) = infer(&recording);
     assert!(summary.contains("datagram"), "{summary}");
 }
+
+/// Encerra o simulador mesmo que o teste falhe.
+struct Simulator(std::process::Child);
+
+impl Drop for Simulator {
+    fn drop(&mut self) {
+        self.0.kill().ok(); // o processo pode já ter saído
+        self.0.wait().ok();
+    }
+}
+
+#[test]
+fn given_a_get_repeated_after_400_ms_when_simulating_then_the_same_bytes_return_as_a_retransmission() {
+    let (spec, _) = infer(&capture());
+    let log = workdir("retransmission").join("sim.jsonl");
+    let port = {
+        let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
+        probe.local_addr().expect("local address").port()
+    };
+    let child = Command::new(env!("CARGO_BIN_EXE_camazotz"))
+        .args(["simulate", "--spec", text(&spec), "--recording", text(&capture())])
+        .args(["--role", "server", "--listen", &format!("127.0.0.1:{port}")])
+        .args(["--timing", "none", "--log", text(&log)])
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start the simulator");
+    let _simulator = Simulator(child);
+
+    let client = std::net::UdpSocket::bind("127.0.0.1:0").expect("client socket");
+    client.connect(("127.0.0.1", port)).expect("connect");
+    client
+        .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+        .expect("read timeout");
+    // GET da tabela 1, linha 1, com um id que a gravação não tem.
+    let request = [1u8, 0xDE, 0xAD, 0xBE, 0xEF, 1, 1, 0, 1];
+    let mut buffer = [0u8; 256];
+    // O processo ainda abre o socket: repete o primeiro pedido até haver resposta.
+    let first = (0..50)
+        .find_map(|_| {
+            client.send(&request).ok(); // porta ainda fechada: o ICMP volta como erro no próximo recv
+            let answer = client.recv(&mut buffer).ok().map(|length| buffer[..length].to_vec());
+            if answer.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            answer
+        })
+        .expect("the simulator answers the first GET");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    client.send(&request).expect("send the repeat");
+    let length = client.recv(&mut buffer).expect("the repeat is answered");
+    assert_eq!(&buffer[..length], first.as_slice(), "the repeat gets the same bytes");
+
+    let text = std::fs::read_to_string(&log).expect("read the session log");
+    assert!(
+        text.contains("\"retransmission\""),
+        "the log shows the retransmission: {text}"
+    );
+}

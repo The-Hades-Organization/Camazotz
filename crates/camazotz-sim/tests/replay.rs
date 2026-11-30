@@ -12,8 +12,9 @@ use camazotz_sim::{
     ResponseFraming, ScriptStep, SessionLog, SimError, Simulator, Target, run_acceptance, run_diff,
 };
 use camazotz_spec::{
-    Confidence, DeviceRole, Direction, Endianness, FallbackReason, FidelityLevel, Field, Initiative, InitiativeBasis,
-    MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SemanticClass, Spec, Transport,
+    Confidence, DeviceRole, Direction, EchoRule, Endianness, FallbackReason, FidelityLevel, Field, FieldRule,
+    Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, Protocol, ResponseFidelity, SemanticClass, Spec,
+    Transport,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -437,32 +438,98 @@ async fn receive(socket: &UdpSocket) -> Vec<u8> {
     buffer[..length].to_vec()
 }
 
+/// O mesmo plano UDP, com a resposta de estado ecoando um campo do pedido: o tipo passa a ter id de pedido ecoado.
+fn udp_plan_with_echo() -> Plan {
+    let mut spec = spec(DeviceRole::Server, Transport::Udp);
+    let response = spec
+        .messages
+        .iter_mut()
+        .find(|message| message.id == "status-response")
+        .unwrap();
+    response.fields[1].rule = Some(FieldRule::Echo(EchoRule { request_field: 0 }));
+    Plan::build(spec, &recording(1, 2, false)).unwrap()
+}
+
+fn retransmissions(log: &SharedBuffer) -> usize {
+    log.entries()
+        .iter()
+        .filter(|entry| entry["detail"] == "retransmission")
+        .count()
+}
+
 #[tokio::test]
-async fn udp_retransmitted_request_gets_the_same_bytes_and_is_logged_as_retransmission() {
-    let (address, log, server) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+async fn udp_retransmitted_request_with_an_echoed_id_gets_the_same_bytes_and_is_logged_as_retransmission() {
+    let (address, log, server) = start_udp_server(udp_plan_with_echo()).await;
     let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     client.connect(address).await.unwrap();
 
     client.send(&STATUS_REQUEST).await.unwrap();
     let first = receive(&client).await;
+    // A retransmissão gravada chega 400 ms depois: dentro do piso de um segundo da janela.
+    tokio::time::sleep(Duration::from_millis(400)).await;
     client.send(&STATUS_REQUEST).await.unwrap();
     let repeated = receive(&client).await;
     client.send(&STATUS_REQUEST).await.unwrap();
     let third = receive(&client).await;
     server.stop().await;
 
-    assert_eq!(first, status_response(1));
     assert_eq!(repeated, first, "a retransmission repeats the response bytes");
     assert_eq!(third, first, "a retransmission does not advance the counter");
-    let retransmissions = log
-        .entries()
-        .iter()
-        .filter(|entry| entry["detail"] == "retransmission")
-        .count();
     assert_eq!(
-        retransmissions, 4,
+        retransmissions(&log),
+        4,
         "two repeated requests, each logged as received and as sent"
     );
+}
+
+#[tokio::test]
+async fn udp_identical_request_without_an_echoed_id_follows_the_rotation() {
+    let (address, log, server) = start_udp_server(udp_plan(DeviceRole::Server)).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(receive(&client).await, status_response(1));
+    client.send(&STATUS_REQUEST).await.unwrap();
+    assert_eq!(
+        receive(&client).await,
+        status_response(2),
+        "the next recorded exchange answers"
+    );
+    server.stop().await;
+
+    assert_eq!(retransmissions(&log), 0, "no echoed id, no retransmission");
+}
+
+#[tokio::test]
+async fn udp_retransmit_option_overrides_the_window() {
+    let options = Options {
+        udp_retransmit: Some(Duration::from_millis(50)),
+        ..Options::default()
+    };
+    let (simulator, log) = simulator(udp_plan_with_echo(), options);
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        simulator
+            .serve_udp(socket, async {
+                stopped.await.ok();
+            })
+            .await
+    });
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.connect(address).await.unwrap();
+
+    client.send(&STATUS_REQUEST).await.unwrap();
+    receive(&client).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.send(&STATUS_REQUEST).await.unwrap();
+    receive(&client).await;
+    stop.send(()).unwrap();
+    timeout(WAIT, task).await.unwrap().unwrap().unwrap();
+
+    assert_eq!(retransmissions(&log), 0, "a repeat after the window is a new request");
 }
 
 #[tokio::test]

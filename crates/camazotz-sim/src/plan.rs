@@ -476,6 +476,11 @@ impl Plan {
         exchanged.chain(initiated)
     }
 
+    /// Avisos da montagem do plano que não impedem a simulação: ligações de dados que o simulador descarta.
+    pub fn warnings(&self) -> Vec<String> {
+        DataPlan::dropped_tlv_links(&self.spec)
+    }
+
     /// Ids dos tipos de resposta que não reproduziram as próprias gravações, em ordem.
     pub fn unreproduced_types(&self) -> Vec<&str> {
         self.types
@@ -890,9 +895,20 @@ impl Plan {
             if closest.is_empty() {
                 // Nenhuma troca com o cabeçalho igual: o pedido pode só diferir em valores que mudam sozinhos dentro
                 // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
-                let similar = most_similar(&of_kind, request);
+                // Só tipos de texto: os tokens da parecença são separadores de texto, e num pedido binário ou TLV
+                // eles casariam por acaso.
+                let similar = if self.is_text_request(kind, request, &of_kind) {
+                    most_similar(&of_kind, request)
+                } else {
+                    Vec::new()
+                };
                 let (pool, dependent) = state_pool(&similar, state);
-                let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
+                // Sem candidata o rodízio não anda: o contador é do tipo e também serve ao caminho `nearest`.
+                let turn = if pool.is_empty() {
+                    0
+                } else {
+                    session.selector_turns.next(kind, &Vec::new(), pool.len())
+                };
                 return Found {
                     exchange: pool.get(turn).copied(),
                     dependent,
@@ -997,6 +1013,27 @@ impl Plan {
             .filter(|(score, _)| *score == best)
             .map(|(_, exchange)| exchange)
             .collect()
+    }
+
+    /// O tipo de pedido tem campo que alguma resposta ecoa (id do pedido): só nele um pedido idêntico em seguida é
+    /// retransmissão.
+    pub(crate) fn request_has_echo(&self, request_id: &str) -> bool {
+        !self.echoed_request_fields(request_id).is_empty()
+    }
+
+    /// O pedido é de um tipo de texto: sem opcode, sem estrutura TLV, e o pedido e os gravados do tipo só têm bytes
+    /// imprimíveis (mais tabulação e fim de linha).
+    fn is_text_request(&self, kind: usize, request: &[u8], of_kind: &[&Exchange]) -> bool {
+        let ty = &self.spec.messages[kind];
+        let printable = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .all(|byte| matches!(byte, b'\t' | b'\r' | b'\n' | 0x20..=0x7e))
+        };
+        ty.opcode.is_none()
+            && self.types[kind].request_key.is_none()
+            && printable(request)
+            && of_kind.iter().all(|exchange| printable(&exchange.request))
     }
 
     /// Índices dos campos do pedido `request_id` que alguma resposta ecoa.

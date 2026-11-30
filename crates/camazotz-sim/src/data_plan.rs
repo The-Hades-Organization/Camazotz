@@ -47,6 +47,25 @@ pub(crate) struct DataPlan {
 }
 
 impl DataPlan {
+    /// Avisos de montagem: cada ponta de ligação que aponta para um nó de estrutura TLV, que o plano ainda não aplica
+    /// e por isso descarta; com o tipo e o caminho do nó.
+    pub(crate) fn dropped_tlv_links(spec: &Spec) -> Vec<String> {
+        let Some(data) = spec.data.as_ref() else {
+            return Vec::new();
+        };
+        data.links
+            .iter()
+            .flat_map(|link| [&link.read, &link.write])
+            .filter_map(|reference| match &reference.target {
+                DataTarget::Tlv { path } => Some(format!(
+                    "data link to TLV node `{path}` of message type `{}` is not applied; the link is dropped",
+                    reference.message
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// `None` quando a especificação não tem ligação nenhuma (o simulador não guarda nada).
     pub(crate) fn build(spec: &Spec) -> Option<Self> {
         let data = spec.data.as_ref()?;
@@ -255,6 +274,47 @@ fn encode_field(value: &Value, width: usize, endianness: Endianness) -> Option<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn given_a_link_to_a_tlv_node_when_building_the_plan_then_a_warning_names_the_type_and_the_node() {
+        use camazotz_spec::{
+            AccessKind, Confidence, DataAccess, DataLink, DataModel, DataRef, DeviceRole, Protocol, Transport,
+        };
+        let reference = |target| DataRef {
+            message: "set".to_owned(),
+            target,
+        };
+        let mut spec = Spec::new(Protocol {
+            name: "target-01".to_owned(),
+            transport: Transport::Tcp,
+            device_role: DeviceRole::Server,
+            port: None,
+        });
+        let link = |write| DataLink {
+            write,
+            read: reference(DataTarget::Field { index: 0 }),
+            confidence: Confidence::new(1.0).unwrap(),
+            evidence: Vec::new(),
+        };
+        spec.data = Some(DataModel {
+            access: vec![DataAccess {
+                message: "set".to_owned(),
+                kind: AccessKind::Write,
+                confidence: Confidence::new(1.0).unwrap(),
+                evidence: Vec::new(),
+            }],
+            links: vec![
+                link(reference(DataTarget::Tlv { path: "1/2".to_owned() })),
+                link(reference(DataTarget::Field { index: 1 })),
+            ],
+        });
+        let warnings = DataPlan::dropped_tlv_links(&spec);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("`1/2`") && warnings[0].contains("`set`"),
+            "{warnings:?}"
+        );
+    }
 
     #[test]
     fn given_a_number_when_encoding_then_big_and_little_endian_differ_and_decode_back() {

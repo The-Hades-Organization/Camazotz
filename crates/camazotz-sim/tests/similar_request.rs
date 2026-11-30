@@ -121,3 +121,46 @@ fn given_a_request_that_shares_too_little_when_responding_then_nothing_is_invent
     let stranger = [HEAD, b"zzzzz", b" HTTP/9.9\r\nAgent: other\r\nQ=", b"qqqqqqqq"].concat();
     assert_eq!(answer(&plan, &stranger), None);
 }
+
+#[test]
+fn given_a_binary_request_that_shares_most_tokens_when_responding_then_nothing_is_invented() {
+    // Tipo binário (byte de controle no início e no fim): a parecença por tokens de texto não vale, e o pedido que
+    // nenhuma troca casa fica sem resposta.
+    let mut spec = Spec::new(Protocol {
+        name: "binary".to_owned(),
+        transport: Transport::Tcp,
+        device_role: DeviceRole::Server,
+        port: None,
+    });
+    let mut response_type = message(
+        "answer",
+        Direction::DeviceToClient,
+        MessageRole::Response,
+        vec![constant("prefix", 0, b"ok")],
+    );
+    response_type.responds_to = Some("get".to_owned());
+    spec.messages = vec![
+        message(
+            "get",
+            Direction::ClientToDevice,
+            MessageRole::Request,
+            vec![
+                constant("head", 0, b"\x01a b c d "),
+                field("tail", 8, 1, SemanticClass::Unknown),
+            ],
+        ),
+        response_type,
+    ];
+    let line = |direction, bytes: &[u8]| RecordedMessage {
+        direction,
+        bytes: bytes.to_vec(),
+    };
+    let recording = Recording::new(vec![
+        line(Direction::ClientToDevice, b"\x01a b c d \x10"),
+        line(Direction::DeviceToClient, b"ok"),
+    ])
+    .unwrap();
+    let plan = Plan::build(spec, &recording).unwrap();
+    assert_eq!(answer(&plan, b"\x01a b c d \x10").as_deref(), Some(&b"ok"[..]));
+    assert_eq!(answer(&plan, b"\x01a b c d \x20"), None);
+}
