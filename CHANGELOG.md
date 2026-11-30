@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `compare` reads the second-level TLV key (`tlv_keys`) as part of a request type's identity: a changed tag or value makes the type stop matching, so it is reported as removed and added and `--fail-on-change breaking` exits non-zero.
+- `infer --label` together with decryption (`--tls-keylog`, `--decrypt-plugin` or a manifest channel with either) is refused with a usage error (exit 2): the label filter ran before the decryptor and lost the handshake and the record sequence. Run `infer` without `--label` on decrypted traffic.
+- The simulator matches a request type keyed by a second-level TLV node only when its outer constants match too, not on the key alone.
+- Linking one response type to several request types of one outer TLV tag now ignores request types with under 10% of the pairs, and the evidence says whether the echoed id or the session order paired them.
 - `answered_requests` no longer counts any later device message as the answer to a request: only a message of a response type linked to a request type, and covering at least a third of that request type's messages, closes the pending request. A spontaneous notice after an unacknowledged publication no longer makes its opcode count as answered. `mqtt` fidelity is unchanged from 0.2.2.
 - Base64 and hex text is no longer reported as encrypted: the entropy check requires the sample to fall outside the base64/hex alphabet before declaring a cipher, and stream ciphers over `xorlen` text are still detected.
 - A length prefix that explains every stream with no leftover bytes is no longer penalised in short captures with a rotating header byte; the penalty applies to weak structures only.
@@ -41,8 +45,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Decryption: a manifest plugin cannot set a timeout (the flag applies to the command line only); a message still in detection at the end of a decrypted capture is not emitted, and a first message of a few bytes that only prefixes a ClientHello is dropped at the end of a read.
 - `compare` samples a bounded number of messages: the type level holds, the field level depends on symmetric sessions, and a small sample can change the class `infer` gives a field and report a field change that is not real.
 - `infer` on a single-session capture picks a text key that contains the address and port; compare captures with several sessions each.
-- `compare`, `emit kaitai`, `emit nom` and `emit fuzz` do not read the second-level TLV keys (`tlv_keys`): request types told apart only by them are paired by layout (`compare`) or parsed as the first type (`emit`).
-- `infer --label` on a relay recording together with a decryption source drops records before decryption; do not combine them.
+- `emit kaitai`, `emit nom` and `emit fuzz` do not read the second-level TLV keys (`tlv_keys`): request types told apart only by them are parsed as the first type. The `kept as documentation only` line on stderr counts the keys.
+- `compare` applies one `--tls-keylog` or plugin to both captures, so it has to cover both; there are no `--old-*` / `--new-*` flags.
 - `emit`: `modbus` has 62 of 300 messages outside what the specification explains, left out of the Kaitai check; header-block framing is not in the fuzz grammar.
 
 ## [0.2.2] - 2026-11-29
