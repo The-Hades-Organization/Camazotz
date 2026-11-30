@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{
-    Confidence, Endianness, Field, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure,
+    Confidence, Endianness, Field, FieldRule, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError,
+    Structure,
     StructureNode, StructureShape, TagForm, ValueLengthRange,
 };
 
@@ -106,6 +107,9 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
                 nodes: nodes_of(item, &echoes, &sessions, &message_len, kind.direction),
             },
         });
+        if kind.direction == camazotz_capture::Direction::ToDevice {
+            release_flat_echoes(&mut candidate, item, &found, types);
+        }
         let message_type = candidate
             .messages
             .iter_mut()
@@ -227,6 +231,24 @@ fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
         delimiter: None,
         width_from: None,
     });
+}
+
+/// A árvore de um pedido funde os campos a partir do início dela, e a regra plana de eco de uma resposta que apontava
+/// para um deles perderia o alvo, o que reprovaria a árvore. A regra sai quando o campo que a carrega também vai para
+/// uma árvore, que o absorve.
+fn release_flat_echoes(spec: &mut Spec, request: &Found, all: &[Found], types: &TypeAnalysis) {
+    let request_id = &types.types[request.type_index].id;
+    for response in spec.messages.iter_mut().filter(|message| message.answers(request_id)) {
+        let Some(own) = all.iter().find(|other| types.types[other.type_index].id == response.id) else {
+            continue;
+        };
+        for field in response.fields.iter_mut().skip(own.start_field) {
+            if matches!(&field.rule, Some(FieldRule::Echo(echo)) if echo.request_field >= request.start_field) {
+                field.rule = None;
+                field.semantics = SemanticClass::Unknown;
+            }
+        }
+    }
 }
 
 /// O eco de cada folha da resposta: caminho (no texto da especificação) da folha do pedido que ela repete. Uma
