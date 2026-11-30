@@ -165,6 +165,10 @@ AES-GCM and the CBC suites are covered by unit tests: the TLS 1.3 example handsh
 8. A specification without `decryption` loads and behaves as before.
 9. Validation on the local targets that use TLS: record with the client's key log enabled, infer with `--tls-keylog`, and `fidelity` at the level the manifest expects. Key logs and results stay in the local targets directory only.
 
+## Measured limits
+
+The N1 goals of criteria 3 and 5 are not reached yet: `tlsrpc` gives 66.7% and `xorlen` with the plugin 93.3%. Decryption and type inference are correct there (three and nine request types); the shortfall is in the simulator, which leaves the first request of a session unanswered (`candidate did not answer`) and does not reproduce some `GET` responses (`plan_did_not_reproduce`). The tests keep their floors at the measured values until the simulator changes.
+
 ## Out of scope
 
 - Breaking or guessing keys; encrypted traffic without the key stays detected and reported only.

@@ -82,6 +82,7 @@ fn spec(timing: TimingModel) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Client,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("echo-request", 0x01, None, vec![length()]),

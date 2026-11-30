@@ -9,9 +9,11 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = []
+default = ["tls"]
 # Captura ao vivo (`camazotz capture`): exige a libpcap no build.
 live = ["camazotz-capture/live"]
+# Decifração TLS com key log (`--tls-keylog`); sem ela a flag sai com erro.
+tls = ["camazotz-capture/tls"]
 
 [lints]
 workspace = true

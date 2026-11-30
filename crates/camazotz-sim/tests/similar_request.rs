@@ -60,6 +60,7 @@ fn plan() -> Plan {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let tail_at = HEAD.len() + 5;
     let request_type = message(
@@ -131,6 +132,7 @@ fn given_a_binary_request_that_shares_most_tokens_when_responding_then_nothing_i
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let mut response_type = message(
         "answer",

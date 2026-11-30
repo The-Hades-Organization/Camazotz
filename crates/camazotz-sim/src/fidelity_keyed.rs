@@ -229,6 +229,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages = vec![
             message(

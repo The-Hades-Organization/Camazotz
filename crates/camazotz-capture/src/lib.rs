@@ -4,6 +4,7 @@
 //! A leitura de capturas está em [`Capture`]: `Capture::open` mapeia o arquivo, `Capture::packets` itera os pacotes e
 //! `Capture::messages` entrega mensagens com instante, sessão e [`Direction`]. O `relay` grava a conversa e, com `camazotz mark`, os rótulos de ação.
 
+mod decrypt;
 mod export;
 mod labels;
 mod live;
@@ -20,6 +21,10 @@ mod sanitize;
 mod stream;
 mod stream_tcp;
 
+pub use decrypt::{
+    Counts as DecryptCounts, DEFAULT_PLUGIN_TIMEOUT_MS, DecryptError, Decryptor, KeyLog, KeyLogError, MAX_KEYLOG_BYTES,
+    MAX_PLUGIN_TIMEOUT_MS, MIN_PLUGIN_TIMEOUT_MS, Method as DecryptMethod, PluginConfig, Summary as DecryptSummary,
+};
 pub use export::{ExportSummary, SYNTHETIC_MSS, export_sanitized, is_recording_file, sanitize_recording, write_pcap};
 pub use labels::{ActionSpan, LabelTracker, action_names, action_spans};
 pub use live::{

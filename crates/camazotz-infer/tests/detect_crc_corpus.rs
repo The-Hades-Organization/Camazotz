@@ -25,6 +25,7 @@ fn build(name: &str, transport: Transport, port: u16) -> Spec {
         transport,
         device_role: SpecRole::Server,
         port: Some(port),
+        decryption: None,
     };
     infer_spec(protocol, &flows).expect("especificação válida")
 }

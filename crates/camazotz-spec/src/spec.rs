@@ -125,6 +125,9 @@ impl Spec {
                 supported: SCHEMA_VERSION,
             });
         }
+        if let Some(decryption) = &self.protocol.decryption {
+            decryption.validate()?;
+        }
         let mut ids = HashSet::new();
         for message in &self.messages {
             if !ids.insert(message.id.as_str()) {

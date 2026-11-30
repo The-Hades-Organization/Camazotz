@@ -75,11 +75,24 @@ fn write_overview(out: &mut String, spec: &Spec, context: &ReportContext) {
     let _ = writeln!(out, "| Port | {port} |");
     let _ = writeln!(out, "| Framing | {} |", cell(framing));
     let _ = writeln!(out, "| Device role | {} |", device_role_text(protocol.device_role));
+    if let Some(decryption) = &protocol.decryption {
+        let _ = writeln!(out, "| Decryption | {} |", decryption_text(decryption));
+    }
     let _ = writeln!(
         out,
         "| Message types | {} ({requests} requests, {responses} responses) |\n",
         spec.messages.len()
     );
+}
+
+/// `TLS 1.3`, `TLS 1.2, 1.3` ou `plugin xor-autokey`; nunca caminho nem chave.
+fn decryption_text(decryption: &camazotz_spec::Decryption) -> String {
+    match decryption.method {
+        camazotz_spec::DecryptionMethod::Tls => format!("TLS {}", decryption.versions.join(", ")),
+        camazotz_spec::DecryptionMethod::Plugin => {
+            format!("plugin {}", decryption.name.as_deref().unwrap_or("unnamed"))
+        }
+    }
 }
 
 fn device_role_text(role: camazotz_spec::DeviceRole) -> &'static str {

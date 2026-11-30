@@ -271,6 +271,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Client,
             port: None,
+            decryption: None,
         });
         spec.messages = vec![MessageType {
             id: "ping".to_string(),

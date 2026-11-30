@@ -154,6 +154,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: camazotz_spec::DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.states = Some(StateMachine {
             initial: "s0".into(),

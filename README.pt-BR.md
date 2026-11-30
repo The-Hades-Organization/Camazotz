@@ -100,9 +100,12 @@ camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Compartilha com segurança: troca credenciais, seriais, MACs e IPs por valores fictícios consistentes
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
+# Tráfego cifrado com uma chave que você tem: TLS por key log (SSLKEYLOGFILE), ou qualquer cifra por plugin
+camazotz infer capture.pcap --tls-keylog keys.log -o spec.json
+camazotz infer capture.pcap --decrypt-plugin ./cipher.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=k -o spec.json
 ```
 
-`--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
+`--tls-keylog` e `--decrypt-plugin` (com `--decrypt-plugin-arg`, repetível, e `--decrypt-plugin-timeout-ms`) valem em todo comando que lê captura ou gravação; as duas flags não convivem, e um canal do manifesto pode trazê-las como `tls_keylog` e `decrypt_plugin`. O protocolo de plugin está em [docs/v0.3.0/decrypt.md](docs/v0.3.0/decrypt.md#cipher-plugins). `--filter` aceita `ip=<endereço>`, `port=<porta>` ou `transport=tcp|udp` e pode se repetir. `--manifest` (com `--channel` quando o manifesto tem vários) informa o papel do dispositivo, a porta e o transporte; sem ele, use `--role server|client`. O `accept` lê um roteiro em JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`).
 
 Códigos de saída: `0` sucesso; `1` falha (entrada ilegível ou inválida, rede, arquivo de saída); `2` uso incorreto; `3` o comando rodou, mas o resultado não passou (sessão do `accept` incompleta ou resultado abaixo de `--min-percent`); `4` nada a fazer: o `fidelity` não mediu nada (nenhuma troca ou nível se aplicou), ou o `infer` não achou nenhum tipo de pedido numa captura com mensagens dos dois lados (a especificação é gravada mesmo assim).
 

@@ -71,6 +71,7 @@ fn plan() -> Plan {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("get-a", GET_A),

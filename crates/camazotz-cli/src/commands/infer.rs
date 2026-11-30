@@ -111,6 +111,7 @@ pub fn infer_spec(dataset: &Dataset, profile: &Profile, options: &InferOptions<'
             CaptureRole::Client => DeviceRole::Client,
         },
         port: profile.port.or(dataset.service_port),
+        decryption: dataset.decryption.clone(),
     };
     let states_options = match options.states_k {
         Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,
@@ -403,6 +404,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         };
         let mut spec = Spec::new(protocol);
         spec.messages = types;

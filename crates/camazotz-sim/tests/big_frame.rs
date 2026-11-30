@@ -123,6 +123,7 @@ fn plan(role: DeviceRole) -> Plan {
         transport: Transport::Tcp,
         device_role: role,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("read", "000"),

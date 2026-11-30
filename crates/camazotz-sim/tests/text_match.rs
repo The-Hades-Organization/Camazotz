@@ -153,6 +153,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         request_type("status-request", "/Dev/Status"),

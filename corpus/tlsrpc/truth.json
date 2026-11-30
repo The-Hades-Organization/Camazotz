@@ -1,0 +1,536 @@
+{
+ "protocol": "tlsrpc",
+ "generator": "corpus/scripts/generate_tlsrpc.py",
+ "seed": 20261128,
+ "transport": "tcp",
+ "server_port": 7700,
+ "capture": "capture.pcap",
+ "keylog": "keylog.txt",
+ "text_terminator": "\\n (not included in text)",
+ "message_count": 120,
+ "sessions": [
+  {
+   "session": 0,
+   "version": "1.3",
+   "suite": "0x1303",
+   "key": true,
+   "client_random_prefix": "4a7bba52",
+   "key_update": false,
+   "discarded_messages": 0,
+   "messages": [
+    {
+     "direction": "client_to_device",
+     "text": "GET bravo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK calibrated"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot india"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET golf calibrated"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET kilo on"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET lima off"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET charlie"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK 7"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET alpha"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET kilo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK on"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET india"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK 0x1f"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET charlie"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK 7"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET hotel 17.5"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR read_only"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET hotel 17.5"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR read_only"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET kilo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK on"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie foxtrot golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET echo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET echo off"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    }
+   ]
+  },
+  {
+   "session": 1,
+   "version": "1.3",
+   "suite": "0x1303",
+   "key": true,
+   "client_random_prefix": "7fa3a7b9",
+   "key_update": true,
+   "discarded_messages": 0,
+   "messages": [
+    {
+     "direction": "client_to_device",
+     "text": "SET lima north wing"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET india 0x1f"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET charlie"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK 0x1f"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET alpha north wing"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET echo north wing"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET bravo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET india on"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET alpha ready"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET bravo standby"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET charlie ready"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET foxtrot"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET kilo 17.5"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK alpha bravo charlie echo golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK alpha bravo charlie echo golf india kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET alpha"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK ready"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET lima"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK north wing"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET lima 17.5"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET delta north wing"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET bravo zone 3"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET juliet ready"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    }
+   ]
+  },
+  {
+   "session": 2,
+   "version": "1.2",
+   "suite": "0xcca8",
+   "key": true,
+   "client_random_prefix": "7e0a44ca",
+   "key_update": false,
+   "discarded_messages": 0,
+   "messages": [
+    {
+     "direction": "client_to_device",
+     "text": "SET delta zone 3"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET kilo 17.5"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET echo calibrated"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET bravo blue"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET bravo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK blue"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET charlie blue"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET juliet"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET bravo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK blue"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET foxtrot"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET alpha"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET kilo"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK 17.5"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET golf"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "GET juliet"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "ERR not_found"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "LIST"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK bravo charlie delta echo hotel kilo lima"
+    },
+    {
+     "direction": "client_to_device",
+     "text": "SET kilo 42"
+    },
+    {
+     "direction": "device_to_client",
+     "text": "OK"
+    }
+   ]
+  },
+  {
+   "session": 3,
+   "version": "1.3",
+   "suite": "0x1303",
+   "key": false,
+   "client_random_prefix": "671f2abc",
+   "key_update": false,
+   "discarded_messages": 16,
+   "messages": []
+  }
+ ]
+}

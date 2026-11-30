@@ -98,6 +98,7 @@ fn base_spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("hello-request", 0x01, None),

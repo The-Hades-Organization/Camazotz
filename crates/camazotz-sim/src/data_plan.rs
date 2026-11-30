@@ -289,6 +289,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         let link = |write| DataLink {
             write,

@@ -83,6 +83,7 @@ fn spec(response_fields: Vec<JsonField>) -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let body_width = RECORDED_BODY.len();
     spec.messages = vec![

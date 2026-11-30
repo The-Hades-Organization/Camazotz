@@ -90,6 +90,7 @@ fn spec(device_role: DeviceRole, transport: Transport) -> Spec {
         transport,
         device_role,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message("echo-request", 0x01, None, vec![length()]),
