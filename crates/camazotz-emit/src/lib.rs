@@ -8,6 +8,7 @@ mod diagram;
 mod dissector;
 mod dissector_lua;
 mod fuzz;
+mod kaitai;
 mod layout;
 mod report;
 mod simulator;
@@ -18,6 +19,9 @@ pub use dissector::{
 };
 pub use fuzz::{
     FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FUZZ_MAX_SESSION_STEPS, FuzzError, FuzzOptions, generate_fuzz,
+};
+pub use kaitai::{
+    KaitaiError, KaitaiOptions, KsyDispatch, KsyError, KsyFile, KsyType, build_kaitai, generate_kaitai,
 };
 pub use layout::Emitted;
 pub use report::{

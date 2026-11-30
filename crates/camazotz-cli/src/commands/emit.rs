@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, DiagramFormat, Emitted, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions,
+    CamazotzSource, DiagramFormat, Emitted, KaitaiError, KaitaiOptions, generate_kaitai, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions,
     GeneratedFile, generate_fuzz, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, EntropyFlag,
     ReportContext, SimulatorOptions, generate_simulator, render_diagram, render_dissector, render_report,
 };
@@ -32,6 +32,21 @@ pub enum EmitCommand {
     Dissector(DissectorArgs),
     /// Write a grammar for grammar-based fuzzers (`grammar.json`, `fixups.json`, `README.md`) from the specification.
     Fuzz(FuzzArgs),
+    /// Write a Kaitai Struct description (`.ksy`) of the specification.
+    Kaitai(KaitaiArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KaitaiArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Kaitai id of the top-level type (default: the protocol name). Letters, digits and `_`, starting with a letter.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Where to write the `.ksy` (default: standard output).
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -158,6 +173,7 @@ pub fn run(command: &EmitCommand) -> Result<(), CliError> {
         EmitCommand::Simulator(args) => simulator(args),
         EmitCommand::Dissector(args) => dissector(args),
         EmitCommand::Fuzz(args) => fuzz(args),
+        EmitCommand::Kaitai(args) => kaitai(args),
     }
 }
 
@@ -186,6 +202,27 @@ fn report_kept(command: &str, emitted: &Emitted) {
         n => format!(" and {n} state machines"),
     };
     eprintln!("{command}: {} rule(s){machines} kept as documentation only", emitted.rules_kept);
+}
+
+fn kaitai(args: &KaitaiArgs) -> Result<(), CliError> {
+    let spec = load_spec(&args.spec)?;
+    let options = KaitaiOptions { name: args.name.clone() };
+    let emitted = generate_kaitai(&spec, &options).map_err(|err| match err {
+        KaitaiError::InvalidName(_) => CliError::usage(err.to_string()),
+        KaitaiError::NoMessage => CliError::failure(err.to_string()),
+    })?;
+    report_kept("kaitai", &emitted);
+    let Some(file) = emitted.files.into_iter().next() else {
+        return Err(CliError::failure("kaitai: no file generated".to_owned()));
+    };
+    match &args.output {
+        Some(path) => {
+            std::fs::write(path, file.contents).map_err(|err| CliError::context(path.display(), err))?;
+            println!("Wrote {}", path.display());
+        }
+        None => print!("{}", file.contents),
+    }
+    Ok(())
 }
 
 fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {

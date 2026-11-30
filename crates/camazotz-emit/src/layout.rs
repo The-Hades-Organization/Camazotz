@@ -170,7 +170,7 @@ fn is_textual(message: &MessageType) -> bool {
     message.opcode.is_none() && message.type_key.is_some()
 }
 
-fn classify(field: &Field, textual: bool, sensitive: Option<SensitiveKind>) -> Kind {
+pub(crate) fn classify(field: &Field, textual: bool, sensitive: Option<SensitiveKind>) -> Kind {
     if let Some(delimiter) = field.delimiter {
         return Kind::Delimited(delimiter);
     }
