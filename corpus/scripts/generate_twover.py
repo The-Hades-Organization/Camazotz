@@ -26,12 +26,14 @@ PROTOCOL = "twover"
 PORT = 7600
 OP_HELLO, OP_PING, OP_SET, OP_GET, OP_MODE, OP_CLOSE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 RESPONSE_BIT = 0x80
-SESSIONS = 3
+SESSIONS = 4
 # Ids de item de SET: 8 valores com todos os bytes diferentes de zero, 1 byte em v1 e 2 em v2. O infer só reconhece
 # enumeração em campos de até 2 bytes; um id de 4 bytes viraria um campo `unknown` fundido ao valor.
 ITEM_IDS = {"v1": [0x1B, 0x2C, 0x3D, 0x4E, 0x5F, 0x61, 0x72, 0x83],
             "v2": [0x1B2C, 0x3D4E, 0x5F61, 0x7283, 0x94A5, 0xB6C7, 0xD8E9, 0xFA0B]}
-PAIRS_PER_SESSION = 51
+PAIRS_PER_SESSION = 34
+# Última operação livre de cada sessão longa (a última sessão é a curta).
+LAST_FREE = {"v1": [OP_PING, OP_SET, OP_GET], "v2": [OP_SET, OP_GET, OP_SET]}
 # Valores do byte de status das respostas de SET e GET; cada valor aparece em várias mensagens (o compare só
 # confia numa enumeração vista em pelo menos 3).
 STATUS_VALUES = {"v1": 4, "v2": 6}
@@ -95,17 +97,17 @@ def response(opcode, status, rng):
     return frame(body)
 
 
-def session_opcodes(version, rng, short, ping_before_close=False):
+def session_opcodes(version, rng, short, last_free=None):
     """Sequência de operações de uma sessão: HELLO, [MODE em v2], operações livres, CLOSE. A sessão curta não tem
     operações livres: o fecho logo depois da abertura é uma transição real, não um efeito da fusão de estados.
-    `ping_before_close` fixa PING como última operação livre, para que PING -> CLOSE conste do tráfego em vez de
-    depender do sorteio."""
+    `last_free` fixa a última operação livre: cada operação precede o fecho em pelo menos uma sessão, em vez de
+    depender do sorteio, e as transições para CLOSE só mudam onde a versão muda."""
     free = [OP_PING, OP_SET, OP_GET, OP_SET, OP_GET] if version == "v1" else [OP_SET, OP_GET, OP_SET, OP_GET]
     opcodes = [OP_HELLO] + ([OP_MODE] if version == "v2" else [])
     if not short:
         opcodes += [rng.choice(free) for _ in range(PAIRS_PER_SESSION - len(opcodes) - 1)]
-        if ping_before_close:
-            opcodes[-1] = OP_PING
+        if last_free is not None:
+            opcodes[-1] = last_free
     return opcodes + [OP_CLOSE]
 
 
@@ -119,7 +121,7 @@ def generate_version(version, rng):
         flow = TcpFlow(cap, stream, rng.randrange(40000, 60000))
         cap.sessions.append([])
         for opcode in session_opcodes(version, rng, stream == SESSIONS - 1,
-                                    ping_before_close=version == "v1" and stream == 0):
+                                    last_free=LAST_FREE[version][stream] if stream < SESSIONS - 1 else None):
             status = 0
             if opcode in (OP_SET, OP_GET):
                 status = statuses % STATUS_VALUES[version]
@@ -148,6 +150,8 @@ def changes(old, new):
     found = [
         {"change": "type_removed", "type": request_key(OP_PING), "breaking": True},
         {"change": "type_removed", "type": response_key(OP_PING), "breaking": False},
+        # O byte de versão do HELLO é constante em cada versão do protocolo e muda de valor.
+        {"change": "constant_changed", "type": request_key(OP_HELLO), "offset": 3, "breaking": True},
         {"change": "type_added", "type": request_key(OP_MODE), "breaking": False},
         {"change": "type_added", "type": response_key(OP_MODE), "breaking": False},
         # O prefixo de tamanho de `set` é constante (a mensagem tem tamanho fixo) e acompanha o alargamento.

@@ -1,6 +1,7 @@
 {"protocol":"twover","generator":"corpus/scripts/generate_twover.py","seed":20261128,"old":"v1/capture.pcap","new":"v2/capture.pcap","changes":[
 {"change":"type_removed","type":"client_to_device request op=0x02","breaking":true},
 {"change":"type_removed","type":"device_to_client response op=0x82","breaking":false},
+{"change":"constant_changed","type":"client_to_device request op=0x01","offset":3,"breaking":true},
 {"change":"type_added","type":"client_to_device request op=0x05","breaking":false},
 {"change":"type_added","type":"device_to_client response op=0x85","breaking":false},
 {"change":"constant_changed","type":"client_to_device request op=0x03","offset":0,"breaking":true},
@@ -11,7 +12,6 @@
 {"change":"enum_values_added","type":"device_to_client response op=0x83","offset":3,"breaking":false},
 {"change":"enum_values_added","type":"device_to_client response op=0x84","offset":3,"breaking":false},
 {"change":"transition_added","previous":"client_to_device request op=0x01","next":"client_to_device request op=0x05","breaking":false},
-{"change":"transition_added","previous":"client_to_device request op=0x03","next":"client_to_device request op=0x06","breaking":false},
 {"change":"transition_added","previous":"client_to_device request op=0x05","next":"client_to_device request op=0x03","breaking":false},
 {"change":"transition_added","previous":"client_to_device request op=0x05","next":"client_to_device request op=0x04","breaking":false},
 {"change":"transition_added","previous":"client_to_device request op=0x05","next":"client_to_device request op=0x06","breaking":false},
@@ -22,6 +22,5 @@
 {"change":"transition_removed","previous":"client_to_device request op=0x02","next":"client_to_device request op=0x04","breaking":true},
 {"change":"transition_removed","previous":"client_to_device request op=0x02","next":"client_to_device request op=0x06","breaking":true},
 {"change":"transition_removed","previous":"client_to_device request op=0x03","next":"client_to_device request op=0x02","breaking":true},
-{"change":"transition_removed","previous":"client_to_device request op=0x04","next":"client_to_device request op=0x02","breaking":true},
-{"change":"transition_removed","previous":"client_to_device request op=0x04","next":"client_to_device request op=0x06","breaking":true}
+{"change":"transition_removed","previous":"client_to_device request op=0x04","next":"client_to_device request op=0x02","breaking":true}
 ]}

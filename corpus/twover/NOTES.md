@@ -1,7 +1,7 @@
 # twover
 
 Two versions of one synthetic binary protocol over TCP (port 7600), invented for the corpus to test `camazotz compare`.
-`v1/capture.pcap` and `v2/capture.pcap` have about 200 messages each, in 3 sessions.
+`v1/capture.pcap` and `v2/capture.pcap` have about 200 messages each, in 4 sessions.
 
 ## Frame
 
