@@ -200,15 +200,26 @@ fn select_recorded(
                     .get(message.type_id.as_str())
                     .and_then(|layout| layout.message.fields.iter().find(|field| field.name == mark.field))
                 {
+                    // O zero que mascara viraria separador de uma chave de texto delimitada por zero e deslocaria o
+                    // despacho; nesse caso o campo é preenchido com o dígito '0'.
+                    let separator = layout_separator(idents, message.type_id.as_str());
+                    let filler = if separator == Some(0) { b'0' } else { 0 };
                     let end = (field.offset + field.width).min(bytes.len());
                     if field.offset < end {
-                        bytes[field.offset..end].fill(0);
+                        bytes[field.offset..end].fill(filler);
                     }
                 }
             }
             (message.direction, message.type_id.clone(), bytes)
         })
         .collect())
+}
+
+fn layout_separator(idents: &BTreeMap<&str, &Layout<'_>>, type_id: &str) -> Option<u8> {
+    idents
+        .get(type_id)
+        .and_then(|layout| layout.message.type_key.as_ref())
+        .map(|key| key.separator)
 }
 
 fn direction_text(direction: Direction) -> &'static str {
