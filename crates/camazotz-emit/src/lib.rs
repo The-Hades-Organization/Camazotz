@@ -10,6 +10,7 @@ mod dissector_lua;
 mod fuzz;
 mod kaitai;
 mod layout;
+mod nom_crate;
 mod report;
 mod simulator;
 
@@ -22,6 +23,7 @@ pub use fuzz::{
 };
 pub use kaitai::{KaitaiError, KaitaiOptions, KsyDispatch, KsyError, KsyFile, KsyType, build_kaitai, generate_kaitai};
 pub use layout::Emitted;
+pub use nom_crate::{NOM_MAX_RECORDED, NomError, NomOptions, RecordedMessage, generate_nom};
 pub use report::{
     EntropyFlag, LOW_AGREEMENT_THRESHOLD, LOW_CONFIDENCE_THRESHOLD, MAX_EXAMPLES, ReportContext, render_report,
 };

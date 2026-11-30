@@ -749,7 +749,7 @@ fn enum_values(values: &[u64]) -> Vec<(u64, String)> {
     values.iter().map(|value| (*value, format!("v_{value}"))).collect()
 }
 
-fn body_doc(body: &MessageBody) -> String {
+pub(crate) fn body_doc(body: &MessageBody) -> String {
     let fields = body.schema.json_fields();
     let listed: Vec<String> = fields
         .iter()
