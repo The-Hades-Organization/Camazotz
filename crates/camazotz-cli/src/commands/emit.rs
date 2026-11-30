@@ -1,4 +1,5 @@
-//! `camazotz emit`: relatório em Markdown, diagrama de estados e dissector Lua da especificação.
+//! `camazotz emit`: relatório em Markdown, diagrama de estados, dissector Lua, simulador, gramática de fuzz, descrição
+//! Kaitai e crate de parser `nom` da especificação.
 
 use std::path::PathBuf;
 
@@ -6,8 +7,8 @@ use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection}
 use camazotz_emit::{
     CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, Emitted,
     EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions, GeneratedFile, KaitaiError,
-    KaitaiOptions, ReportContext, SimulatorOptions, generate_fuzz, generate_kaitai, generate_simulator, render_diagram,
-    render_dissector, render_report,
+    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorOptions, generate_fuzz, generate_kaitai,
+    generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
@@ -35,6 +36,26 @@ pub enum EmitCommand {
     Fuzz(FuzzArgs),
     /// Write a Kaitai Struct description (`.ksy`) of the specification.
     Kaitai(KaitaiArgs),
+    /// Generate a standalone Rust crate with a `nom` parser of the specification.
+    Nom(NomArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NomArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Directory to write the crate into.
+    #[arg(short, long, value_name = "DIR")]
+    pub output: PathBuf,
+    /// Crate name (default: `<protocol>-parser`). Letters, digits, `-` and `_`, starting with a letter.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Capture to take the crate's recorded test messages from (sensitive fields are zeroed).
+    #[arg(long, value_name = "FILE")]
+    pub capture: Option<PathBuf>,
+    #[command(flatten)]
+    pub target: TargetArgs,
 }
 
 #[derive(Debug, Args)]
@@ -175,6 +196,7 @@ pub fn run(command: &EmitCommand) -> Result<(), CliError> {
         EmitCommand::Dissector(args) => dissector(args),
         EmitCommand::Fuzz(args) => fuzz(args),
         EmitCommand::Kaitai(args) => kaitai(args),
+        EmitCommand::Nom(args) => nom(args),
     }
 }
 
@@ -229,6 +251,54 @@ fn kaitai(args: &KaitaiArgs) -> Result<(), CliError> {
         None => print!("{}", file.contents),
     }
     Ok(())
+}
+
+fn nom(args: &NomArgs) -> Result<(), CliError> {
+    let spec = load_spec(&args.spec)?;
+    let recorded = match &args.capture {
+        Some(capture) => recorded_messages(&spec, capture, &args.target)?,
+        None => Vec::new(),
+    };
+    let options = NomOptions {
+        name: args.name.clone(),
+        recorded,
+    };
+    let emitted = generate_nom(&spec, &options).map_err(|err| match err {
+        NomError::InvalidName(_) => CliError::usage(err.to_string()),
+        NomError::NoMessage | NomError::UnknownType(_) => CliError::failure(err.to_string()),
+    })?;
+    report_kept("nom", &emitted);
+    write_generated(&args.output, emitted.files)
+}
+
+/// Mensagens da captura que a especificação explica, cada uma com o tipo que lhe cabe; as demais ficam de fora.
+fn recorded_messages(
+    spec: &camazotz_spec::Spec,
+    capture: &std::path::Path,
+    target: &TargetArgs,
+) -> Result<Vec<RecordedMessage>, CliError> {
+    let role = match spec.protocol.device_role {
+        DeviceRole::Server => CaptureRole::Server,
+        DeviceRole::Client => CaptureRole::Client,
+    };
+    let profile = target.resolve(role)?;
+    let dataset = Dataset::load(capture, &profile)?;
+    let mut recorded = Vec::new();
+    for observed in &dataset.timeline {
+        let message = CapturedMessage {
+            direction: observed.direction,
+            bytes: observed.bytes.clone(),
+        };
+        let coverage = measure_coverage(spec, std::slice::from_ref(&message));
+        if let Some(entry) = coverage.by_type.first() {
+            recorded.push(RecordedMessage {
+                direction: message.direction,
+                type_id: entry.message_type.clone(),
+                bytes: message.bytes,
+            });
+        }
+    }
+    Ok(recorded)
 }
 
 fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {

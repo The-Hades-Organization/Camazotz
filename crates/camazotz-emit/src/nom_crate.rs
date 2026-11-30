@@ -653,7 +653,7 @@ impl Generator<'_> {
             Kind::Constant(bytes) => {
                 let _ = writeln!(
                     parsed.code,
-                    "    let (input, _) = nom::bytes::complete::tag::<_, _, ParseErr<'_>>(&{}[..])(input)?;",
+                    "    let (input, _) = nom::bytes::complete::tag::<_, _, ParseErr<'_>>({}[..])(input)?;",
                     byte_array(bytes)
                 );
                 return;
@@ -837,7 +837,7 @@ impl Generator<'_> {
                 Kind::Constant(bytes) => {
                     let _ = writeln!(
                         parsed.code,
-                        "    let (input, _) = nom::bytes::complete::tag::<_, _, ParseErr<'_>>(&{}[..])(input)?;",
+                        "    let (input, _) = nom::bytes::complete::tag::<_, _, ParseErr<'_>>({}[..])(input)?;",
                         byte_array(&bytes)
                     );
                 }
