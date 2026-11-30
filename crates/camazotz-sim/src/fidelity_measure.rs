@@ -111,6 +111,12 @@ fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
     let mut exchanges: Vec<Exchange> = Vec::new();
     let mut unprompted = Vec::new();
     let mut elapsed = Duration::ZERO;
+    let mut kinds: Vec<Option<usize>> = recording
+        .messages()
+        .iter()
+        .map(|message| classify_in(spec, message.direction, &message.bytes))
+        .collect();
+    crate::plan::classify_unsigned_replies(spec, recording.messages(), &mut kinds);
     for (index, message) in recording.messages().iter().enumerate() {
         elapsed += recording.delay_before(index);
         if message.direction == Direction::ClientToDevice {
@@ -121,7 +127,7 @@ fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
             });
             continue;
         }
-        let kind = classify_in(spec, Direction::DeviceToClient, &message.bytes);
+        let kind = kinds[index];
         let answers = kind.is_some_and(|kind| {
             spec.messages[kind].role == MessageRole::Response && spec.messages[kind].initiative.is_none()
         });
