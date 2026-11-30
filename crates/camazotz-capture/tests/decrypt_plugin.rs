@@ -97,6 +97,22 @@ fn given_a_plugin_that_never_answers_when_feeding_then_the_wait_ends_at_the_time
 }
 
 #[test]
+fn given_a_plugin_that_stops_reading_when_feeding_a_large_block_then_the_wait_still_ends_at_the_timeout() {
+    // Um bloco maior que o buffer do pipe: a escrita não pode travar a leitura nem o prazo.
+    let config = plugin("stalled", &format!("{HELLO}\nexec sleep 30\n"), 300);
+    let mut decryptor = Decryptor::plugin(config).expect("start");
+    let started = Instant::now();
+    let result = decryptor.feed(SESSION, Direction::ToDevice, Content::Data(vec![7; 300_000]));
+    let text = message(result);
+    assert!(text.contains("no answer within 300 ms"), "{text}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "waited {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn given_a_plugin_that_crashes_when_feeding_then_the_exit_status_is_named() {
     let config = plugin("crash", &format!("{HELLO}\nread line; exit 3\n"), 2_000);
     let mut decryptor = Decryptor::plugin(config).expect("start");

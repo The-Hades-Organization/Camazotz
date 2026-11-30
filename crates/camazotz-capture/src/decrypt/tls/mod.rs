@@ -111,6 +111,15 @@ pub struct TlsDecryptor {
     early_skipped: u64,
 }
 
+/// Cabeçalho de registro TLS: tipo 20 a 23 e versão 3.x.
+fn looks_like_tls_record(bytes: &[u8]) -> bool {
+    matches!(bytes, [0x14..=0x17, 0x03, 0x00..=0x04, ..])
+}
+
+fn early_warning(tls: &Tls) -> String {
+    format!("tls: {}: {} 0-RTT record(s) skipped", tls.label(), tls.early_skipped)
+}
+
 fn index(direction: Direction) -> usize {
     match direction {
         Direction::ToDevice => 0,
@@ -196,7 +205,21 @@ impl TlsDecryptor {
     ) -> Slot {
         let bytes = match content {
             Content::Data(bytes) if direction == first => bytes,
-            // Sessão que começa por um buraco, ou em que o outro lado fala antes do cliente: não é TLS.
+            // Sessão que começa por um buraco, ou com bytes de registro TLS vindos do lado que não abriu: o
+            // início se perdeu, então ela não segue adiante cifrada nem vira texto.
+            Content::Gap { .. } => {
+                self.counts.unsupported += 1;
+                self.warnings
+                    .push(format!("tls: session {session}: the start of the session is missing"));
+                return Slot::Dropped;
+            }
+            Content::Data(bytes) if looks_like_tls_record(&bytes) => {
+                self.counts.unsupported += 1;
+                self.warnings
+                    .push(format!("tls: session {session}: the ClientHello is missing"));
+                return Slot::Dropped;
+            }
+            // O outro lado fala antes do cliente com algo que não é TLS: texto comum.
             other => {
                 if !buf.is_empty() {
                     out.push(Content::Data(std::mem::take(&mut buf)));
@@ -205,6 +228,13 @@ impl TlsDecryptor {
                 return Slot::PassThrough;
             }
         };
+        // O servidor abriu a sessão com registros TLS: o ClientHello se perdeu e as chaves não se aplicam.
+        if buf.is_empty() && first == Direction::FromDevice && looks_like_tls_record(&bytes) {
+            self.counts.unsupported += 1;
+            self.warnings
+                .push(format!("tls: session {session}: the ClientHello is missing"));
+            return Slot::Dropped;
+        }
         buf.extend_from_slice(&bytes);
         match looks_like_client_hello(&buf) {
             None => Slot::Detecting { buf, direction: first },
@@ -235,6 +265,9 @@ impl TlsDecryptor {
         self.alerts += tls.alerts;
         self.early_skipped += tls.early_skipped;
         self.warnings.push(format!("tls: {}: {reason}", tls.label()));
+        if tls.early_skipped > 0 {
+            self.warnings.push(early_warning(tls));
+        }
     }
 
     /// Fecha a leitura: sessões ainda abertas são contadas pelo que decifraram.
@@ -244,11 +277,7 @@ impl TlsDecryptor {
             self.alerts += tls.alerts;
             self.early_skipped += tls.early_skipped;
             if tls.early_skipped > 0 {
-                self.warnings.push(format!(
-                    "tls: {}: {} 0-RTT record(s) skipped",
-                    tls.label(),
-                    tls.early_skipped
-                ));
+                self.warnings.push(early_warning(&tls));
             }
             if tls.app_records > 0 {
                 self.counts.decrypted += 1;

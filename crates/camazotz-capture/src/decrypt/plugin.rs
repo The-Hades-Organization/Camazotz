@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -72,7 +72,8 @@ enum Answer {
 pub struct PluginDecryptor {
     config: PluginConfig,
     child: Child,
-    stdin: Option<ChildStdin>,
+    // Escrita feita por uma thread própria: um plugin que para de ler não trava a leitura nem burla o prazo.
+    stdin: Option<Sender<String>>,
     lines: Receiver<Line>,
     readers: Vec<JoinHandle<()>>,
     name: String,
@@ -134,6 +135,7 @@ impl PluginDecryptor {
             .spawn()
             .map_err(|err| DecryptError::Plugin(format!("plugin {shown}: {err}")))?;
         let stdin = child.stdin.take();
+        let (input, pending) = channel::<String>();
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let (sender, lines) = channel();
         let mut readers = Vec::new();
@@ -149,17 +151,28 @@ impl PluginDecryptor {
                 }
             }));
         }
+        if let Some(mut stdin) = stdin {
+            readers.push(std::thread::spawn(move || {
+                for text in pending {
+                    if stdin.write_all(text.as_bytes()).and_then(|()| stdin.flush()).is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
         if let Some(stderr) = stderr {
             readers.push(std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    eprintln!("plugin: {line}");
+                    // Sem controle de terminal vindo do plugin, como na mensagem de erro.
+                    let clean: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    eprintln!("plugin: {clean}");
                 }
             }));
         }
         let mut plugin = Self {
             config,
             child,
-            stdin,
+            stdin: Some(input),
             lines,
             readers,
             name: String::new(),
@@ -199,11 +212,11 @@ impl PluginDecryptor {
     fn exchange(&mut self, session: Option<u64>, request: &Value) -> Result<Value, DecryptError> {
         let mut text = request.to_string();
         text.push('\n');
-        let written = match self.stdin.as_mut() {
-            Some(stdin) => stdin.write_all(text.as_bytes()).and_then(|()| stdin.flush()),
+        let sent = match self.stdin.as_ref() {
+            Some(input) => input.send(text),
             None => return Err(self.fail(session, "standard input is closed")),
         };
-        if written.is_err() {
+        if sent.is_err() {
             let exit = self.exit_text();
             return Err(self.fail(session, &format!("exited before answering ({exit})")));
         }

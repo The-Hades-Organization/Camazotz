@@ -460,3 +460,26 @@ fn given_aes_gcm_in_tls13_when_decrypting_then_the_record_opens() {
     let out = decryptor.feed(1, CLIENT, Content::Data(record(TYPE_APPLICATION_DATA, [3, 3], &sealed)));
     assert_eq!(plain(out), b"GET a\n");
 }
+
+#[test]
+fn given_a_session_that_starts_with_a_gap_or_tls_records_from_the_server_when_decrypting_then_it_is_dropped() {
+    let starts = [
+        Content::Gap { missing_bytes: 10 },
+        Content::Data(vec![23, 3, 3, 0, 2, 9, 9]),
+    ];
+    for (n, first) in starts.into_iter().enumerate() {
+        let mut decryptor = TlsDecryptor::new(keylog(&format!("CLIENT_RANDOM {TLS12_CLIENT_RANDOM} {TLS12_MASTER}\n")));
+        let direction = if n == 0 { CLIENT } else { SERVER };
+        let out = decryptor.feed(1, direction, first);
+        let later = decryptor.feed(1, direction, Content::Data(vec![1, 2, 3]));
+        assert!(plain(out).is_empty() && plain(later).is_empty(), "start {n}");
+        assert_eq!(summary(decryptor).counts.unsupported, 1, "start {n}");
+    }
+}
+
+#[test]
+fn given_a_session_where_the_server_speaks_first_in_plain_text_when_decrypting_then_it_passes_through() {
+    let mut decryptor = TlsDecryptor::new(keylog(&format!("CLIENT_RANDOM {TLS12_CLIENT_RANDOM} {TLS12_MASTER}\n")));
+    let out = plain(decryptor.feed(2, SERVER, Content::Data(b"HELLO\r\n".to_vec())));
+    assert_eq!(out, b"HELLO\r\n");
+}

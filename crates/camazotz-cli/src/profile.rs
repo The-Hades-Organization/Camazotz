@@ -247,7 +247,12 @@ fn decryption_of_channel(manifest_path: &Path, decryption: &ChannelDecryption) -
     match decryption {
         ChannelDecryption::TlsKeylog(path) => DecryptionSource::TlsKeylog(base.join(path)),
         ChannelDecryption::Plugin { path, args } => DecryptionSource::Plugin {
-            path: base.join(path),
+            // Nome sem diretório e sem pasta de manifesto: `./` evita a busca no PATH.
+            path: if base.as_os_str().is_empty() && path.components().count() == 1 && path.is_relative() {
+                Path::new(".").join(path)
+            } else {
+                base.join(path)
+            },
             args: args.clone(),
             timeout: Duration::from_millis(DEFAULT_PLUGIN_TIMEOUT_MS),
         },
