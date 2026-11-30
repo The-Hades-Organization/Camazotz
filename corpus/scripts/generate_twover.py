@@ -95,13 +95,17 @@ def response(opcode, status, rng):
     return frame(body)
 
 
-def session_opcodes(version, rng, short):
+def session_opcodes(version, rng, short, ping_before_close=False):
     """Sequência de operações de uma sessão: HELLO, [MODE em v2], operações livres, CLOSE. A sessão curta não tem
-    operações livres: o fecho logo depois da abertura é uma transição real, não um efeito da fusão de estados."""
+    operações livres: o fecho logo depois da abertura é uma transição real, não um efeito da fusão de estados.
+    `ping_before_close` fixa PING como última operação livre, para que PING -> CLOSE conste do tráfego em vez de
+    depender do sorteio."""
     free = [OP_PING, OP_SET, OP_GET, OP_SET, OP_GET] if version == "v1" else [OP_SET, OP_GET, OP_SET, OP_GET]
     opcodes = [OP_HELLO] + ([OP_MODE] if version == "v2" else [])
     if not short:
         opcodes += [rng.choice(free) for _ in range(PAIRS_PER_SESSION - len(opcodes) - 1)]
+        if ping_before_close:
+            opcodes[-1] = OP_PING
     return opcodes + [OP_CLOSE]
 
 
@@ -114,7 +118,8 @@ def generate_version(version, rng):
     for stream in range(SESSIONS):
         flow = TcpFlow(cap, stream, rng.randrange(40000, 60000))
         cap.sessions.append([])
-        for opcode in session_opcodes(version, rng, stream == SESSIONS - 1):
+        for opcode in session_opcodes(version, rng, stream == SESSIONS - 1,
+                                    ping_before_close=version == "v1" and stream == 0):
             status = 0
             if opcode in (OP_SET, OP_GET):
                 status = statuses % STATUS_VALUES[version]

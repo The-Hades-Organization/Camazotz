@@ -16,7 +16,7 @@ Two versions of one synthetic binary protocol over TCP (port 7600), invented for
 |---|---|---|
 | `0x01` hello | `[version:1]` | same, the version byte is `2` |
 | `0x02` ping | present | removed |
-| `0x03` set | `[item:2][value:4]`, response `[status]` | `[item:4][value:4]`: the item widens and the value moves by 2 |
+| `0x03` set | `[item:1][value:4]`, response `[status]` | `[item:2][value:4]`: the item widens and the value moves by 1 |
 | `0x04` get | `[channel:1]`, response `[status][reading:2]` | same |
 | `0x05` mode | does not exist | `[mode:1]`, sent only right after `0x01` |
 | `0x06` close | present | same |
