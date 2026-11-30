@@ -62,6 +62,7 @@ fn message(id: &str, op: u64, request: Option<&str>, fields: Vec<Field>) -> Mess
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }

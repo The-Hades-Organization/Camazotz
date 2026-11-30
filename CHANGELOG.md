@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The simulator answers with the recorded exchange whose request is most similar to the received one (words compared,
   at least 60% in common) when no exchange has the same header, instead of staying silent on a value that changes by
   itself, such as a nonce or a timestamp.
+- Alignment-free field segmentation for binary types. `camazotz-infer` gains a delta segmenter (the change of bit congruence between neighbouring bytes of each message, after NEMESYS) and a consensus step that combines it with the alignment segmenter and records where they disagree. `infer --segmenter alignment|consensus|delta` chooses the segmenter; the default is `alignment`, which writes the same specification as before, and `consensus` is opt-in. The optional `segmentation` object of a message type (`method`, `agreement`, `disputed` boundaries) is written only with `consensus` or `delta`; the simulator ignores it. `emit report` prints a `### Segmentation` subsection per type and warns on agreement below 0.5, and `camazotz view` draws a disputed boundary as a bar between bytes without changing the field colours. New corpus protocol `mixseg` (generator `corpus/scripts/generate_mixseg.py`). See `docs/spec-format.md` and `docs/v0.3.0/segment.md`.
+- Measured limit of `consensus`: on `mixseg` its boundary F1 is 0.641 against 0.628 for `alignment` (the acceptance bar was 0.85), and on `xorlen` it is 0.163 against 0.273, so it is not the default.
 
 ## [0.2.2] - 2026-11-29
 

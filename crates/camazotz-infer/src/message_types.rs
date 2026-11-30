@@ -124,6 +124,7 @@ impl InferredType {
             }),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: Vec::new(),
         }

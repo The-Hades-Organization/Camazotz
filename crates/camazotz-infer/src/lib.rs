@@ -48,6 +48,8 @@ mod opcode;
 mod overrides;
 mod pairing;
 mod rw_link;
+mod segment_consensus;
+mod segment_delta;
 mod selector;
 mod spec_build;
 mod timing;
@@ -67,7 +69,7 @@ pub use entropy::{
     EntropySpan, POOLED_MIN_BYTES, RELATIVE_THRESHOLD, WINDOW_BYTES, expected_uniform_entropy, find_high_entropy,
     shannon_entropy,
 };
-pub use fields::{FieldAnalysis, FieldLength, InferredField, TypeFields, infer_fields};
+pub use fields::{FieldAnalysis, FieldLength, InferredField, Segmenter, TypeFields, infer_fields, infer_fields_with};
 pub use flow::{DEFAULT_MAX_FLOW_BYTES, Flow};
 pub use framing::{
     AsciiLength, Decision, Endianness, Framing, HeaderBlock, LengthAnchor, LengthCounts, LengthEncoding, LengthPrefix,

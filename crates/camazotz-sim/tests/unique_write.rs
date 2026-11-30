@@ -101,6 +101,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             start.clone(),
@@ -119,6 +120,7 @@ fn spec() -> Spec {
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             start,

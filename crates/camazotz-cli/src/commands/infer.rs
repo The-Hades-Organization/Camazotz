@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction, Transport as CaptureTransport};
 use camazotz_infer::{
-    OverrideWarning, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields, infer_types,
+    OverrideWarning, Segmenter, StatesOptions, TypeAnalysis, class_name, detect_fields, infer_fields_with, infer_types,
 };
 use camazotz_spec::{DeviceRole, MessageRole, Override, Protocol, SemanticClass, Spec, Transport};
-use clap::Args;
+use clap::{Args, ValueEnum};
 
 use crate::dataset::Dataset;
 use crate::describe;
@@ -17,6 +17,27 @@ use crate::profile::TargetArgs;
 
 /// Nome do protocolo quando nem `--name` nem o manifesto dão um.
 const DEFAULT_PROTOCOL_NAME: &str = "unnamed";
+
+/// Como os tipos binários são divididos em campos (`--segmenter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SegmenterArg {
+    /// Alinhamento e segmentação por congruência de bits, com as fronteiras em disputa no relatório (opt-in).
+    Consensus,
+    /// Só o alinhamento (a especificação de antes do consenso; padrão).
+    Alignment,
+    /// Só a segmentação por congruência de bits; os campos conhecidos continuam como estão.
+    Delta,
+}
+
+impl From<SegmenterArg> for Segmenter {
+    fn from(arg: SegmenterArg) -> Self {
+        match arg {
+            SegmenterArg::Consensus => Segmenter::Consensus,
+            SegmenterArg::Alignment => Segmenter::Alignment,
+            SegmenterArg::Delta => Segmenter::Delta,
+        }
+    }
+}
 
 #[derive(Debug, Args)]
 pub struct InferArgs {
@@ -37,6 +58,9 @@ pub struct InferArgs {
     /// Manual adjustments to reapply over the fresh inference (default: those already in the `--output` file).
     #[arg(long, value_name = "FILE")]
     pub overrides: Option<PathBuf>,
+    /// How binary types are split into fields.
+    #[arg(long, value_enum, default_value_t = SegmenterArg::Alignment)]
+    pub segmenter: SegmenterArg,
     /// Where to write the specification (JSON).
     #[arg(short, long, value_name = "FILE")]
     pub output: PathBuf,
@@ -47,7 +71,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     let dataset = Dataset::load_labelled(&args.capture, &profile, args.label.as_deref())?;
 
     let types = infer_types(&dataset.flows, &dataset.analyses);
-    let fields = infer_fields(&dataset.flows, &dataset.analyses, &types);
+    let fields = infer_fields_with(&dataset.flows, &dataset.analyses, &types, args.segmenter.into());
     let detections = detect_fields(&dataset.flows, &types, &fields);
     let transport = match profile.transport.or_else(|| dataset.transport()) {
         Some(CaptureTransport::Udp) => Transport::Udp,
@@ -102,6 +126,14 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
     std::fs::write(&args.output, json).map_err(|err| CliError::context(args.output.display(), err))?;
 
     print!("{}", summary(&spec, &dataset, &types, &args.output, &override_warnings));
+    let disputed = spec
+        .messages
+        .iter()
+        .filter(|message| message.segmentation.is_some())
+        .count();
+    if disputed > 0 {
+        eprintln!("segmentation: {disputed} type(s) with disputed boundaries (see the report)");
+    }
     check_pairs(&spec, &types)
 }
 
@@ -311,6 +343,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: Vec::new(),
         }

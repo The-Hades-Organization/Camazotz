@@ -126,7 +126,82 @@ pub struct MessageType {
     /// conta própria os tipos marcados assim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initiative: Option<Initiative>,
+    /// Como as fronteiras dos campos foram achadas, quando o segmentador deixou fronteiras em disputa. O simulador
+    /// ignora a chave; ela só alimenta o relatório e a revisão.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segmentation: Option<Segmentation>,
     pub fields: Vec<Field>,
+}
+
+/// Método que produziu a lista de campos de um tipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationMethod {
+    Consensus,
+    Delta,
+}
+
+/// Segmentador que propôs uma fronteira.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoundaryProposer {
+    Alignment,
+    Delta,
+}
+
+/// Fronteira que um segmentador propôs e que ficou fora dos campos.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisputedBoundary {
+    /// Deslocamento da fronteira na mensagem de referência.
+    pub offset: usize,
+    pub proposed_by: BoundaryProposer,
+    /// Só em `delta`: parcela das mensagens que têm a fronteira (0 a 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<f64>,
+}
+
+/// Registro de segmentação de um tipo (só existe quando alguma fronteira ficou em disputa).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segmentation {
+    pub method: SegmentationMethod,
+    /// Fronteiras propostas pelos dois segmentadores, sobre todas as fronteiras distintas propostas (0 a 1).
+    pub agreement: f64,
+    pub disputed: Vec<DisputedBoundary>,
+}
+
+impl Segmentation {
+    /// Confere os limites do registro contra os campos do tipo `id`.
+    pub(crate) fn validate(&self, id: &str, fields: &[crate::field::Field]) -> Result<(), crate::SpecError> {
+        let invalid = |reason: String| Err(crate::SpecError::Invalid(format!("segmentation of `{id}`: {reason}")));
+        if !(0.0..=1.0).contains(&self.agreement) {
+            return invalid(format!("agreement {} is outside 0 to 1", self.agreement));
+        }
+        let end = fields.iter().map(|field| field.offset + field.width).max().unwrap_or(0);
+        for boundary in &self.disputed {
+            if boundary.offset >= end {
+                return invalid(format!(
+                    "disputed offset {} is at or beyond the end of the longest field ({end})",
+                    boundary.offset
+                ));
+            }
+            match (boundary.proposed_by, boundary.support) {
+                (BoundaryProposer::Alignment, Some(_)) => {
+                    return invalid(format!(
+                        "disputed offset {} has support but came from alignment",
+                        boundary.offset
+                    ));
+                }
+                (BoundaryProposer::Delta, Some(support)) if !(0.0..=1.0).contains(&support) => {
+                    return invalid(format!(
+                        "disputed offset {} has support outside 0 to 1",
+                        boundary.offset
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 impl MessageType {
@@ -258,6 +333,7 @@ mod resolved_tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields,
         }

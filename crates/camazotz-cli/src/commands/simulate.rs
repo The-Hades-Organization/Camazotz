@@ -417,6 +417,7 @@ mod silent_spec_tests {
             fidelity: None,
             initiative,
             fields: Vec::new(),
+            segmentation: None,
         }
     }
 

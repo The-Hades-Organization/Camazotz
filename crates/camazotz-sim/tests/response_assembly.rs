@@ -94,6 +94,7 @@ fn message(id: &str, direction: Direction, role: MessageRole, fields: Vec<Field>
         answered_opcodes: Vec::new(),
         type_key: None,
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }

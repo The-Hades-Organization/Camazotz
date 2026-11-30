@@ -288,6 +288,9 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
             "`{id}` has an initiative but is not sent by the device"
         )));
     }
+    if let Some(segmentation) = &message.segmentation {
+        segmentation.validate(id, &message.fields)?;
+    }
     for field in &message.fields {
         let name = &field.name;
         if field.width == 0 {

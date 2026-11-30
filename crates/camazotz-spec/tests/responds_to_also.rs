@@ -33,6 +33,7 @@ fn message(id: &str, role: MessageRole, responds_to: Option<&str>, also: &[&str]
         responds_to_also: also.iter().map(|id| (*id).to_owned()).collect(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![field("a", 0)],
     }

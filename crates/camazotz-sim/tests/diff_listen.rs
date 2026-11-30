@@ -52,6 +52,7 @@ fn message(id: &str, role: MessageRole, kind: u8, fields: Vec<Field>) -> Message
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields,
     }

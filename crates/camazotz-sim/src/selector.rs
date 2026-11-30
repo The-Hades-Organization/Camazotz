@@ -187,6 +187,7 @@ mod tests {
             responds_to_also: Vec::new(),
             answered_opcodes: Vec::new(),
             fidelity: None,
+            segmentation: None,
             initiative: None,
             fields: Vec::new(),
         }

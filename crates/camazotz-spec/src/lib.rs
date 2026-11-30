@@ -44,7 +44,8 @@ pub use json_scan::{
     scan as scan_json, scan_prefix as scan_json_prefix,
 };
 pub use message::{
-    Direction, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode, TYPE_KEY_HEADER_REACH, TypeKey,
+    BoundaryProposer, Direction, DisputedBoundary, Initiative, InitiativeBasis, MessageRole, MessageType, Opcode,
+    Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey,
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
 pub use protocol::{DeviceRole, Protocol, Transport};

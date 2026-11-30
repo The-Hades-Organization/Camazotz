@@ -57,6 +57,7 @@ fn response_type(id: &str, kind: u8, tail: [Field; 2]) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             field("magic", 0, constant(0xCA)),
@@ -86,6 +87,7 @@ fn request_type(id: &str, op: u8) -> MessageType {
         responds_to_also: Vec::new(),
         answered_opcodes: Vec::new(),
         fidelity: None,
+        segmentation: None,
         initiative: None,
         fields: vec![
             field("magic", 0, constant(0xAC)),
