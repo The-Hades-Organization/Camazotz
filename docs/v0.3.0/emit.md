@@ -122,3 +122,11 @@ No new corpus. The tests run on `corpus/modbus` (opcode, fixed fields), `corpus/
 ## Files and ownership
 
 Owner: `crates/camazotz-emit` (new modules `kaitai.rs`, `nom_crate.rs`, `fuzz.rs`), `crates/camazotz-cli/src/commands/emit.rs` (three new subcommands), `crates/camazotz-cli/Cargo.toml` (dev-dependency `nom`), `crates/camazotz-cli/tests` (new test files). Reads `structures` from [nested.md](nested.md) without changing them; the `tlv` unit lands first, and the structure rows of the table are tested once it is in.
+
+## Implementation notes
+
+- The Kaitai interpreter used by the tests is public in `camazotz-emit`, so the golden files and the corpus parse test share it.
+- A delimited field is generated at its reference width; the next field supplies the delimiter byte.
+- `emit fuzz` reads only `--spec`: a JSON body gets up to 8 documents built from the body schema (constants, enumeration values, typed placeholders).
+- `fixups.json` additions, all optional: `measures` (`offset`, `width`) on a `next_field` size fixup; the rule `{"kind": "count", "record_offset": N, "record_width": W}` for a record list; the rule `tlv` (`tag`, `length`, `constructed`, `open`, `close`) for nested blocks, whose values the generator fences with U+E000 and U+E001.
+- Limits: header-block framing is not part of the fuzz grammar; on `corpus/modbus` the Kaitai output covers the messages the specification explains and leaves the rest out.
