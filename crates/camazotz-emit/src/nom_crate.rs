@@ -197,13 +197,17 @@ fn select_recorded(
             let layout = idents.get(message.type_id.as_str())?;
             let mut bytes = message.bytes.clone();
             let filler = masking_filler(layout);
+            // Onde cada campo está nesta mensagem, medido antes de mascarar.
+            let resolved = layout.message.resolved(&message.bytes);
             for mark in spec.sensitive.iter().filter(|mark| mark.message == message.type_id) {
-                let Some(field) = layout.message.fields.iter().find(|field| field.name == mark.field) else {
+                // Mensagem marcada que não se resolve não é gravada.
+                let mut fields = layout.message.fields.iter().zip(&resolved.as_ref()?.fields);
+                let Some((reference, field)) = fields.find(|(reference, _)| reference.name == mark.field) else {
                     continue;
                 };
                 // Depois de um campo de largura variável o deslocamento de referência não aponta o valor real:
                 // mascarar ali apagaria outro campo ou deixaria o segredo, então a mensagem não é gravada.
-                if variable_width_before(layout, field.offset) {
+                if variable_width_before(layout, reference.offset) {
                     return None;
                 }
                 if mark.path.is_some() {

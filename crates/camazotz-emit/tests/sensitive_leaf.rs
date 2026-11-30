@@ -142,3 +142,82 @@ fn given_a_marked_leaf_when_recording_messages_then_only_its_value_is_zeroed() {
     let zeroed = format!("{}{}", hex(b"R\x30\x0a\x02\x08"), "00".repeat(SERIAL.len()));
     assert!(recorded.contents.contains(&zeroed), "{}", recorded.contents);
 }
+
+/// `start | size (2) | owner (size bytes) | pin (4)`; a referência tem `owner` de 4 bytes.
+fn sized_spec(marked: &str) -> Spec {
+    let mut spec = spec();
+    let owner = Field {
+        width_from: Some(1),
+        ..field("owner", 3, 4, SemanticClass::Unknown)
+    };
+    spec.messages[1] = message(
+        "answer",
+        Direction::DeviceToClient,
+        MessageRole::Response,
+        b'R',
+        vec![
+            field("size", 1, 2, SemanticClass::Unknown),
+            owner,
+            field("pin", 7, 4, SemanticClass::Unknown),
+        ],
+    );
+    spec.structures = Vec::new();
+    spec.sensitive = vec![SensitiveMark {
+        message: "answer".to_owned(),
+        field: marked.to_owned(),
+        kind: SensitiveKind::Serial,
+        path: None,
+    }];
+    spec
+}
+
+fn recorded_lines(spec: &Spec, bytes: &[u8]) -> String {
+    let options = NomOptions {
+        name: None,
+        recorded: vec![RecordedMessage {
+            direction: Direction::DeviceToClient,
+            type_id: "answer".to_owned(),
+            bytes: bytes.to_vec(),
+        }],
+    };
+    let emitted = generate_nom(spec, &options).unwrap();
+    emitted
+        .files
+        .iter()
+        .find(|file| file.path == "tests/messages.txt")
+        .map(|file| file.contents.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn given_a_marked_field_sized_by_another_when_it_is_longer_than_the_reference_then_no_byte_of_it_is_written() {
+    let recorded = recorded_lines(&sized_spec("owner"), b"R\x00\x0aABCDEFGHIJ1234");
+    let expected = format!("{}{}{}", hex(b"R\x00\x0a"), "00".repeat(10), hex(b"1234"));
+    assert!(recorded.contains(&expected), "{recorded}");
+}
+
+#[test]
+fn given_a_marked_field_after_a_sized_one_when_recording_then_it_is_zeroed_where_the_message_has_it() {
+    let recorded = recorded_lines(&sized_spec("pin"), b"R\x00\x0aABCDEFGHIJ1234");
+    let expected = format!("{}{}", hex(b"R\x00\x0aABCDEFGHIJ"), "00".repeat(4));
+    assert!(recorded.contains(&expected), "{recorded}");
+}
+
+#[test]
+fn given_a_marked_message_that_does_not_resolve_when_recording_then_it_is_left_out() {
+    let recorded = recorded_lines(&sized_spec("owner"), b"R\x00\x40ABCDEF");
+    assert!(recorded.is_empty(), "{recorded}");
+}
+
+#[test]
+fn given_a_marked_delimited_field_when_it_is_longer_than_the_reference_then_no_byte_of_it_is_written() {
+    let mut spec = sized_spec("owner");
+    spec.messages[1].fields.truncate(1);
+    spec.messages[1].fields.push(Field {
+        delimiter: Some(b' '),
+        ..field("owner", 1, 4, SemanticClass::Unknown)
+    });
+    let recorded = recorded_lines(&spec, b"RABCDEFGHIJ ");
+    let expected = format!("{}{}{}", hex(b"R"), "00".repeat(10), hex(b" "));
+    assert!(recorded.contains(&expected), "{recorded}");
+}
