@@ -118,6 +118,10 @@ camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /path/to/camazotz
 # Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+# Kaitai Struct description, Rust `nom` parser crate and fuzzing grammar (see docs/emit.md)
+camazotz emit kaitai --spec spec.json [--name NAME] [-o protocol.ksy]
+camazotz emit nom --spec spec.json -o ./protocol-parser [--name NAME] [--capture capture.pcap]
+camazotz emit fuzz --spec spec.json -o ./grammar [--direction client_to_device|device_to_client] [--max-depth 16]
 # Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
 camazotz export --sanitize -o shareable.pcap capture.pcap
 camazotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]

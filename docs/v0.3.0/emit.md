@@ -79,6 +79,7 @@ Rules the generator follows, written in `README.md`:
 
 - **Bytes.** A terminal is a JSON string whose code points are all between U+0000 and U+00FF; each code point is one byte (Latin-1). A harness must encode the output as Latin-1, not UTF-8.
 - **Fixups.** Length, count, counter and checksum values cannot be expressed in a context-free grammar. `fixups.json` lists them per message nonterminal, applied after generation in the order written: each fixup is the field's `offset`, `width` and `endianness` plus its `rule` exactly as the specification writes it (`size`, `counter`, `checksum`), and for a record list the count field. Example: `{"message": "<get_item>", "fixups": [{"offset": 0, "width": 2, "endianness": "big", "rule": {"kind": "size", "span": "after_field", "scale": 1, "delta": 0}}]}`. Checksums go last, so they cover the fixed lengths. A message without its fixups is still in the language; it is just likely to be rejected early by the target.
+- **Nested blocks.** A block inside another has no fixed offset, so the generator writes the value of each block between the private markers U+E000 and U+E001 (outside Latin-1). The `tlv` rule `{"kind": "tlv", "tag": {...}, "length": {...}, "constructed": [...], "open": "\ue000", "close": "\ue001"}` (entry `offset`: where the blocks start; `tag` and `length` as the specification writes them, `constructed` the block paths that hold blocks) tells the harness to replace each pair of markers by the length of the value between them, in the `short_long` or `fixed` form, inner blocks first. It runs before every other fixup of the message, so later offsets are those of the final bytes.
 - **Weights.** None. Every alternative is equally likely in the format; the generator repeats an alternative to weigh it only for the random enumeration value above.
 
 ## Validation in tests
@@ -121,3 +122,11 @@ No new corpus. The tests run on `corpus/modbus` (opcode, fixed fields), `corpus/
 ## Files and ownership
 
 Owner: `crates/camazotz-emit` (new modules `kaitai.rs`, `nom_crate.rs`, `fuzz.rs`), `crates/camazotz-cli/src/commands/emit.rs` (three new subcommands), `crates/camazotz-cli/Cargo.toml` (dev-dependency `nom`), `crates/camazotz-cli/tests` (new test files). Reads `structures` from [nested.md](nested.md) without changing them; the `tlv` unit lands first, and the structure rows of the table are tested once it is in.
+
+## Implementation notes
+
+- The Kaitai interpreter used by the tests is public in `camazotz-emit`, so the golden files and the corpus parse test share it.
+- A delimited field is generated at its reference width; the next field supplies the delimiter byte.
+- `emit fuzz` reads only `--spec`: a JSON body gets up to 8 documents built from the body schema (constants, enumeration values, typed placeholders).
+- `fixups.json` additions, all optional: `measures` (`offset`, `width`) on a `next_field` size fixup; the rule `{"kind": "count", "record_offset": N, "record_width": W}` for a record list; the rule `tlv` (`tag`, `length`, `constructed`, `open`, `close`) for nested blocks, whose values the generator fences with U+E000 and U+E001.
+- Limits: header-block framing is not part of the fuzz grammar; on `corpus/modbus` the Kaitai output covers the messages the specification explains and leaves the rest out.
