@@ -4,6 +4,7 @@
 //! gravada contra si mesmo; o tipo de resposta que não sai idêntico perde os campos dinâmicos e passa a ser repetido
 //! como gravado, com o motivo `plan_did_not_reproduce`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
@@ -27,13 +28,20 @@ use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{classify, is_answered, signature_len};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
-    NEAREST, SELECTOR, SELECTOR_NEAREST, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+    NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
+    similarity,
 };
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
 use crate::wire::{NumberFormat, Place};
+
+/// Parecença mínima (fração dos tokens do maior pedido em comum) para responder com a troca mais próxima.
+const MIN_SIMILARITY: f32 = 0.6;
+
+/// Quantos pedidos gravados precisam abrir com o byte de preenchimento para ele valer como tal.
+const MIN_PADDED_REQUESTS: usize = 2;
 
 /// Como o tipo se enquadra em um fluxo de bytes (TCP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +266,9 @@ pub struct Plan {
     identity: Option<Arc<IdentitySwap>>,
     /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
     request_starts: Option<Vec<u8>>,
+    /// Byte de preenchimento que o cliente de um fluxo de texto por linha deixa depois do fim de linha; na gravação
+    /// enquadrada ele abre a mensagem seguinte, e o simulador alinha o pedido recebido a esse formato.
+    line_padding: Option<u8>,
 }
 
 impl Plan {
@@ -368,9 +379,11 @@ impl Plan {
             initial_last,
             identity: None,
             request_starts: None,
+            line_padding: None,
         };
         plan.check_framing();
         plan.request_starts = plan.leading_bytes();
+        plan.line_padding = derive_line_padding(&plan.spec, recording, &classified);
         plan.check_reproduction();
         Ok(plan)
     }
@@ -592,6 +605,16 @@ impl Plan {
     /// `enforce` liga a consulta à máquina (desvio, recusa e avanço); desligado, só a escolha da gravação pelo estado
     /// da sessão vale. A autoconferência do plano usa o desligado para repetir a gravação inteira.
     fn respond_checked(&self, state: &mut SessionState, request: &[u8], enforce: bool) -> Reply {
+        // Um buffer só de preenchimento não é pedido: o espaço que sobra entre duas linhas não conta como desconhecido.
+        if self.is_only_padding(request) {
+            return Reply {
+                request_type: None,
+                response: None,
+                trace: None,
+            };
+        }
+        let aligned = self.align_padding(request);
+        let request = aligned.as_ref();
         let kind = classify(&self.spec.messages, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
@@ -829,10 +852,15 @@ impl Plan {
                 .map(|(_, exchange)| exchange)
                 .collect();
             if closest.is_empty() {
+                // Nenhuma troca com o cabeçalho igual: o pedido pode só diferir em valores que mudam sozinhos dentro
+                // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
+                let similar = most_similar(&of_kind, request);
+                let (pool, dependent) = state_pool(&similar, state);
+                let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
                 return Found {
-                    exchange: None,
-                    dependent: false,
-                    selection: None,
+                    exchange: pool.get(turn).copied(),
+                    dependent,
+                    selection: (!pool.is_empty()).then_some(SIMILAR),
                 };
             }
             let (pool, dependent) = state_pool(&closest, state);
@@ -1069,8 +1097,61 @@ impl Plan {
         Some(parts.join("; "))
     }
 
-    /// Tipo casado e enquadramento do início do buffer.
+    /// Tipo casado e enquadramento do início do buffer, já com o preenchimento de linha alinhado.
     fn frame_of(&self, buffer: &[u8]) -> (Option<usize>, Frame) {
+        let Some(pad) = self.line_padding else {
+            return self.frame_of_aligned(buffer);
+        };
+        if self.is_only_padding(buffer) {
+            return (None, Frame::Incomplete);
+        }
+        // Pedido que chega sem o espaço que a gravação põe na frente: o enquadramento vale para o buffer com ele, e o
+        // espaço acrescentado não conta no tamanho devolvido.
+        if buffer.first().is_some_and(|first| *first != pad) && !self.is_request(buffer) {
+            let prefixed = [&[pad][..], buffer].concat();
+            let (kind, frame) = self.frame_of_aligned(&prefixed);
+            if kind.is_some() {
+                let frame = match frame {
+                    Frame::Complete(length) => Frame::Complete(length.saturating_sub(1).max(1)),
+                    other => other,
+                };
+                return (kind, frame);
+            }
+        }
+        self.frame_of_aligned(buffer)
+    }
+
+    fn is_request(&self, bytes: &[u8]) -> bool {
+        classify(&self.spec.messages, Direction::ClientToDevice, bytes)
+            .is_some_and(|index| self.spec.messages[index].role == MessageRole::Request)
+    }
+
+    fn is_only_padding(&self, bytes: &[u8]) -> bool {
+        self.line_padding
+            .is_some_and(|pad| !bytes.is_empty() && bytes.iter().all(|byte| *byte == pad))
+    }
+
+    /// O pedido no formato gravado: sem o espaço da mensagem seguinte no fim e com o que abre a linha na frente. Fica
+    /// como veio quando nenhuma das formas é um pedido conhecido.
+    fn align_padding<'a>(&self, request: &'a [u8]) -> Cow<'a, [u8]> {
+        let Some(pad) = self.line_padding else {
+            return Cow::Borrowed(request);
+        };
+        let trimmed = match request {
+            [.., b'\n', last] if *last == pad => &request[..request.len() - 1],
+            _ => request,
+        };
+        if self.is_request(trimmed) {
+            return Cow::Borrowed(trimmed);
+        }
+        let prefixed = [&[pad][..], trimmed].concat();
+        if self.is_request(&prefixed) {
+            return Cow::Owned(prefixed);
+        }
+        Cow::Borrowed(request)
+    }
+
+    fn frame_of_aligned(&self, buffer: &[u8]) -> (Option<usize>, Frame) {
         if buffer.is_empty() {
             return (None, Frame::Incomplete);
         }
@@ -1384,6 +1465,47 @@ fn derive_frame(rules: &[Rule], samples: &[&[u8]]) -> (FrameRule, FrameRule) {
         _ => fallback,
     };
     (primary, fallback)
+}
+
+/// Espaço (ou tabulação) que abre a maior parte dos pedidos gravados de um fluxo de texto por linha: todos os pedidos
+/// acabam em `\n` e mais da metade começa com o byte, o que mostra um preenchimento que o cliente manda depois do fim de
+/// linha e não parte da mensagem. Protocolo binário ou de pedido que não termina em linha fica de fora.
+fn derive_line_padding(spec: &Spec, recording: &Recording, classified: &[Option<usize>]) -> Option<u8> {
+    let requests: Vec<&[u8]> = recording
+        .messages()
+        .iter()
+        .zip(classified)
+        .filter(|(message, kind)| {
+            message.direction == Direction::ClientToDevice
+                && kind.is_some_and(|index| spec.messages[index].role == MessageRole::Request)
+        })
+        .map(|(message, _)| message.bytes.as_slice())
+        .collect();
+    if requests.iter().any(|request| request.last() != Some(&b'\n')) {
+        return None;
+    }
+    b" \t".iter().copied().find(|pad| {
+        let padded = requests.iter().filter(|request| request.first() == Some(pad)).count();
+        padded >= MIN_PADDED_REQUESTS && padded * 2 > requests.len()
+    })
+}
+
+/// As trocas de `of_kind` cujo pedido mais se parece com `request`, com a parecença de pelo menos `MIN_SIMILARITY`;
+/// vazio quando nenhuma chega lá.
+fn most_similar<'a>(of_kind: &[&'a Exchange], request: &[u8]) -> Vec<&'a Exchange> {
+    let scored: Vec<(f32, &Exchange)> = of_kind
+        .iter()
+        .map(|exchange| (similarity(request, &exchange.request), *exchange))
+        .collect();
+    let best = scored.iter().map(|(score, _)| *score).fold(0.0_f32, f32::max);
+    if best < MIN_SIMILARITY {
+        return Vec::new();
+    }
+    scored
+        .into_iter()
+        .filter(|(score, _)| (*score - best).abs() < f32::EPSILON)
+        .map(|(_, exchange)| exchange)
+        .collect()
 }
 
 /// Marcadores de início e de fim de mensagens curtas e de tamanhos diferentes: todas as amostras abrem com o mesmo byte,
