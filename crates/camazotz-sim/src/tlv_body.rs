@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use camazotz_spec::{
-    Endianness, LengthForm, MessageType, NodeClass, Structure, StructureNode, StructureShape, TagForm, normalized_path,
-    path_matches,
+    Endianness, LengthForm, MessageType, NodeClass, Structure, StructureNode, StructureShape, TagForm,
+    base128_tag_width, normalized_path, path_matches,
 };
 
 use crate::dynamic::RuleError;
@@ -465,19 +465,7 @@ fn encode_length(form: LengthForm, size: usize) -> Result<Vec<u8>, RuleError> {
 fn read_tag(bytes: &[u8], at: usize, form: TagForm) -> Option<usize> {
     match form {
         TagForm::Fixed { width, .. } => (at + width <= bytes.len()).then_some(width),
-        TagForm::Base128 => {
-            let mut width = 0;
-            loop {
-                let byte = *bytes.get(at + width)?;
-                width += 1;
-                if byte < 0x80 {
-                    return Some(width);
-                }
-                if width == 5 {
-                    return None;
-                }
-            }
-        }
+        TagForm::Base128 => base128_tag_width(bytes.get(at..)?),
     }
 }
 
@@ -568,6 +556,14 @@ mod tests {
         },
         length: LengthForm::ShortLong,
     };
+
+    #[test]
+    fn given_a_five_or_six_byte_tag_when_reading_base_128_then_only_five_bytes_are_accepted() {
+        let five = [0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        let six = [0x81, 0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        assert_eq!(read_tag(&five, 0, TagForm::Base128), Some(5));
+        assert_eq!(read_tag(&six, 0, TagForm::Base128), None);
+    }
 
     fn field(name: &str, offset: usize, width: usize) -> Field {
         Field {

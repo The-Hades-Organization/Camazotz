@@ -163,6 +163,15 @@ pub fn path_steps(path: &str) -> Option<Vec<&str>> {
     well_formed.then_some(steps)
 }
 
+/// Maior largura, em bytes, de uma tag em base 128: a mesma para quem detecta, percorre e simula a estrutura.
+pub const MAX_BASE128_TAG: usize = 5;
+
+/// Largura da tag em base 128 no começo de `bytes`; `None` quando ela não termina em `MAX_BASE128_TAG` bytes.
+pub fn base128_tag_width(bytes: &[u8]) -> Option<usize> {
+    let last = bytes.iter().take(MAX_BASE128_TAG).position(|byte| *byte < 0x80)?;
+    Some(last + 1)
+}
+
 /// O caminho do pai de um nó, na grafia em que o pai aparece em `nodes` (sem o `[]` do último passo).
 pub fn parent_path(path: &str) -> Option<String> {
     let cut = path.rfind('/')?;
@@ -189,7 +198,7 @@ pub fn read_leaf(tag: TagForm, length: LengthForm, region: &[u8], path: &str) ->
         while at < level.len() {
             let tag_width = match tag {
                 TagForm::Fixed { width, .. } => width,
-                TagForm::Base128 => level[at..].iter().position(|byte| *byte < 0x80)? + 1,
+                TagForm::Base128 => base128_tag_width(&level[at..])?,
             };
             let tag_bytes = level.get(at..at + tag_width)?;
             let (length_width, size) = read_length_form(length, level, at + tag_width)?;
@@ -243,8 +252,8 @@ fn walk_level(
         let level = &region[..span.end];
         let tag_width = match tag {
             TagForm::Fixed { width, .. } => width,
-            TagForm::Base128 => match level[at..].iter().position(|byte| *byte < 0x80) {
-                Some(position) => position + 1,
+            TagForm::Base128 => match base128_tag_width(&level[at..]) {
+                Some(width) => width,
                 None => return,
             },
         };
@@ -505,6 +514,19 @@ mod tests {
             read_leaf(SHORT_LONG.0, SHORT_LONG.1, &region, "/30/02").map(|value| value.len()),
             Some(128)
         );
+    }
+
+    #[test]
+    fn given_a_base_128_tag_when_walking_then_five_bytes_are_followed_and_six_are_not() {
+        let five = [0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        let six = [0x81, 0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        assert_eq!(
+            read_leaf(TagForm::Base128, SHORT_LONG.1, &five, "/8181818101"),
+            Some(Vec::new())
+        );
+        assert_eq!(read_leaf(TagForm::Base128, SHORT_LONG.1, &six, "/818181818101"), None);
+        assert_eq!(walk_blocks(TagForm::Base128, SHORT_LONG.1, &five, &|_| false).len(), 1);
+        assert!(walk_blocks(TagForm::Base128, SHORT_LONG.1, &six, &|_| false).is_empty());
     }
 
     #[test]
