@@ -36,7 +36,7 @@ fn message(operation: u8, id: u16, filler: usize) -> Vec<u8> {
 fn operation(n: usize) -> u8 {
     if n == 3 {
         OP_SET
-    } else if n % 2 == 0 {
+    } else if n & 1 == 0 {
         OP_GET
     } else {
         OP_GETNEXT
