@@ -40,6 +40,7 @@ fn message(id: &str, direction: Direction, role: MessageRole, fields: Vec<Field>
         type_key: None,
         fidelity: None,
         initiative: None,
+        segmentation: None,
         fields,
     }
 }

@@ -71,6 +71,7 @@ fn message(id: &str, direction: Direction, role: MessageRole, start: u8, body: u
         type_key: None,
         fidelity: None,
         initiative: None,
+        segmentation: None,
         fields: vec![
             field("start", 0, 1, SemanticClass::Constant { value: vec![start] }),
             field("body", 1, body, SemanticClass::Unknown),
