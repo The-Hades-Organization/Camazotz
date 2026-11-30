@@ -3,7 +3,8 @@
 //!
 //! Implementadas até agora: as etapas de mensagens, tipos e campos. [`Flow::collect`] agrupa as mensagens da captura em
 //! fluxos direcionais, [`analyze`] detecta o enquadramento (prefixo de tamanho, delimitador, tamanho fixo ou
-//! datagrama; bloco de cabeçalhos e byte de status também), separa as mensagens, diz se o fluxo é texto ou binário e marca trechos de entropia alta.
+//! datagrama; bloco de cabeçalhos e byte de status também), separa as mensagens, diz se o fluxo é texto ou binário e
+//! marca trechos de entropia alta.
 //! [`infer_types`] agrupa as mensagens em tipos, acha o campo de opcode, registra o sentido e pareia pedidos com
 //! respostas. [`infer_fields`] alinha as mensagens de cada tipo, divide em campos e infere largura e ordem dos bytes.
 //! Cada decisão leva nota de confiança e evidência. Classes semânticas ficam para a etapa de detectores.

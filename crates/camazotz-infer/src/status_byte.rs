@@ -18,8 +18,9 @@ const MIN_STATUS_VALUES: usize = 2;
 const MIN_OBSERVATIONS: usize = 2;
 /// Fração mínima das mensagens fora de blocos cujo status tem número fixo de dados.
 const MIN_FIXED_SHARE: f32 = 0.8;
-/// Os bytes de dados precisam ser ao menos um em cada `DATA_SHARE_DIVISOR` do fluxo: bytes altos soltos não são status.
-const DATA_SHARE_DIVISOR: usize = 4;
+/// Os bytes de dados precisam ser ao menos um em cada `DATA_SHARE_DIVISOR` do fluxo (metade): com os bytes altos em
+/// maioria eles são conteúdo binário, e não status.
+const DATA_SHARE_DIVISOR: usize = 2;
 /// Primeiro status de sistema: dali para cima o status não carrega canal, e cada valor tem a sua regra.
 const FIRST_SYSTEM_STATUS: u8 = 0xF0;
 
