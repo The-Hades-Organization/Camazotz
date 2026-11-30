@@ -164,7 +164,7 @@ pub(crate) fn response_framing(dataset: &Dataset) -> Result<ResponseFraming, Cli
             trailer: length.trailer,
         }),
         Framing::HeaderBlock(_) => Err(CliError::failure(
-            "the responses use a header block with a sized body, which this command cannot frame yet",
+            "the responses are framed by header blocks, which this command cannot frame yet",
         )),
         Framing::StatusByte(_) => Err(CliError::failure(
             "the responses are framed by status bytes, which this command cannot frame yet",
