@@ -182,6 +182,15 @@ pub fn no_request_type_error(written: bool) -> CliError {
     ))
 }
 
+/// A captura tem mensagens dos dois lados e a especificação não tem nenhum tipo de pedido.
+pub fn lacks_request_type(spec: &Spec, types: &TypeAnalysis) -> bool {
+    let has_requests = spec.messages.iter().any(|message| message.role == MessageRole::Request);
+    let both_sides = [Direction::ToDevice, Direction::FromDevice]
+        .iter()
+        .all(|side| types.messages.iter().any(|message| message.direction == *side));
+    !has_requests && both_sides
+}
+
 /// Há par pedido/resposta quando alguma resposta da especificação montada cita o seu tipo de pedido, venha o vínculo
 /// do pareamento por tipos ou do pareamento por vizinhança da montagem.
 fn has_paired_response(spec: &Spec) -> bool {
@@ -191,11 +200,7 @@ fn has_paired_response(spec: &Spec) -> bool {
 /// Avisa em stderr quando nenhum par pedido/resposta foi achado; sem nenhum tipo de pedido num alvo com mensagens dos
 /// dois lados, falha com o código `EXIT_NOTHING_TO_DO`.
 fn check_pairs(spec: &Spec, types: &TypeAnalysis) -> Result<(), CliError> {
-    let has_requests = spec.messages.iter().any(|message| message.role == MessageRole::Request);
-    let both_sides = [Direction::ToDevice, Direction::FromDevice]
-        .iter()
-        .all(|side| types.messages.iter().any(|message| message.direction == *side));
-    if !has_requests && both_sides {
+    if lacks_request_type(spec, types) {
         return Err(no_request_type_error(true));
     }
     if !has_paired_response(spec) {
