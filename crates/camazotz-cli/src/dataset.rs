@@ -163,6 +163,13 @@ impl Dataset {
 
     /// Como [`load`](Self::load); com `label`, de uma gravação do `relay` só entra o tráfego da ação com esse nome.
     pub fn load_labelled(path: &Path, profile: &Profile, label: Option<&str>) -> Result<Self, CliError> {
+        // O filtro de ação corta o tráfego antes do decifrador, que perderia o handshake e a sequência dos registros.
+        if label.is_some() && profile.decryption.is_some() {
+            return Err(CliError::usage(
+                "--label cannot be combined with decryption (--tls-keylog, --decrypt-plugin or the manifest's): the \
+                 label filter would drop part of the encrypted stream before it is decrypted; infer without --label",
+            ));
+        }
         let head = read_head(path)?;
         if head.starts_with(RELAY_MAGIC) {
             return Self::from_relay_recording(path, profile, label);
