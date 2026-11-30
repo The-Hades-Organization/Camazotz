@@ -9,6 +9,16 @@ use camazotz_spec::{
     SizeSpan, Spec, StringEncoding, Structure,
 };
 
+/// O que um gerador de texto entrega: arquivos e quantas partes da especificação ficaram só como documentação.
+#[derive(Debug)]
+pub struct Emitted {
+    pub files: Vec<crate::simulator::GeneratedFile>,
+    /// Regras de campo que o formato de saída não expressa e que ficam em comentário ou como valor aleatório.
+    pub rules_kept: usize,
+    /// Máquinas de estados que ficam só em comentário.
+    pub machines_kept: usize,
+}
+
 /// Largura mínima de um número escrito em dígitos decimais ASCII (a mesma do simulador).
 pub(crate) const MIN_DECIMAL_TEXT_WIDTH: usize = 3;
 /// Maior largura de número decimal que cabe em 64 bits.

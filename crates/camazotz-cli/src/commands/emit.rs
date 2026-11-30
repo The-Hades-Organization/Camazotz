@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, EntropyFlag,
+    CamazotzSource, DiagramFormat, Emitted, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions,
+    GeneratedFile, generate_fuzz, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, EntropyFlag,
     ReportContext, SimulatorOptions, generate_simulator, render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::{CapturedMessage, measure_coverage};
-use camazotz_spec::DeviceRole;
+use camazotz_spec::{DeviceRole, Direction as SpecDirection};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::commands::simulate::load_spec;
@@ -29,6 +30,30 @@ pub enum EmitCommand {
     Simulator(SimulatorArgs),
     /// Generate a Wireshark dissector (Lua) from the specification.
     Dissector(DissectorArgs),
+    /// Write a grammar for grammar-based fuzzers (`grammar.json`, `fixups.json`, `README.md`) from the specification.
+    Fuzz(FuzzArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum FuzzDirectionArg {
+    ClientToDevice,
+    DeviceToClient,
+}
+
+#[derive(Debug, Args)]
+pub struct FuzzArgs {
+    /// Specification (JSON) produced by `infer`.
+    #[arg(long, value_name = "FILE")]
+    pub spec: PathBuf,
+    /// Directory of the grammar. Created if missing; files the generator does not write are left alone.
+    #[arg(short, long, value_name = "DIR")]
+    pub output: PathBuf,
+    /// Direction of the messages to generate.
+    #[arg(long, value_enum, default_value = "client-to-device")]
+    pub direction: FuzzDirectionArg,
+    /// Depth of nested blocks, 1 to 64.
+    #[arg(long, value_name = "N", default_value_t = FUZZ_DEFAULT_MAX_DEPTH)]
+    pub max_depth: usize,
 }
 
 #[derive(Debug, Args)]
@@ -129,7 +154,52 @@ pub fn run(command: &EmitCommand) -> Result<(), CliError> {
         EmitCommand::Diagram(args) => diagram(args),
         EmitCommand::Simulator(args) => simulator(args),
         EmitCommand::Dissector(args) => dissector(args),
+        EmitCommand::Fuzz(args) => fuzz(args),
     }
+}
+
+/// Escreve os arquivos gerados sob `output`, sem tocar no que o usuário acrescentou.
+fn write_generated(output: &std::path::Path, files: Vec<GeneratedFile>) -> Result<(), CliError> {
+    for file in files {
+        let path = output.join(&file.path);
+        if file.write_once && path.exists() {
+            println!("Kept {} (yours)", path.display());
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| CliError::context(parent.display(), err))?;
+        }
+        std::fs::write(&path, file.contents).map_err(|err| CliError::context(path.display(), err))?;
+        println!("Wrote {}", path.display());
+    }
+    Ok(())
+}
+
+/// A linha de stderr de cada gerador: quantas partes ficaram só como documentação.
+fn report_kept(command: &str, emitted: &Emitted) {
+    let machines = match emitted.machines_kept {
+        0 => String::new(),
+        1 => " and 1 state machine".to_owned(),
+        n => format!(" and {n} state machines"),
+    };
+    eprintln!("{command}: {} rule(s){machines} kept as documentation only", emitted.rules_kept);
+}
+
+fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
+    if !FUZZ_MAX_DEPTH_RANGE.contains(&args.max_depth) {
+        return Err(CliError::usage(FuzzError::MaxDepth(args.max_depth).to_string()));
+    }
+    let spec = load_spec(&args.spec)?;
+    let options = FuzzOptions {
+        direction: match args.direction {
+            FuzzDirectionArg::ClientToDevice => SpecDirection::ClientToDevice,
+            FuzzDirectionArg::DeviceToClient => SpecDirection::DeviceToClient,
+        },
+        max_depth: args.max_depth,
+    };
+    let emitted = generate_fuzz(&spec, &options).map_err(|err| CliError::failure(err.to_string()))?;
+    report_kept("fuzz", &emitted);
+    write_generated(&args.output, emitted.files)
 }
 
 fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
