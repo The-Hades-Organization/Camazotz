@@ -279,14 +279,16 @@ pub fn build_kaitai(spec: &Spec, options: &KaitaiOptions) -> Result<(KsyFile, us
         None => HashSet::new(),
     };
     for layout in &all {
-        if layout.message.direction == top && !in_switch.contains(layout.ident.as_str()) && dispatch.is_some() {
-            if let Some(ksy) = builder.types.iter_mut().find(|ksy| ksy.id == layout.ident) {
-                let note = "Not in the switch of the top-level type: its type field is not the one the switch reads.";
-                ksy.doc = Some(match ksy.doc.take() {
-                    Some(doc) => format!("{doc} {note}"),
-                    None => note.to_owned(),
-                });
-            }
+        if layout.message.direction == top
+            && !in_switch.contains(layout.ident.as_str())
+            && dispatch.is_some()
+            && let Some(ksy) = builder.types.iter_mut().find(|ksy| ksy.id == layout.ident)
+        {
+            let note = "Not in the switch of the top-level type: its type field is not the one the switch reads.";
+            ksy.doc = Some(match ksy.doc.take() {
+                Some(doc) => format!("{doc} {note}"),
+                None => note.to_owned(),
+            });
         }
     }
     let other: Vec<&str> = all
@@ -766,7 +768,7 @@ pub(crate) fn body_doc(body: &MessageBody) -> String {
 }
 
 fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len() % 2 != 0 {
+    if text.is_empty() || !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())

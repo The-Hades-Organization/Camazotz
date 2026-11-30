@@ -803,12 +803,11 @@ fn parse_json_path(path: &str) -> Option<Vec<JsonStep>> {
             let end = tail.find("\"]")?;
             steps.push(JsonStep::Key(tail[..end].to_owned()));
             rest = &tail[end + 2..];
-        } else if let Some(tail) = rest.strip_prefix('.') {
+        } else {
+            let tail = rest.strip_prefix('.')?;
             let end = tail.find(['.', '[']).unwrap_or(tail.len());
             steps.push(JsonStep::Key(tail[..end].to_owned()));
             rest = &tail[end..];
-        } else {
-            return None;
         }
     }
     Some(steps)
@@ -911,7 +910,7 @@ fn json_leaf(field: &JsonField, index: usize) -> String {
     let length = field.length.map_or(1, |range| range.min.max(1)).min(64);
     match field.json_type {
         JsonType::Null | JsonType::Mixed => "null".to_owned(),
-        JsonType::Bool => (index % 2 == 0).to_string(),
+        JsonType::Bool => index.is_multiple_of(2).to_string(),
         JsonType::Integer => format!("{}", low as i64 + index as i64),
         JsonType::Number => format!("{:.1}", low + index as f64),
         JsonType::String => format!("\"{}\"", "x".repeat(length)),
