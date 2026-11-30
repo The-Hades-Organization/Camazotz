@@ -248,3 +248,19 @@ fn given_a_marked_field_after_one_measured_only_by_a_size_rule_when_recording_th
     let recorded = recorded_lines(&rule_sized_spec("pin"), b"R\x00\x0aABCDEFGHIJ1234");
     assert!(recorded.is_empty(), "{recorded}");
 }
+
+#[test]
+fn given_a_marked_tail_of_a_size_window_when_recording_then_the_message_is_left_out() {
+    for span in [SizeSpan::AfterField, SizeSpan::WholeMessage] {
+        let mut spec = rule_sized_spec("owner");
+        let fields = &mut spec.messages[1].fields;
+        fields.truncate(3);
+        fields[1].rule = Some(FieldRule::Size(SizeRule {
+            span,
+            scale: 1,
+            delta: 0,
+        }));
+        let recorded = recorded_lines(&spec, b"R\x00\x0aABCDEFGHIJ");
+        assert!(recorded.is_empty(), "{span:?}: {recorded}");
+    }
+}

@@ -210,9 +210,10 @@ fn select_recorded(
                 if variable_width_before(layout, reference.offset) {
                     return None;
                 }
-                // `resolved` não recalcula a largura medida só por regra de tamanho: o campo inteiro marcado sairia em
-                // parte. A folha de uma estrutura se localiza lendo a própria estrutura.
-                if mark.path.is_none() && !reference.is_variable() && measured_by_size_rule(layout, reference) {
+                // A extensão do campo inteiro marcado só se conhece com delimitador, `width_from` ou sem regra de
+                // tamanho que o cubra; na dúvida, a mensagem não é gravada. A folha de uma estrutura se localiza
+                // lendo a própria estrutura.
+                if mark.path.is_none() && !reference.is_variable() && covered_by_size_rule(layout, reference) {
                     return None;
                 }
                 if mark.path.is_some() {
@@ -261,6 +262,20 @@ fn variable_width_before(layout: &Layout<'_>, offset: usize) -> bool {
         .fields
         .iter()
         .any(|field| field.offset < offset && (field.delimiter.is_some() || measured_by_size_rule(layout, field)))
+}
+
+/// Alguma regra de tamanho mede um trecho que contém o campo, e `MessageType::resolved` não recalcula a largura dele.
+fn covered_by_size_rule(layout: &Layout<'_>, field: &Field) -> bool {
+    layout.message.fields.iter().any(|size| {
+        let Some(FieldRule::Size(rule)) = size.rule else {
+            return false;
+        };
+        match rule.span {
+            SizeSpan::WholeMessage => field.offset != size.offset,
+            SizeSpan::AfterField => field.offset >= size.offset + size.width,
+            SizeSpan::NextField => field.offset == size.offset + size.width,
+        }
+    })
 }
 
 /// O campo logo depois de um campo de tamanho `next_field`. Vale a regra da especificação, não o

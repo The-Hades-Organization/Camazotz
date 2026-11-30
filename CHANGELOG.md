@@ -29,7 +29,7 @@ The specification format changes are additive: specifications written by 0.3.0 s
 - Sensitive values in TLV leaves are detected, hidden in the report, left out of the generated `nom` crate, masked by `mask` and replaced by the simulator identity.
 - `diff` in listen mode over UDP compares the first datagram of each device.
 - With `--tls-keylog`, a flow that ends while still in TLS detection is no longer lost.
-- `emit nom --capture` zeroes a sensitive field with `width_from` or a delimiter, and the fields after a `width_from` one, where each message has them. A marked message whose fields cannot be located, or whose sensitive field is measured only by a `next_field` size rule, is left out of the generated crate.
+- `emit nom --capture` zeroes a sensitive field with `width_from` or a delimiter, and the fields after a `width_from` one, where each message has them. A marked message is left out of the generated crate when the extent of a sensitive field is not known: its fields cannot be located, or the field is covered by a size rule and has neither `width_from` nor a delimiter.
 - Fidelity on the corpus: `mqtt` N1 76.0% to 98.1% (N2 84.4% to 90.5%).
 
 ### Known limits
@@ -47,7 +47,6 @@ The 0.3.0 limits not covered by the entries above still apply.
 - Neither new framing is supported by `emit dissector` (the dissector declares no reassembly) or by `diff`, `accept` and `fidelity` against real targets, and `compare` does not report a change in `framing`.
 - `diff` in listen mode: `fidelity` does not score the first datagram over UDP.
 - The write-to-read check (N3) classifies a recorded response without the pending request.
-- `emit nom --capture`: a sensitive field measured only by an `after_field` or `whole_message` size rule is zeroed at the reference width, so a longer value may be written in part to `tests/messages.txt`. Check that file before sharing the crate.
 
 ## [0.3.0] - 2026-11-30
 

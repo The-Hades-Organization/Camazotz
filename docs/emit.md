@@ -11,7 +11,7 @@ specification can express; the rest becomes comments or documentation, and stder
 
 - `--name` is a Kaitai id (`emit kaitai`, default: the protocol name) or a crate name (`emit nom`, default
   `<protocol>-parser`). An invalid name exits `2`; a specification without message types exits `1`.
-- `emit nom --capture` stores recorded messages as tests of the generated crate; sensitive fields are zeroed.
+- `emit nom --capture` stores recorded messages as tests of the generated crate; sensitive fields are zeroed. A message is left out when the extent of one of its sensitive fields is not known.
   Without it the crate keeps only tests it can build from the specification.
 - `emit fuzz --direction` picks `client_to_device` (default) or `device_to_client`. `--max-depth` (1 to 64, default
   16) bounds nested blocks.
