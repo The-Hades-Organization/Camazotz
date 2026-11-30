@@ -743,4 +743,66 @@ mod tests {
         assert_eq!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[1, 2, 3], b"abc")));
         assert_ne!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[7], b"abd")));
     }
+
+    /// Pedidos `a0` e `a1` respondidos pelo mesmo tipo `a2`, com o eco por `/30/*/02`.
+    fn shared_plan() -> TlvPlan {
+        let get = message("get", MessageRole::Request, None);
+        let set = message("set", MessageRole::Request, None);
+        let response = message("resp", MessageRole::Response, Some("get"));
+        let asked = |id: &str, operation: &str| {
+            structure(
+                id,
+                vec![
+                    node("/30", true, None),
+                    node(&format!("/30/{operation}"), true, None),
+                    node(&format!("/30/{operation}/02"), false, None),
+                ],
+            )
+        };
+        let answered = structure(
+            "resp",
+            vec![
+                node("/30", true, None),
+                node("/30/a2", true, None),
+                node(
+                    "/30/a2/02",
+                    false,
+                    Some(NodeClass::Echo {
+                        request_path: Some("/30/*/02".to_owned()),
+                        request_field: None,
+                    }),
+                ),
+            ],
+        );
+        let (asked_get, asked_set) = (asked("get", "a0"), asked("set", "a1"));
+        TlvPlan::build(&answered, &response, &[], &[(&get, &asked_get), (&set, &asked_set)]).unwrap()
+    }
+
+    fn operation(tag: u8, id: u8) -> Vec<u8> {
+        vec![0x01, 0x30, 0x05, tag, 0x03, 0x02, 0x01, id]
+    }
+
+    #[test]
+    fn given_a_shared_response_when_applying_then_the_id_of_either_request_type_is_copied() {
+        for tag in [0xa0, 0xa1] {
+            let patched = shared_plan()
+                .apply(&operation(0xa2, 7), Some(&operation(tag, 9)), 0)
+                .unwrap();
+            assert_eq!(patched.bytes, operation(0xa2, 9));
+        }
+    }
+
+    #[test]
+    fn given_a_recorded_pair_when_checking_the_echo_then_only_the_matching_id_is_accepted() {
+        let plan = shared_plan();
+        assert_eq!(
+            plan.echoes_request(&operation(0xa1, 7), &operation(0xa2, 7)),
+            Some(true)
+        );
+        assert_eq!(
+            plan.echoes_request(&operation(0xa1, 8), &operation(0xa2, 7)),
+            Some(false)
+        );
+        assert_eq!(plan.echoes_request(&operation(0xa1, 7), &[0x01, 0x30, 0x7f]), None);
+    }
 }

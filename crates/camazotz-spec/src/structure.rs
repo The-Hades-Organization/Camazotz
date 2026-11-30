@@ -506,4 +506,19 @@ mod tests {
             Some(128)
         );
     }
+
+    #[test]
+    fn given_a_wildcard_step_when_matching_then_any_tag_at_that_level_is_accepted() {
+        assert!(path_matches("/30/*/02", "/30/a0/02"));
+        assert!(path_matches("/30/*/02", "/30/a5/02"));
+        assert!(path_matches("/30/a0/02", "/30/a0/02"));
+    }
+
+    #[test]
+    fn given_a_different_depth_or_tag_when_matching_then_the_path_is_refused() {
+        assert!(!path_matches("/30/*/02", "/30/02"));
+        assert!(!path_matches("/30/*", "/30/a0/02"));
+        assert!(!path_matches("/30/*/02", "/30/a0/04"));
+        assert!(!path_matches("/30/a0/02", "/30/a1/02"));
+    }
 }

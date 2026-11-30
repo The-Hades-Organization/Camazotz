@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Request types that share the outer TLV tag, answered by responses that also share the depth-2 tag: `infer` now writes one response type linked to every request type by the id echoed inside the blocks (it used to emit an `opcode` on the byte every message starts with and link responses to the wrong requests), and the simulator answers with the response of the recorded pair, rewriting the id and the lengths. `request_path` accepts `*` for a middle step and `tlv_keys` accepts a shared response type. New corpus protocol `tlvshared`.
 - `compare` reads the second-level TLV key (`tlv_keys`) as part of a request type's identity: a changed tag or value makes the type stop matching, so it is reported as removed and added and `--fail-on-change breaking` exits non-zero.
 - `infer --label` together with decryption (`--tls-keylog`, `--decrypt-plugin` or a manifest channel with either) is refused with a usage error (exit 2): the label filter ran before the decryptor and lost the handshake and the record sequence. Run `infer` without `--label` on decrypted traffic.
 - The simulator matches a request type keyed by a second-level TLV node only when its outer constants match too, not on the key alone.
