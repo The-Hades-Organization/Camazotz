@@ -16,6 +16,7 @@ fn field(name: &str, semantics: SemanticClass, rule: Option<FieldRule>) -> Field
         evidence: vec![0, 1],
         rule,
         delimiter: None,
+        width_from: None,
     }
 }
 

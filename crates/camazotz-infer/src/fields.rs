@@ -17,7 +17,7 @@
 //! Limite conhecido: uma região variável só é vista onde alguma mensagem tem lacuna, então os bytes dela que
 //! existem em todas as mensagens (a parte comum a todas) ficam como campos de tamanho fixo.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use camazotz_capture::Direction;
@@ -26,6 +26,7 @@ use camazotz_spec::{Confidence, Field, MessageType, Segmentation, SemanticClass}
 
 use crate::align::{self, Alignment};
 use crate::analyze::FlowAnalysis;
+use crate::detect_size::{self, PREFIX_WIDTH, PrefixedText};
 use crate::fields_text::{self, PieceRole, TextLayout};
 use crate::flow::Flow;
 use crate::framing::{Endianness, Framing, LengthEncoding, confidence_from_count};
@@ -110,6 +111,8 @@ pub struct InferredField {
     pub messages: Vec<usize>,
     /// Byte que termina o campo quando ele é de largura variável por token (texto); vai para `Field::delimiter`.
     pub delimiter: Option<u8>,
+    /// Índice, nesta lista, do campo de comprimento que dá a largura deste; vai para `Field::width_from`.
+    pub width_from: Option<usize>,
 }
 
 /// Onde um campo de texto fica em relação ao cabeçalho, para casar campos de tipos de layout diferente.
@@ -188,6 +191,7 @@ impl TypeFields {
                 evidence: field.messages.clone(),
                 rule: None,
                 delimiter: field.delimiter,
+                width_from: field.width_from,
             })
             .collect()
     }
@@ -616,6 +620,7 @@ fn infer_text_type(kind: &InferredType, layout: TextLayout, message_count: usize
                 evidence,
                 messages: evidence_messages.clone(),
                 delimiter: piece.delimiter,
+                width_from: None,
             }
         })
         .collect();
@@ -643,12 +648,142 @@ fn infer_type(
     {
         return infer_text_type(kind, layout, bytes.len());
     }
-    let sizes_differ = bytes.iter().any(|message| message.len() != bytes[0].len());
-    let prefix = known_fields(kind, framing, usize::MAX)
+    let known = known_fields(kind, framing, usize::MAX);
+    let length_field = framing_field(framing);
+    let header_end = known.iter().map(|field| field.range.end).max().unwrap_or(0);
+    match detect_size::find_prefixed_text(bytes, header_end) {
+        Some(found) => split_prefixed(kind, bytes, known, length_field, segmenter, &found),
+        None => infer_binary(kind, bytes, known, length_field, segmenter),
+    }
+}
+
+/// Divide as mensagens em cabeçalho, comprimento, texto (de largura dada pelo comprimento) e cauda, cada parte fixa
+/// analisada à parte. Só entram as mensagens que comportam a leitura.
+fn split_prefixed(
+    kind: &InferredType,
+    bytes: &[&[u8]],
+    known: Vec<KnownField>,
+    length_field: Range<usize>,
+    segmenter: Segmenter,
+    found: &PrefixedText,
+) -> TypeFields {
+    let text_start = found.offset + PREFIX_WIDTH;
+    let members: Vec<usize> = found.fitting.iter().map(|(index, _)| kind.messages[*index]).collect();
+    let part_of = InferredType {
+        messages: members.clone(),
+        ..kind.clone()
+    };
+    let heads: Vec<&[u8]> = found
+        .fitting
         .iter()
-        .map(|field| field.range.end)
-        .max()
-        .unwrap_or(0);
+        .map(|(index, _)| &bytes[*index][..found.offset])
+        .collect();
+    let tails: Vec<&[u8]> = found
+        .fitting
+        .iter()
+        .map(|(index, length)| &bytes[*index][text_start + length..])
+        .collect();
+    let mut result = infer_binary(&part_of, &heads, known, length_field.clone(), segmenter);
+    // A posição do registro de fronteiras só vale para o alinhamento da mensagem inteira.
+    result.segmentation = None;
+    result.aligned = true;
+
+    let shortest = found.fitting.iter().map(|(_, length)| *length).min().unwrap_or(1);
+    let confidence = BOUNDARY_STRENGTH * confidence_from_count(members.len());
+    let evidence_messages: Vec<usize> = members.iter().copied().take(MAX_EVIDENCE_MESSAGES).collect();
+    let note = format!(
+        "{} of {} message(s) have a {PREFIX_WIDTH}-byte length followed by that many printable bytes",
+        members.len(),
+        bytes.len()
+    );
+    let size_index = result.fields.len();
+    let size = InferredField {
+        offset: found.offset,
+        width: PREFIX_WIDTH,
+        endianness: Endianness::Big,
+        length: FieldLength::Fixed,
+        confidence,
+        evidence: vec![note.clone()],
+        messages: evidence_messages.clone(),
+        delimiter: None,
+        width_from: None,
+    };
+    let text = InferredField {
+        offset: text_start,
+        width: shortest,
+        length: FieldLength::Variable { delimited_by: None },
+        width_from: Some(size_index),
+        ..size.clone()
+    };
+    result.fields.extend([size, text]);
+    for starts in &mut result.starts {
+        starts.extend([found.offset, text_start]);
+    }
+
+    if tails.iter().any(|tail| !tail.is_empty()) {
+        let analysed = tail_members(kind, bytes, found, &tails);
+        let tail_kind = InferredType {
+            messages: analysed.iter().map(|position| members[*position]).collect(),
+            ..kind.clone()
+        };
+        let tail_bytes: Vec<&[u8]> = analysed.iter().map(|position| tails[*position]).collect();
+        let tail = infer_binary(&tail_kind, &tail_bytes, Vec::new(), 0..0, segmenter);
+        let tail_width = tail.fields.len();
+        result.fields.extend(tail.fields.into_iter().map(|mut field| {
+            field.offset += text_start + shortest;
+            field
+        }));
+        let mut tail_starts = analysed.iter().copied().zip(tail.starts).peekable();
+        for (position, (starts, (index, length))) in result.starts.iter_mut().zip(&found.fitting).enumerate() {
+            match tail_starts.next_if(|(analysed, _)| *analysed == position) {
+                Some((_, own)) => starts.extend(own.into_iter().map(|start| text_start + length + start)),
+                // Fora da análise da cauda: o início no fim da mensagem tira a mensagem das amostras desses campos.
+                None => starts.extend(std::iter::repeat_n(bytes[*index].len(), tail_width)),
+            }
+        }
+    }
+    result
+}
+
+/// Mínimo de mensagens para analisar a cauda só numa variante do tipo.
+const MIN_TAIL_VARIANT: usize = 4;
+
+/// Posições (em `found.fitting`) das mensagens que entram na análise da cauda. Quando o opcode é mascarado, o tipo
+/// junta variantes: as que têm um campo binário depois do texto (cauda que começa com byte não imprimível) e se
+/// distinguem pelos bytes inteiros do opcode são analisadas sozinhas, senão o campo sairia picado pelas outras. Sem
+/// essa separação, entram todas.
+fn tail_members(kind: &InferredType, bytes: &[&[u8]], found: &PrefixedText, tails: &[&[u8]]) -> Vec<usize> {
+    let all: Vec<usize> = (0..tails.len()).collect();
+    let Some(opcode) = kind.opcode.filter(|opcode| opcode.field.mask.is_some()) else {
+        return all;
+    };
+    let range = opcode.field.offset..opcode.field.offset + opcode.field.width;
+    let (binary, others): (Vec<usize>, Vec<usize>) = all.iter().copied().partition(|position| {
+        tails[*position]
+            .first()
+            .is_some_and(|byte| !detect_size::is_printable(*byte))
+    });
+    let opcode_of = |position: &usize| bytes[found.fitting[*position].0].get(range.clone());
+    let binary_opcodes: HashSet<Option<&[u8]>> = binary.iter().map(opcode_of).collect();
+    let distinct = others
+        .iter()
+        .all(|position| !binary_opcodes.contains(&opcode_of(position)));
+    if binary.len() >= MIN_TAIL_VARIANT && !others.is_empty() && distinct {
+        binary
+    } else {
+        all
+    }
+}
+
+fn infer_binary(
+    kind: &InferredType,
+    bytes: &[&[u8]],
+    mut known: Vec<KnownField>,
+    length_field: Range<usize>,
+    segmenter: Segmenter,
+) -> TypeFields {
+    let sizes_differ = bytes.iter().any(|message| message.len() != bytes[0].len());
+    let prefix = known.iter().map(|field| field.range.end).max().unwrap_or(0);
     let alignment = if sizes_differ {
         align::align_after_prefix(bytes, prefix)
     } else {
@@ -657,7 +792,7 @@ fn infer_type(
     let columns = column_stats(&alignment);
     let width = alignment.width();
     let count_confidence = confidence_from_count(bytes.len());
-    let mut known = known_fields(kind, framing, width);
+    known.retain(|field| field.range.end <= width);
     trim_high_zeros(&mut known, &columns);
     let regions = if sizes_differ {
         align::unstable_regions(&alignment, MERGE_GAP_COLUMNS)
@@ -674,12 +809,7 @@ fn infer_type(
         }
         if !region.is_empty() {
             let (shortest, longest) = present_range(&alignment, region);
-            let delimited_by = if region.end == width {
-                let field = framing_field(framing);
-                (!field.is_empty()).then_some(field)
-            } else {
-                None
-            };
+            let delimited_by = (region.end == width && !length_field.is_empty()).then(|| length_field.clone());
             let mut notes = vec![format!(
                 "length varies from {shortest} to {longest} byte(s) across the messages of the type"
             )];
@@ -726,9 +856,7 @@ fn infer_type(
                     consumed[piece.range.start]..end
                 })
                 .collect();
-            let delimited_by = (piece.range.end == width)
-                .then(|| framing_field(framing))
-                .filter(|field| !field.is_empty());
+            let delimited_by = (piece.range.end == width && !length_field.is_empty()).then(|| length_field.clone());
             let tail = piece.range.end == width;
             if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, tail, &mut tally) {
                 push_sub_fields(
@@ -756,12 +884,7 @@ fn infer_type(
         let (shortest, _) = present_range(&alignment, &piece.range);
         let (field_width, length) = match piece.kind {
             Kind::Open => {
-                let delimited_by = if piece.range.end == width {
-                    let field = framing_field(framing);
-                    (!field.is_empty()).then_some(field)
-                } else {
-                    None
-                };
+                let delimited_by = (piece.range.end == width && !length_field.is_empty()).then(|| length_field.clone());
                 (shortest.max(1), FieldLength::Variable { delimited_by })
             }
             _ => (piece.range.len(), FieldLength::Fixed),
@@ -793,6 +916,7 @@ fn infer_type(
             evidence: notes,
             messages: evidence_messages.clone(),
             delimiter: None,
+            width_from: None,
         });
     }
     if let Some(context) = &context {
@@ -807,7 +931,7 @@ fn infer_type(
             .collect();
         // Bytes depois do teto do alinhamento: só entram se o `delta` achar fronteiras neles.
         if sizes_differ && !tail_open && spans.iter().any(|span| !span.is_empty()) {
-            let delimited_by = Some(framing_field(framing)).filter(|field| !field.is_empty());
+            let delimited_by = Some(length_field.clone()).filter(|field| !field.is_empty());
             if let Some(parts) = segmentation::split_open(context, &spans, delimited_by, true, &mut tally) {
                 push_sub_fields(
                     &mut fields,
@@ -877,6 +1001,7 @@ fn push_sub_fields(
             evidence,
             messages: evidence_messages.to_vec(),
             delimiter: part.delimiter,
+            width_from: None,
         });
     }
 }

@@ -36,6 +36,7 @@ fn spec() -> Spec {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }],
     }];
     let json = |path: &str, json_type, optional, range, semantics| JsonField {

@@ -192,6 +192,7 @@ mod tests {
             evidence: vec![0],
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 

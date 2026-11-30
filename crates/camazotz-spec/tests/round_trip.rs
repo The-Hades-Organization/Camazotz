@@ -18,6 +18,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass) -> F
         evidence: vec![0, 3, 7],
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 
@@ -474,4 +475,42 @@ fn given_an_empty_action_name_when_validated_then_the_spec_is_rejected() {
     let mut spec = sample();
     spec.actions = vec![actions_for("read-request", &[""])];
     assert!(matches!(spec.validate(), Err(SpecError::Invalid(_))));
+}
+
+/// Especificação com um campo cuja largura vem do campo anterior.
+fn with_width_from(source: usize) -> Spec {
+    let mut spec = sample();
+    let fields = &mut spec.messages[0].fields;
+    let (first, last) = (fields[0].offset, fields.len() - 1);
+    assert!(last > 0 && first == 0);
+    fields[last].width_from = Some(source);
+    spec
+}
+
+#[test]
+fn given_a_width_taken_from_an_earlier_field_when_serialized_and_read_back_then_it_is_identical() {
+    let spec = with_width_from(0);
+    let json = spec.to_json().unwrap();
+    assert!(json.contains("\"width_from\": 0"));
+    assert_eq!(Spec::from_json(&json).unwrap(), spec);
+}
+
+#[test]
+fn given_a_spec_with_width_from_when_read_by_an_older_reader_then_the_field_still_loads() {
+    // O leitor antigo é o modelo de `Field` sem a chave: o serde ignora o que não conhece.
+    #[derive(serde::Deserialize)]
+    struct OldField {
+        offset: usize,
+        width: usize,
+    }
+    let spec = with_width_from(0);
+    let field = spec.messages[0].fields.last().unwrap();
+    let old: OldField = serde_json::from_str(&serde_json::to_string(field).unwrap()).unwrap();
+    assert_eq!((old.offset, old.width), (field.offset, field.width));
+}
+
+#[test]
+fn given_a_width_from_that_is_not_an_earlier_field_when_validating_then_the_spec_is_invalid() {
+    let last = sample().messages[0].fields.len() - 1;
+    assert!(matches!(with_width_from(last).validate(), Err(SpecError::Invalid(_))));
 }

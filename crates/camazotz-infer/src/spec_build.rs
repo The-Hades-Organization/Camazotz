@@ -328,9 +328,12 @@ pub fn build_spec_with_evidence(
     let (initiatives, neighbours) = initiatives(types, evidence);
     for kind in &types.types {
         let mut message = kind.to_message_type();
-        message.initiative = initiatives.get(kind.id.as_str()).cloned();
+        // Resposta ligada por valor repete o pedido, então não é iniciativa; sem a ordem de chegada ela pareceria uma, e
+        // o eco achado por esse pareamento ficaria sem pedido.
+        let linked = detections.linked.get(kind.id.as_str());
+        message.initiative = initiatives.get(kind.id.as_str()).filter(|_| linked.is_none()).cloned();
         if message.responds_to.is_none() && message.initiative.is_none() && message.role == MessageRole::Response {
-            message.responds_to = neighbours.get(kind.id.as_str()).cloned();
+            message.responds_to = linked.or_else(|| neighbours.get(kind.id.as_str())).cloned();
         }
         let analysed = fields.types.iter().find(|candidate| candidate.type_id == kind.id);
         let detected = detections.types.iter().find(|candidate| candidate.type_id == kind.id);
@@ -376,6 +379,11 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         return Ok(());
     };
     let span_end = offset + finding.width;
+    // `width_from` cita um índice; o corte muda os índices, então a referência é refeita pela posição.
+    let sized: Vec<(usize, usize)> = fields
+        .iter()
+        .filter_map(|field| Some((field.offset, fields.get(field.width_from?)?.offset)))
+        .collect();
     let mut carved: Vec<Field> = Vec::with_capacity(fields.len() + 1);
     for field in fields.drain(..) {
         let (start, end) = (field.offset, field.offset + field.width);
@@ -386,6 +394,7 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         let stale = |mut piece: Field| {
             piece.semantics = SemanticClass::Unknown;
             piece.rule = None;
+            piece.width_from = None;
             piece
         };
         if start < offset {
@@ -410,10 +419,21 @@ fn carve_checksum(fields: &mut Vec<Field>, finding: &ChecksumFinding) -> Result<
         evidence: finding.messages.clone(),
         rule: Some(FieldRule::Checksum(finding.rule)),
         delimiter: None,
+        width_from: None,
     });
     carved.sort_by_key(|field| field.offset);
     for (index, field) in carved.iter_mut().enumerate() {
         field.name = format!("field_{index:02}");
+    }
+    for (offset, source) in sized {
+        let source = carved
+            .iter()
+            .position(|field| field.offset == source && field.semantics != SemanticClass::Checksum);
+        if let Some(field) = carved.iter_mut().find(|field| field.offset == offset)
+            && field.width_from.is_some()
+        {
+            field.width_from = source;
+        }
     }
     *fields = carved;
     Ok(())
@@ -567,4 +587,48 @@ pub fn infer_spec(protocol: Protocol, flows: &[Flow]) -> Result<Spec, SpecError>
     let spec = crate::node_key::with_tlv_keys(spec, flows, &types)?;
     let spec = crate::data::with_data(spec, flows, &types, None)?;
     crate::selector::with_selectors(spec, flows, &types)
+}
+
+#[cfg(test)]
+mod tests {
+    use camazotz_spec::{ChecksumAlgorithm, ChecksumRule, Endianness};
+
+    use super::*;
+
+    fn field(offset: usize, width: usize, width_from: Option<usize>) -> Field {
+        Field {
+            name: format!("field_at_{offset}"),
+            offset,
+            width,
+            endianness: Endianness::Big,
+            semantics: SemanticClass::Unknown,
+            confidence: Confidence::new(0.5).expect("valid"),
+            evidence: Vec::new(),
+            rule: None,
+            delimiter: None,
+            width_from,
+        }
+    }
+
+    #[test]
+    fn given_a_checksum_carved_before_a_sized_field_when_indexes_shift_then_width_from_follows_the_length() {
+        let mut fields = vec![field(0, 4, None), field(4, 2, None), field(6, 3, Some(1))];
+        let finding = ChecksumFinding {
+            rule: ChecksumRule {
+                algorithm: ChecksumAlgorithm::Sum { bits: 8 },
+                start: 0,
+                position: ChecksumPosition::Fixed,
+                endianness: Endianness::Big,
+            },
+            width: 1,
+            offset: 1,
+            confidence: 0.9,
+            evidence: Vec::new(),
+            messages: Vec::new(),
+        };
+        carve_checksum(&mut fields, &finding).expect("carves");
+        let sized = fields.iter().find(|field| field.offset == 6).expect("the sized field");
+        let source = sized.width_from.expect("still sized");
+        assert_eq!((fields[source].offset, fields[source].width), (4, 2));
+    }
 }

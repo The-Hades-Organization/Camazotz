@@ -61,7 +61,7 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
             .min()
             .unwrap_or(0);
         for (index, field) in message_type.fields.iter().enumerate().take(MAX_START_FIELD) {
-            if field.offset >= shortest || field.delimiter.is_some() {
+            if field.offset >= shortest || field.is_variable() {
                 continue;
             }
             let regions: Vec<(usize, &[u8])> = kind
@@ -225,6 +225,7 @@ fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
         evidence: item.fitted.members.iter().copied().step_by(step).collect(),
         rule: None,
         delimiter: None,
+        width_from: None,
     });
 }
 
@@ -399,6 +400,7 @@ fn unknown_field(index: usize, offset: usize, width: usize, evidence: &[usize]) 
         evidence: evidence.to_vec(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

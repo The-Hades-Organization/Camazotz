@@ -25,7 +25,9 @@ fn read_uint(bytes: &[u8], offset: usize, width: usize, endianness: Endianness) 
 
 /// Campos constantes de largura fixa: (início, fim, valor).
 fn constants(message: &MessageType) -> impl Iterator<Item = (usize, usize, &[u8])> {
-    message.fields.iter().filter_map(|field| match &field.semantics {
+    // Depois de um campo medido por outro as posições mudam de mensagem para mensagem.
+    let placed = message.fields.iter().take_while(|field| field.width_from.is_none());
+    placed.filter_map(|field| match &field.semantics {
         SemanticClass::Constant { value } if field.delimiter.is_none() => {
             Some((field.offset, field.offset + value.len(), value.as_slice()))
         }

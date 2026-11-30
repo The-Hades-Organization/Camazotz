@@ -274,7 +274,7 @@ fn display(message: &MessageType, field: &Field) -> Display {
         SemanticClass::Enumeration { .. } => numeric(false),
         SemanticClass::Checksum | SemanticClass::SessionId => numeric(true),
         SemanticClass::Echo | SemanticClass::Unknown => {
-            if is_textual(message) || field.delimiter.is_some() {
+            if is_textual(message) || field.is_variable() {
                 Display::Text
             } else {
                 numeric(true)

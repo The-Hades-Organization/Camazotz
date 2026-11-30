@@ -350,6 +350,7 @@ pub(crate) mod tests_support {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 

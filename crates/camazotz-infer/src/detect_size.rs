@@ -115,8 +115,113 @@ fn constant_delta(values: &[u64], lengths: &[usize], scale: u64, max_delta: i64)
     found
 }
 
+/// Última posição, em bytes desde o início da mensagem, onde se procura o comprimento de um texto.
+const MAX_PREFIX_OFFSET: usize = 16;
+/// Mensagens em que o texto tem de caber, no mínimo, e parcela delas.
+const MIN_PREFIXED_MESSAGES: usize = 8;
+const MIN_PREFIXED_SHARE: f64 = 0.8;
+/// Só comprimento de 2 bytes: com 1 byte, rótulos encadeados e blocos TLV casam por acaso e a spec fica pior.
+pub(crate) const PREFIX_WIDTH: usize = 2;
+
+/// Um campo de comprimento seguido do texto que ele mede.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PrefixedText {
+    /// Posição do campo de comprimento (big-endian, [`PREFIX_WIDTH`] bytes); o texto começa logo depois.
+    pub offset: usize,
+    /// Posição na lista e comprimento do texto das mensagens que comportam a leitura.
+    pub fitting: Vec<(usize, usize)>,
+}
+
+pub(crate) fn is_printable(byte: u8) -> bool {
+    (0x20..=0x7e).contains(&byte)
+}
+
+/// O texto imprimível que o comprimento de `width` bytes em `offset` mede, se couber na mensagem.
+fn text_length(message: &[u8], offset: usize, width: usize) -> Option<usize> {
+    let length = message
+        .get(offset..offset + width)?
+        .iter()
+        .fold(0, |value, byte| (value << 8) | usize::from(*byte));
+    let start = offset + width;
+    let text = message.get(start..start.checked_add(length)?)?;
+    (length > 0 && text.iter().all(|byte| is_printable(*byte))).then_some(length)
+}
+
+/// Procura, a partir de `first`, o primeiro comprimento seguido de um texto imprimível que ele mede. Para não tomar
+/// por comprimento um byte qualquer no meio de um texto, o texto tem de acabar de fato ali (fim da mensagem ou byte
+/// não imprimível) em ao menos metade das mensagens, e o comprimento tem de variar. Se depois dele vem outro texto
+/// prefixado na maioria delas, é uma cadeia de rótulos, que um campo só não descreve.
+pub(crate) fn find_prefixed_text(messages: &[&[u8]], first: usize) -> Option<PrefixedText> {
+    (first..=MAX_PREFIX_OFFSET).find_map(|offset| prefixed_at(messages, offset))
+}
+
+fn prefixed_at(messages: &[&[u8]], offset: usize) -> Option<PrefixedText> {
+    let fitting: Vec<(usize, usize)> = messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| Some((index, text_length(message, offset, PREFIX_WIDTH)?)))
+        .collect();
+    if fitting.len() < MIN_PREFIXED_MESSAGES
+        || (fitting.len() as f64) < messages.len() as f64 * MIN_PREFIXED_SHARE
+        || fitting.iter().all(|(_, length)| *length == fitting[0].1)
+    {
+        return None;
+    }
+    let after = |(index, length): &(usize, usize)| (messages[*index], offset + PREFIX_WIDTH + length);
+    let ended = fitting
+        .iter()
+        .map(after)
+        .filter(|(message, end)| message.get(*end).is_none_or(|byte| !is_printable(*byte)))
+        .count();
+    let chained = fitting
+        .iter()
+        .map(after)
+        .filter(|(message, end)| text_length(message, *end, 1).is_some())
+        .count();
+    (ended * 2 >= fitting.len() && chained * 2 < fitting.len()).then_some(PrefixedText { offset, fitting })
+}
+
 #[cfg(test)]
 mod tests {
+    fn published(topic: &str, tail: &[u8]) -> Vec<u8> {
+        let mut message = vec![0x32, 0x00];
+        message.extend((topic.len() as u16).to_be_bytes());
+        message.extend(topic.as_bytes());
+        message.extend(tail);
+        message
+    }
+
+    fn find(messages: &[Vec<u8>]) -> Option<super::PrefixedText> {
+        let slices: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
+        super::find_prefixed_text(&slices, 2)
+    }
+
+    #[test]
+    fn a_length_followed_by_its_text_is_found() {
+        let messages: Vec<Vec<u8>> = (1..=10).map(|n| published(&"t".repeat(n), &[0x00, n as u8])).collect();
+        let found = find(&messages).expect("prefixed text");
+        assert_eq!((found.offset, found.fitting.len()), (2, 10));
+        assert_eq!(found.fitting[2], (2, 3));
+    }
+
+    #[test]
+    fn a_chain_of_labels_is_not_a_prefixed_text() {
+        let messages: Vec<Vec<u8>> = (1..=10).map(|n| published(&"t".repeat(n), b"\x03com\x00")).collect();
+        assert_eq!(find(&messages), None);
+    }
+
+    #[test]
+    fn a_length_that_never_varies_is_not_a_prefix() {
+        let messages: Vec<Vec<u8>> = (0..10).map(|n| published("same", &[0x00, n])).collect();
+        assert_eq!(find(&messages), None);
+    }
+
+    #[test]
+    fn too_few_messages_are_not_evidence() {
+        let messages: Vec<Vec<u8>> = (1..=7).map(|n| published(&"t".repeat(n), &[0x00])).collect();
+        assert_eq!(find(&messages), None);
+    }
+
     use camazotz_spec::Endianness;
 
     use super::*;

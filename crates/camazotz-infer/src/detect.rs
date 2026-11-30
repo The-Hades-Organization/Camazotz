@@ -24,6 +24,8 @@
 //! As classes que perdem ficam em [`FieldDetection::alternatives`], com a confiança, para o relatório. Nenhum
 //! detector aceito: classe `Unknown`.
 
+use std::collections::BTreeMap;
+
 use camazotz_capture::SessionId;
 pub(crate) use camazotz_spec::{CounterRule, FieldRule as DetectedRule, SizeRule, SizeSpan};
 use camazotz_spec::{Endianness, SemanticClass};
@@ -41,7 +43,8 @@ use crate::detect_variants;
 use crate::detect_volatile;
 use crate::fields::{FieldAnalysis, FieldLength, InferredField, TypeFields};
 use crate::flow::Flow;
-use crate::message_types::TypeAnalysis;
+use crate::message_types::{Pairing, TypeAnalysis};
+use crate::pair_by_value::pair_by_value;
 
 /// Quantas mensagens citar como evidência de uma classe.
 pub(crate) const MAX_EVIDENCE_MESSAGES: usize = 8;
@@ -86,7 +89,7 @@ pub(crate) struct FieldSamples<'a> {
     /// O campo é de um tipo para o dispositivo; `None` quando o sentido do tipo não se sabe.
     pub to_device: Option<bool>,
     /// Pedido pareado de cada resposta (índices de mensagem), para saber quem atribuiu o valor.
-    pub request_of: Option<&'a std::collections::BTreeMap<usize, usize>>,
+    pub request_of: Option<&'a BTreeMap<usize, usize>>,
     /// Campos do pedido pareado, para o detector de eco; vazio em tipos que não são resposta.
     pub request_fields: Vec<RequestField<'a>>,
 }
@@ -210,6 +213,8 @@ pub struct TypeDetections {
 pub struct DetectionAnalysis {
     /// Na mesma ordem de `FieldAnalysis::types`.
     pub types: Vec<TypeDetections>,
+    /// Respostas sem pedido pareado na etapa de tipos, ligadas pelo valor repetido: tipo da resposta → do pedido.
+    pub linked: BTreeMap<String, String>,
 }
 
 /// Escolhe a classe de um campo entre os candidatos dos detectores.
@@ -286,13 +291,13 @@ pub(crate) fn detect_one(samples: &FieldSamples<'_>) -> FieldDetection {
 }
 
 /// Bytes de uma mensagem do tipo, por índice de mensagem.
-fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, message: usize) -> &'a [u8] {
+pub(crate) fn message_bytes<'a>(flows: &'a [Flow], types: &TypeAnalysis, message: usize) -> &'a [u8] {
     let reference = &types.messages[message];
     &flows[reference.flow].data[reference.range.clone()]
 }
 
 /// Os bytes do campo `index` na mensagem `message` do tipo; `None` se o campo não cabe nela.
-fn field_slice<'a>(
+pub(crate) fn field_slice<'a>(
     flows: &'a [Flow],
     types: &TypeAnalysis,
     kind: &TypeFields,
@@ -310,26 +315,21 @@ fn field_slice<'a>(
     (start < end && end <= bytes.len()).then(|| &bytes[start..end])
 }
 
-/// Os campos do pedido a que o tipo de resposta `kind` responde, com o valor de cada um no pedido pareado de cada
+/// Os campos do pedido a que o tipo de resposta responde (`pairing`), com o valor de cada um no pedido pareado de cada
 /// amostra. Vazio se o tipo não responde a nenhum pedido.
 fn request_fields_of<'a>(
     flows: &'a [Flow],
     types: &TypeAnalysis,
     fields: &FieldAnalysis,
-    kind: &TypeFields,
+    pairing: Option<&Pairing>,
     samples: &[Sample<'_>],
 ) -> Vec<RequestField<'a>> {
-    let Some(pairing) = types
-        .types
-        .iter()
-        .find(|candidate| candidate.id == kind.type_id)
-        .and_then(|candidate| candidate.responds_to.as_ref())
-    else {
+    let Some(pairing) = pairing else {
         return Vec::new();
     };
     // Cada resposta com o pedido pareado e o tipo dele: com vários tipos de pedido o campo `index` é o de cada
     // pedido no seu próprio tipo, e só os campos que existem em todos eles podem ser eco.
-    let mut request_of: std::collections::BTreeMap<usize, (usize, &TypeFields)> = Default::default();
+    let mut request_of: BTreeMap<usize, (usize, &TypeFields)> = Default::default();
     let mut field_count = usize::MAX;
     for (request_type, pairs) in pairing.links() {
         let Some(request_kind) = fields.types.iter().find(|candidate| candidate.type_id == request_type) else {
@@ -410,11 +410,20 @@ fn samples_of<'a>(
 /// `flows` são os mesmos fluxos que alimentaram `infer_types` e `infer_fields`.
 pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysis) -> DetectionAnalysis {
     let mut result = DetectionAnalysis::default();
-    // Pedido pareado de cada resposta, em índices de mensagem.
-    let request_of: std::collections::BTreeMap<usize, usize> = types
+    let by_value = pair_by_value(flows, types, fields);
+    result.linked = by_value
+        .iter()
+        .map(|(response, pairing)| (response.clone(), pairing.request_type.clone()))
+        .collect();
+    let mut pairings: BTreeMap<&str, &Pairing> = types
         .types
         .iter()
-        .filter_map(|kind| kind.responds_to.as_ref())
+        .filter_map(|kind| Some((kind.id.as_str(), kind.responds_to.as_ref()?)))
+        .collect();
+    pairings.extend(by_value.iter().map(|(response, pairing)| (response.as_str(), pairing)));
+    // Pedido pareado de cada resposta, em índices de mensagem.
+    let request_of: BTreeMap<usize, usize> = pairings
+        .values()
         .flat_map(|pairing| {
             pairing
                 .links()
@@ -422,7 +431,7 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
         })
         .collect();
     // Valores de cada posição por sentido, para a sequência da família.
-    let mut families: std::collections::BTreeMap<(bool, usize, usize, bool), Vec<FamilyValue>> = Default::default();
+    let mut families: BTreeMap<(bool, usize, usize, bool), Vec<FamilyValue>> = Default::default();
     let mut per_type: Vec<Vec<Vec<Sample<'_>>>> = Vec::new();
     for kind in &fields.types {
         let direction_key = types
@@ -498,7 +507,13 @@ pub fn detect_fields(flows: &[Flow], types: &TypeAnalysis, fields: &FieldAnalysi
                 width: field.width,
                 endianness: field.endianness,
                 variable: matches!(field.length, FieldLength::Variable { .. }),
-                request_fields: request_fields_of(flows, types, fields, kind, &samples),
+                request_fields: request_fields_of(
+                    flows,
+                    types,
+                    fields,
+                    pairings.get(kind.type_id.as_str()).copied(),
+                    &samples,
+                ),
                 samples,
                 family,
             };

@@ -51,6 +51,7 @@ fn spec() -> Spec {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }],
     }];
     spec.structures = vec![Structure {

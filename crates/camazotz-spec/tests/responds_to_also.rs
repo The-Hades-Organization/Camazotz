@@ -16,6 +16,7 @@ fn field(name: &str, offset: usize) -> Field {
         evidence: vec![],
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 
