@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
-    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, ResponseFidelity,
-    SemanticClass, SessionOrigin, Spec, StreamFraming,
+    Direction, FallbackReason, FidelityLevel, FieldRule, InitiativeBasis, MessageRole, MessageType, NodeClass,
+    ResponseFidelity, SemanticClass, SessionOrigin, Spec, StreamFraming, StructureShape,
 };
 
 use crate::checksum;
@@ -344,13 +344,16 @@ impl Plan {
                     .iter()
                     .find(|structure| structure.message == message.id)
                     .and_then(|structure| {
-                        let parent = request.and_then(|parent| {
-                            spec.structures
-                                .iter()
-                                .find(|candidate| candidate.message == parent.id)
-                                .map(|found| (parent, found))
-                        });
-                        TlvPlan::build(structure, message, samples, parent)
+                        // O eco de nó vale para vários pedidos: o caminho acha a folha em cada um.
+                        let parents: Option<Vec<_>> = message
+                            .request_ids()
+                            .map(|target| {
+                                let parent = spec.messages.iter().find(|candidate| candidate.id == target)?;
+                                let found = spec.structures.iter().find(|candidate| candidate.message == target)?;
+                                Some((parent, found))
+                            })
+                            .collect();
+                        TlvPlan::build(structure, message, samples, &parents.unwrap_or_default())
                     });
                 let request_key = spec
                     .structures
@@ -379,7 +382,7 @@ impl Plan {
 
         let states = recorded_states(&spec, &classified);
         let selectors = SelectorPlans::build(&spec);
-        let (mut exchanges, initiated) = pair_up(&spec, recording, &classified, &states);
+        let (mut exchanges, initiated) = pair_up(&spec, &types, recording, &classified, &states);
         for exchange in &mut exchanges {
             let ty = &spec.messages[exchange.request_type];
             exchange.selector = selectors.values(exchange.request_type, ty, &exchange.request);
@@ -1018,7 +1021,40 @@ impl Plan {
     /// O tipo de pedido tem campo que alguma resposta ecoa (id do pedido): só nele um pedido idêntico em seguida é
     /// retransmissão.
     pub(crate) fn request_has_echo(&self, request_id: &str) -> bool {
-        !self.echoed_request_fields(request_id).is_empty()
+        !self.echoed_request_fields(request_id).is_empty() || self.echoes_request_node(request_id)
+    }
+
+    /// A resposta gravada do tipo devolve, em um bloco TLV, o id que `request` mandou.
+    pub(crate) fn echoes_request_block(&self, response_kind: usize, request: &[u8], response: &[u8]) -> bool {
+        self.types[response_kind]
+            .tlv
+            .as_ref()
+            .is_some_and(|plan| plan.echoes_request(request, response) == Some(true))
+    }
+
+    /// Alguma resposta ao pedido copia um nó da estrutura dele.
+    fn echoes_request_node(&self, request_id: &str) -> bool {
+        self.spec
+            .structures
+            .iter()
+            .filter(|structure| {
+                self.spec
+                    .messages
+                    .iter()
+                    .any(|message| message.id == structure.message && message.answers(request_id))
+            })
+            .any(|structure| match &structure.shape {
+                StructureShape::Tlv { nodes, .. } => nodes.iter().any(|node| {
+                    matches!(
+                        node.class,
+                        Some(NodeClass::Echo {
+                            request_path: Some(_),
+                            ..
+                        })
+                    )
+                }),
+                StructureShape::Records { .. } => false,
+            })
     }
 
     /// O pedido é de um tipo de texto: sem opcode, sem estrutura TLV, e o pedido e os gravados do tipo só têm bytes
@@ -1759,6 +1795,7 @@ fn correlation(
 /// nunca é tomado como resposta.
 fn pair_up(
     spec: &Spec,
+    types: &[TypePlan],
     recording: &Recording,
     classified: &[Option<usize>],
     states: &[Option<String>],
@@ -1802,6 +1839,13 @@ fn pair_up(
                                 &messages[request_index].bytes,
                                 link.request_field,
                             ) == Some(echoed)
+                    })
+                });
+                // O mesmo para o id que volta num bloco TLV.
+                let correlated = correlated.or_else(|| {
+                    let plan = types[kind].tlv.as_ref()?;
+                    pending.iter().position(|entry| {
+                        matches(entry) && plan.echoes_request(&messages[entry.0].bytes, &message.bytes) == Some(true)
                     })
                 });
                 // Sem id correspondente (resposta truncada, id desconhecido) vale o pareamento por ordem.

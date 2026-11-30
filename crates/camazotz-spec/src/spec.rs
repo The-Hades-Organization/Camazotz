@@ -60,7 +60,7 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selectors: Vec<TypeSelectors>,
     /// Chave de tipo por nó TLV de segundo nível, nos tipos de pedido que dividem a tag externa e não têm assinatura
-    /// própria; ausente quando nenhum tipo precisa dela.
+    /// própria, e na resposta comum a vários deles; ausente quando nenhum tipo precisa dela.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tlv_keys: Vec<crate::tlv_key::TlvTypeKey>,
     /// Enquadramento por sentido quando os tipos sozinhos não dizem onde cada mensagem termina (bloco de cabeçalhos

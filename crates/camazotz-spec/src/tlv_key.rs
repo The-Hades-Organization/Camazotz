@@ -85,8 +85,11 @@ pub(crate) fn validate(
         let Some(message) = messages.iter().find(|candidate| candidate.id == id) else {
             return Err(invalid(format!("tlv key names unknown message type `{id}`")));
         };
-        if message.role != MessageRole::Request {
-            return Err(invalid(format!("tlv key on `{id}`, which is not a request")));
+        // Resposta só tem chave quando é comum a vários tipos de pedido: a tag externa não a distingue de nada.
+        if message.role != MessageRole::Request && message.responds_to_also.is_empty() {
+            return Err(invalid(format!(
+                "tlv key on `{id}`, which is neither a request nor a response shared by several request types"
+            )));
         }
         if seen.contains(&id) {
             return Err(invalid(format!("`{id}` has more than one tlv key")));

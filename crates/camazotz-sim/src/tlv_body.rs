@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use camazotz_spec::{
     Endianness, LengthForm, MessageType, NodeClass, Structure, StructureNode, StructureShape, TagForm, normalized_path,
+    path_matches,
 };
 
 use crate::dynamic::RuleError;
@@ -31,7 +32,7 @@ enum Dynamic {
     Counter { start: u64 },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Shape {
     tag: TagForm,
     length: LengthForm,
@@ -99,12 +100,13 @@ fn hex(bytes: &[u8]) -> String {
 
 impl TlvPlan {
     /// Monta o plano; `None` quando a estrutura não tem folha a regenerar. `samples` são as mensagens gravadas do tipo
-    /// (a primeira dá o ponto de partida dos contadores); `request` é o tipo pedido e a estrutura dele.
+    /// (a primeira dá o ponto de partida dos contadores); `requests` são os tipos de pedido que o tipo responde, cada um
+    /// com a estrutura dele.
     pub(crate) fn build(
         structure: &Structure,
         message: &MessageType,
         samples: &[&[u8]],
-        request: Option<(&MessageType, &Structure)>,
+        requests: &[(&MessageType, &Structure)],
     ) -> Option<Self> {
         let (shape, nodes) = tlv_of(structure)?;
         let offset = message.fields.get(structure.field)?.offset;
@@ -122,11 +124,11 @@ impl TlvPlan {
                 Some(NodeClass::Echo {
                     request_path: Some(path),
                     ..
-                }) if request.is_some() => Some(Dynamic::EchoNode(normalized_path(path))),
+                }) if !requests.is_empty() => Some(Dynamic::EchoNode(normalized_path(path))),
                 Some(NodeClass::Echo {
                     request_field: Some(index),
                     ..
-                }) if request.is_some() => Some(Dynamic::EchoField(*index)),
+                }) if requests.len() == 1 => Some(Dynamic::EchoField(*index)),
                 Some(NodeClass::Counter) => first
                     .as_ref()
                     .and_then(|found| found.get(&normalized_path(&node.path)))
@@ -141,15 +143,7 @@ impl TlvPlan {
         if leaves.is_empty() {
             return None;
         }
-        let request = request.and_then(|(request, request_structure)| {
-            let (shape, nodes) = tlv_of(request_structure)?;
-            Some(RequestSide {
-                message: request.clone(),
-                offset: request.fields.get(request_structure.field)?.offset,
-                shape,
-                constructed: constructed_paths(nodes),
-            })
-        });
+        let request = request_side(requests);
         Some(Self {
             offset,
             shape,
@@ -174,6 +168,26 @@ impl TlvPlan {
             boundary: recorded.len(),
             delta,
         })
+    }
+
+    /// Se `response` devolve, em toda folha de eco de nó, o valor que `request` mandou; `None` quando o tipo não ecoa
+    /// nó ou alguma das mensagens não fecha. Diz de que pedido gravado é uma resposta que chegou fora de ordem.
+    pub(crate) fn echoes_request(&self, request: &[u8], response: &[u8]) -> Option<bool> {
+        let asked = self.request_values(Some(request)).ok()?;
+        let region = response.get(self.offset..)?;
+        let mut answered = BTreeMap::new();
+        collect_first(&parse(region, self.shape, &self.constructed).ok()?, "", &mut answered);
+        let mut echoes = self.leaves.iter().filter_map(|(path, dynamic)| match dynamic {
+            Dynamic::EchoNode(pattern) => Some((path, pattern)),
+            Dynamic::EchoField(_) | Dynamic::Counter { .. } => None,
+        });
+        let (path, pattern) = echoes.next()?;
+        let same = |path: &String, pattern: &String| {
+            asked
+                .node(pattern)
+                .is_some_and(|value| answered.get(path) == Some(value))
+        };
+        Some(same(path, pattern) && echoes.all(|(path, pattern)| same(path, pattern)))
     }
 
     /// `bytes` com as folhas dinâmicas vazias (o prefixo antes da estrutura fica como está); `None` quando a região
@@ -220,6 +234,32 @@ impl TlvPlan {
                 .transpose()
         })
     }
+}
+
+/// De onde copiar um eco. Com vários tipos de pedido, todos precisam começar a estrutura no mesmo lugar e do mesmo
+/// jeito; os blocos construídos de todos valem, já que a tag que separa os tipos muda o caminho.
+fn request_side(requests: &[(&MessageType, &Structure)]) -> Option<RequestSide> {
+    let sides: Option<Vec<RequestSide>> = requests
+        .iter()
+        .map(|(message, structure)| {
+            let (shape, nodes) = tlv_of(structure)?;
+            Some(RequestSide {
+                message: (*message).clone(),
+                offset: message.fields.get(structure.field)?.offset,
+                shape,
+                constructed: constructed_paths(nodes),
+            })
+        })
+        .collect();
+    let mut sides = sides?.into_iter();
+    let mut first = sides.next()?;
+    for other in sides {
+        if other.offset != first.offset || other.shape != first.shape {
+            return None;
+        }
+        first.constructed.extend(other.constructed);
+    }
+    Some(first)
 }
 
 /// Troca de uma folha: recebe o caminho e o valor e devolve o valor novo, quando há.
@@ -332,7 +372,11 @@ impl RequestKey {
         let blocks = parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?;
         let mut out = Vec::new();
         encode(self.shape, &blocks, "", &mut out, &mut |path, _| {
-            Ok(self.echoed.contains(path).then(Vec::new))
+            Ok(self
+                .echoed
+                .iter()
+                .any(|pattern| path_matches(pattern, path))
+                .then(Vec::new))
         })
         .ok()?;
         Some(out)
@@ -345,6 +389,15 @@ struct Requested {
     fields: BTreeMap<usize, Vec<u8>>,
 }
 
+impl Requested {
+    /// O valor do pedido no caminho de um eco, que pode ter passos `*`.
+    fn node(&self, pattern: &str) -> Option<&Vec<u8>> {
+        self.nodes
+            .iter()
+            .find_map(|(path, value)| path_matches(pattern, path).then_some(value))
+    }
+}
+
 fn replacement(
     dynamic: &Dynamic,
     recorded_width: usize,
@@ -352,7 +405,7 @@ fn replacement(
     emitted: u64,
 ) -> Result<Vec<u8>, RuleError> {
     match dynamic {
-        Dynamic::EchoNode(path) => asked.nodes.get(path).cloned().ok_or(RuleError),
+        Dynamic::EchoNode(pattern) => asked.node(pattern).cloned().ok_or(RuleError),
         Dynamic::EchoField(index) => asked.fields.get(index).cloned().ok_or(RuleError),
         Dynamic::Counter { start } => {
             let value = start.wrapping_add(emitted);
@@ -591,7 +644,7 @@ mod tests {
                 node("/30/04", false, Some(NodeClass::Unknown)),
             ],
         );
-        TlvPlan::build(&answered, &response, &[], Some((&request, &asked))).unwrap()
+        TlvPlan::build(&answered, &response, &[], &[(&request, &asked)]).unwrap()
     }
 
     fn wire(id: &[u8], text: &[u8]) -> Vec<u8> {
@@ -669,7 +722,7 @@ mod tests {
             vec![node("/30", true, None), node("/30/02", false, Some(NodeClass::Counter))],
         );
         let recorded = vec![0x01, 0x30, 0x03, 0x02, 0x01, 0x05];
-        let plan = TlvPlan::build(&counted, &response, &[&recorded], None).unwrap();
+        let plan = TlvPlan::build(&counted, &response, &[&recorded], &[]).unwrap();
         let patched = plan.apply(&recorded, None, 3).unwrap();
         assert_eq!(patched.bytes, vec![0x01, 0x30, 0x03, 0x02, 0x01, 0x08]);
     }
@@ -689,5 +742,67 @@ mod tests {
         let plan = plan();
         assert_eq!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[1, 2, 3], b"abc")));
         assert_ne!(plan.masked(&wire(&[7], b"abc")), plan.masked(&wire(&[7], b"abd")));
+    }
+
+    /// Pedidos `a0` e `a1` respondidos pelo mesmo tipo `a2`, com o eco por `/30/*/02`.
+    fn shared_plan() -> TlvPlan {
+        let get = message("get", MessageRole::Request, None);
+        let set = message("set", MessageRole::Request, None);
+        let response = message("resp", MessageRole::Response, Some("get"));
+        let asked = |id: &str, operation: &str| {
+            structure(
+                id,
+                vec![
+                    node("/30", true, None),
+                    node(&format!("/30/{operation}"), true, None),
+                    node(&format!("/30/{operation}/02"), false, None),
+                ],
+            )
+        };
+        let answered = structure(
+            "resp",
+            vec![
+                node("/30", true, None),
+                node("/30/a2", true, None),
+                node(
+                    "/30/a2/02",
+                    false,
+                    Some(NodeClass::Echo {
+                        request_path: Some("/30/*/02".to_owned()),
+                        request_field: None,
+                    }),
+                ),
+            ],
+        );
+        let (asked_get, asked_set) = (asked("get", "a0"), asked("set", "a1"));
+        TlvPlan::build(&answered, &response, &[], &[(&get, &asked_get), (&set, &asked_set)]).unwrap()
+    }
+
+    fn operation(tag: u8, id: u8) -> Vec<u8> {
+        vec![0x01, 0x30, 0x05, tag, 0x03, 0x02, 0x01, id]
+    }
+
+    #[test]
+    fn given_a_shared_response_when_applying_then_the_id_of_either_request_type_is_copied() {
+        for tag in [0xa0, 0xa1] {
+            let patched = shared_plan()
+                .apply(&operation(0xa2, 7), Some(&operation(tag, 9)), 0)
+                .unwrap();
+            assert_eq!(patched.bytes, operation(0xa2, 9));
+        }
+    }
+
+    #[test]
+    fn given_a_recorded_pair_when_checking_the_echo_then_only_the_matching_id_is_accepted() {
+        let plan = shared_plan();
+        assert_eq!(
+            plan.echoes_request(&operation(0xa1, 7), &operation(0xa2, 7)),
+            Some(true)
+        );
+        assert_eq!(
+            plan.echoes_request(&operation(0xa1, 8), &operation(0xa2, 7)),
+            Some(false)
+        );
+        assert_eq!(plan.echoes_request(&operation(0xa1, 7), &[0x01, 0x30, 0x7f]), None);
     }
 }

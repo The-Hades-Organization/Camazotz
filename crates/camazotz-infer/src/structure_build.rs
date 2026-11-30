@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{
-    Confidence, Endianness, Field, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure, StructureNode,
-    StructureShape, TagForm, ValueLengthRange,
+    Confidence, Endianness, Field, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure,
+    StructureNode, StructureShape, TagForm, ValueLengthRange,
 };
 
 use crate::detect_records::Records;
@@ -112,7 +112,9 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         merge_fields(&mut message_type.fields, item);
         if candidate.validate().is_ok() {
             spec = candidate;
-            name_by_outer_tag(&mut spec, item, &kind.id);
+            name_by_outer_tag(&mut spec, item, &kind.id, &|tag| {
+                (0..types.messages.len()).all(|message| bytes(message).first() == Some(&tag))
+            });
         }
     }
     for (type_index, kind) in types.types.iter().enumerate() {
@@ -186,31 +188,78 @@ fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
     });
 }
 
-/// O eco de cada folha da resposta: caminho (no texto da especificação) da folha do pedido que ela repete.
+/// O eco de cada folha da resposta: caminho (no texto da especificação) da folha do pedido que ela repete. Uma
+/// resposta ligada a vários tipos de pedido precisa do eco em todos; quando os caminhos só diferem em passos
+/// intermediários (a tag que separa os tipos), o passo vira `*`.
 fn echoes_of(item: &Found, all: &[Found], types: &TypeAnalysis) -> BTreeMap<Path, (String, f32, Vec<usize>)> {
     let mut echoes = BTreeMap::new();
     let kind = &types.types[item.type_index];
     let Some(pairing) = &kind.responds_to else {
         return echoes;
     };
-    let Some(request) = all
-        .iter()
-        .find(|candidate| types.types[candidate.type_index].id == pairing.request_type)
-    else {
+    let find_request = |id: &str| all.iter().find(|candidate| types.types[candidate.type_index].id == id);
+    let links: Option<Vec<(&Found, BTreeMap<usize, usize>)>> = std::iter::once((&pairing.request_type, &pairing.pairs))
+        .chain(pairing.also.iter().map(|also| (&also.request_type, &also.pairs)))
+        .map(|(id, pairs)| {
+            Some((
+                find_request(id)?,
+                pairs.iter().map(|(ask, answer)| (*answer, *ask)).collect(),
+            ))
+        })
+        .collect();
+    let Some(links) = links else {
         return echoes;
     };
-    let pairs: BTreeMap<usize, usize> = pairing.pairs.iter().map(|(ask, answer)| (*answer, *ask)).collect();
     for (path, samples) in &item.fitted.leaves {
-        if let Some((request_path, confidence, evidence)) =
-            detect_tlv::find_echo(samples, &request.fitted.leaves, &pairs)
-        {
-            echoes.insert(
-                path.clone(),
-                (path_text(&request.fitted, &request_path), confidence, evidence),
-            );
+        let found: Option<Vec<(String, f32, Vec<usize>)>> = links
+            .iter()
+            .map(|(request, pairs)| {
+                let answered: Vec<_> = samples
+                    .iter()
+                    .filter(|leaf| pairs.contains_key(&leaf.message))
+                    .cloned()
+                    .collect();
+                detect_tlv::find_echo(&answered, &request.fitted.leaves, pairs).map(
+                    |(request_path, confidence, evidence)| {
+                        (path_text(&request.fitted, &request_path), confidence, evidence)
+                    },
+                )
+            })
+            .collect();
+        let Some(found) = found else {
+            continue;
+        };
+        let Some(request_path) = common_path(found.iter().map(|(path, _, _)| path.as_str())) else {
+            continue;
+        };
+        let confidence = found.iter().map(|(_, confidence, _)| *confidence).fold(1.0, f32::min);
+        if let Some((_, _, evidence)) = found.into_iter().next() {
+            echoes.insert(path.clone(), (request_path, confidence, evidence));
         }
     }
     echoes
+}
+
+/// Um caminho só para vários: os passos iguais ficam e os intermediários que diferem viram `*`. `None` quando os
+/// caminhos têm profundidades diferentes ou diferem na raiz ou na folha, que são o que identifica o campo.
+fn common_path<'a>(mut paths: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut steps: Vec<&str> = paths.next()?.split('/').collect();
+    let mut differing: BTreeSet<usize> = BTreeSet::new();
+    for path in paths {
+        let other: Vec<&str> = path.split('/').collect();
+        if other.len() != steps.len() {
+            return None;
+        }
+        differing.extend((0..steps.len()).filter(|at| other[*at] != steps[*at]));
+    }
+    // O primeiro pedaço é o vazio antes da barra e o segundo é a raiz.
+    if differing.iter().any(|at| *at < 2 || *at + 1 == steps.len()) {
+        return None;
+    }
+    for at in differing {
+        steps[at] = "*";
+    }
+    Some(steps.join("/"))
 }
 
 /// O caminho como a especificação o escreve: um passo por nível em hexadecimal minúsculo, com `[]` nos passos
@@ -362,7 +411,7 @@ fn record_fields(records: &Records, evidence: &[usize]) -> Vec<Field> {
 /// Um tipo cuja estrutura abre a mensagem e que não tem opcode, chave nem constante não tem como ser reconhecido pelo
 /// simulador: a tag externa (um byte) passa a ser o opcode, desde que nenhum outro tipo da mesma direção e papel a
 /// use (senão a tag não separa os tipos e o tipo fica como está).
-fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str) {
+fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str, opens_every_message: &dyn Fn(u8) -> bool) {
     let Some(first) = spec.messages.iter().find(|message| message.id == id) else {
         return;
     };
@@ -389,6 +438,17 @@ fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str) {
         return;
     };
     let (direction, role) = (first.direction, first.role);
+    // A única resposta de vários tipos de pedido é reconhecida pela chave TLV: se a tag abre toda mensagem da captura,
+    // nos dois sentidos, ela não vira opcode. Com outros tipos de resposta o opcode fica, pois é o que os classifica.
+    // As condições são as de `node_key::shared_response_keys`: sem a chave, tirar o opcode deixaria o tipo sem nada.
+    let keyed_by_node = role == MessageRole::Response
+        && !first.responds_to_also.is_empty()
+        && nodes
+            .iter()
+            .filter(|node| node.constructed && node.path.matches('/').count() == 2)
+            .count()
+            == 1
+        && spec.messages.iter().filter(|other| other.role == role).count() == 1;
     // Outro tipo da mesma direção e papel sem assinatura própria dividiria a tag com este: ela não os separa.
     let taken = spec.messages.iter().any(|other| {
         other.id != id
@@ -399,7 +459,7 @@ fn name_by_outer_tag(spec: &mut Spec, item: &Found, id: &str) {
                     opcode.offset == 0 && opcode.mask.is_none() && opcode.value == u64::from(tag)
                 }))
     });
-    if taken {
+    if taken || (keyed_by_node && opens_every_message(tag)) {
         return;
     }
     if let Some(message) = spec.messages.iter_mut().find(|message| message.id == id) {

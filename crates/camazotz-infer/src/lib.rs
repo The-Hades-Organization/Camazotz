@@ -89,7 +89,7 @@ pub use message_types::{
 pub use node_key::with_tlv_keys;
 pub use opcode::OpcodeField;
 pub use overrides::{OverrideError, OverrideWarning, apply_override, apply_overrides};
-pub use pairing::PairingMethod;
+pub use pairing::{NodeSteps, PairingMethod};
 pub use selector::with_selectors;
 pub use spec_build::{
     InitiativeEvidence, build_spec, build_spec_with_evidence, build_spec_with_states, infer_spec, with_json_bodies,
