@@ -249,8 +249,9 @@ impl MessageType {
         Some(field.offset..field.offset + field.width)
     }
 
-    /// Resolve os `count` primeiros campos; os demais ficam como na referência.
-    fn resolved_until(&self, message: &[u8], count: usize) -> Option<MessageType> {
+    /// Resolve os `count` primeiros campos; os demais ficam como na referência. Para quem só precisa do começo: uma
+    /// mensagem mais curta que a cauda do tipo ainda se resolve até ali.
+    pub fn resolved_until(&self, message: &[u8], count: usize) -> Option<MessageType> {
         let mut resolved = self.clone();
         if !self.has_variable_fields() {
             return Some(resolved);

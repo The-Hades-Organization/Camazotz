@@ -50,6 +50,7 @@ mod message_types;
 mod node_key;
 mod opcode;
 mod overrides;
+mod pair_by_value;
 mod pairing;
 mod rw_link;
 mod segment_consensus;

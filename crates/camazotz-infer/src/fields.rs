@@ -17,7 +17,7 @@
 //! Limite conhecido: uma região variável só é vista onde alguma mensagem tem lacuna, então os bytes dela que
 //! existem em todas as mensagens (a parte comum a todas) ficam como campos de tamanho fixo.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use camazotz_capture::Direction;
@@ -721,16 +721,58 @@ fn split_prefixed(
     }
 
     if tails.iter().any(|tail| !tail.is_empty()) {
-        let tail = infer_binary(&part_of, &tails, Vec::new(), 0..0, segmenter);
+        let analysed = tail_members(kind, bytes, found, &tails);
+        let tail_kind = InferredType {
+            messages: analysed.iter().map(|position| members[*position]).collect(),
+            ..kind.clone()
+        };
+        let tail_bytes: Vec<&[u8]> = analysed.iter().map(|position| tails[*position]).collect();
+        let tail = infer_binary(&tail_kind, &tail_bytes, Vec::new(), 0..0, segmenter);
+        let tail_width = tail.fields.len();
         result.fields.extend(tail.fields.into_iter().map(|mut field| {
             field.offset += text_start + shortest;
             field
         }));
-        for ((starts, tail_starts), (_, length)) in result.starts.iter_mut().zip(tail.starts).zip(&found.fitting) {
-            starts.extend(tail_starts.into_iter().map(|start| text_start + length + start));
+        let mut tail_starts = analysed.iter().copied().zip(tail.starts).peekable();
+        for (position, (starts, (index, length))) in result.starts.iter_mut().zip(&found.fitting).enumerate() {
+            match tail_starts.next_if(|(analysed, _)| *analysed == position) {
+                Some((_, own)) => starts.extend(own.into_iter().map(|start| text_start + length + start)),
+                // Fora da análise da cauda: o início no fim da mensagem tira a mensagem das amostras desses campos.
+                None => starts.extend(std::iter::repeat_n(bytes[*index].len(), tail_width)),
+            }
         }
     }
     result
+}
+
+/// Mínimo de mensagens para analisar a cauda só numa variante do tipo.
+const MIN_TAIL_VARIANT: usize = 4;
+
+/// Posições (em `found.fitting`) das mensagens que entram na análise da cauda. Quando o opcode é mascarado, o tipo
+/// junta variantes: as que têm um campo binário depois do texto (cauda que começa com byte não imprimível) e se
+/// distinguem pelos bytes inteiros do opcode são analisadas sozinhas, senão o campo sairia picado pelas outras. Sem
+/// essa separação, entram todas.
+fn tail_members(kind: &InferredType, bytes: &[&[u8]], found: &PrefixedText, tails: &[&[u8]]) -> Vec<usize> {
+    let all: Vec<usize> = (0..tails.len()).collect();
+    let Some(opcode) = kind.opcode.filter(|opcode| opcode.field.mask.is_some()) else {
+        return all;
+    };
+    let range = opcode.field.offset..opcode.field.offset + opcode.field.width;
+    let (binary, others): (Vec<usize>, Vec<usize>) = all.iter().copied().partition(|position| {
+        tails[*position]
+            .first()
+            .is_some_and(|byte| !detect_size::is_printable(*byte))
+    });
+    let opcode_of = |position: &usize| bytes[found.fitting[*position].0].get(range.clone());
+    let binary_opcodes: HashSet<Option<&[u8]>> = binary.iter().map(opcode_of).collect();
+    let distinct = others
+        .iter()
+        .all(|position| !binary_opcodes.contains(&opcode_of(position)));
+    if binary.len() >= MIN_TAIL_VARIANT && !others.is_empty() && distinct {
+        binary
+    } else {
+        all
+    }
 }
 
 fn infer_binary(

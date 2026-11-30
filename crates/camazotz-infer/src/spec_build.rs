@@ -330,7 +330,11 @@ pub fn build_spec_with_evidence(
         let mut message = kind.to_message_type();
         message.initiative = initiatives.get(kind.id.as_str()).cloned();
         if message.responds_to.is_none() && message.initiative.is_none() && message.role == MessageRole::Response {
-            message.responds_to = neighbours.get(kind.id.as_str()).cloned();
+            message.responds_to = detections
+                .linked
+                .get(kind.id.as_str())
+                .or_else(|| neighbours.get(kind.id.as_str()))
+                .cloned();
         }
         let analysed = fields.types.iter().find(|candidate| candidate.type_id == kind.id);
         let detected = detections.types.iter().find(|candidate| candidate.type_id == kind.id);

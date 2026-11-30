@@ -1118,7 +1118,15 @@ impl Plan {
             return Some(self.types[kind].rules.clone());
         }
         let layout = ty.resolved(recorded)?;
-        let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
+        // O pedido só precisa se resolver até o último campo ecoado: a cauda dele não precisa caber.
+        let echoed = self.types[kind].rules.iter().filter_map(|rule| match rule {
+            Rule::Echo { source_field, .. } => Some(source_field + 1),
+            _ => None,
+        });
+        let count = echoed.max().unwrap_or(0);
+        let request_layout = parent
+            .zip(request)
+            .and_then(|(parent, bytes)| parent.resolved_until(bytes, count));
         // O tamanho gravado é lido da mensagem antes da troca de identidade: uma largura nova entra no tamanho emitido.
         let before = ty.resolved(original);
         relocate_measured(

@@ -132,7 +132,7 @@ pub(crate) struct PrefixedText {
     pub fitting: Vec<(usize, usize)>,
 }
 
-fn is_printable(byte: u8) -> bool {
+pub(crate) fn is_printable(byte: u8) -> bool {
     (0x20..=0x7e).contains(&byte)
 }
 

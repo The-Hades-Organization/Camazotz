@@ -1,8 +1,11 @@
 //! `camazotz fidelity` ponta a ponta sobre o corpus: o relatório em JSON, o piso de cada nível medido e o `--baseline`.
 
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -140,6 +143,63 @@ fn mqtt_reaches_the_n1_and_n2_floors_with_the_unpaired_exchanges_declared() {
         exchanges,
         "every exchange is either measured or declared: {json}"
     );
+}
+
+/// Um `simulate` em execução, encerrado ao sair do escopo mesmo com o teste falhando.
+struct Served(std::process::Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        // O processo pode já ter saído; não há o que fazer com o erro.
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+/// O id do PUBLISH vem depois do tópico, de largura dada pelo comprimento: a confirmação tem de repetir o id que
+/// chegar, com tópicos de outros tamanhos e payload mais curto que os gravados.
+#[test]
+fn mqtt_echoes_a_new_publish_id_after_a_topic_of_any_length() {
+    let (spec, capture) = infer("mqtt");
+    let log = workdir("mqtt-echo").join("session.jsonl");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_camazotz"))
+        .args(["simulate", "--spec", text(&spec), "--recording", text(&capture)])
+        .args(["--listen", "127.0.0.1:0", "--timing", "none", "--log", text(&log)])
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run the camazotz binary");
+    let stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
+    let _served = Served(child);
+    let address = stderr
+        .lines()
+        .map(|line| line.expect("stderr is UTF-8"))
+        .find_map(|line| {
+            let rest = line.strip_prefix("simulator listening on ")?;
+            rest.split_whitespace().next().map(str::to_owned)
+        })
+        .expect("the simulator announces its address");
+    let mut client = TcpStream::connect(address).expect("connect to the simulator");
+    client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+    let with_length = |bytes: &[u8]| [&u16::try_from(bytes.len()).unwrap().to_be_bytes()[..], bytes].concat();
+    let packet = |kind: u8, body: Vec<u8>| [vec![kind, u8::try_from(body.len()).unwrap()], body].concat();
+    let mut ask = |request: Vec<u8>| {
+        client.write_all(&request).expect("send the request");
+        let mut answer = [0u8; 4];
+        client.read_exact(&mut answer).expect("read the acknowledgement");
+        answer
+    };
+    let connect = [with_length(b"MQTT"), vec![4, 2, 0, 60], with_length(b"sim-client-00")].concat();
+    assert_eq!(ask(packet(0x10, connect))[0], 0x20);
+    for (topic, id) in [
+        (&b"plant/line1/temp"[..], 0x1234u16),
+        (b"a/b", 0xbeef),
+        (b"plant/line1/temperature-long", 0x0007),
+    ] {
+        let body = [with_length(topic), id.to_be_bytes().to_vec(), br#"{"v":21.5}"#.to_vec()].concat();
+        let [high, low] = id.to_be_bytes();
+        assert_eq!(ask(packet(0x32, body)), [0x40, 0x02, high, low], "id {id:#06x}");
+    }
 }
 
 /// Respostas que dividem a tag externa e só se distinguem pelo segundo nível: cada tipo de pedido tem de ser
