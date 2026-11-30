@@ -95,10 +95,7 @@ fn block_pair(flows: &[Vec<Run>]) -> Option<StatusBlock> {
     let mut previous: BTreeMap<u8, Option<u8>> = BTreeMap::new();
     for flow in flows {
         for (index, run) in flow.iter().enumerate() {
-            let before = index
-                .checked_sub(1)
-                .map(|at| flow[at].status)
-                .filter(|_| run.data == 0);
+            let before = index.checked_sub(1).map(|at| flow[at].status).filter(|_| run.data == 0);
             previous
                 .entry(run.status)
                 .and_modify(|seen| *seen = seen.filter(|status| Some(*status) == before))
@@ -319,7 +316,13 @@ mod tests {
     #[test]
     fn given_only_blocks_when_detecting_then_nothing_is_proposed() {
         let data: Vec<u8> = (0..20)
-            .flat_map(|n| if n % 2 == 0 { vec![0xF0, 1, 0xF7] } else { vec![0xF0, 1, 2, 0xF7] })
+            .flat_map(|n| {
+                if n % 2 == 0 {
+                    vec![0xF0, 1, 0xF7]
+                } else {
+                    vec![0xF0, 1, 2, 0xF7]
+                }
+            })
             .collect();
         assert!(detect(&[&data]).is_none());
     }

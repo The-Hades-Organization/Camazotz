@@ -533,7 +533,11 @@ mod tests {
     fn interleaved_stream() -> Vec<u8> {
         let mut data = Vec::new();
         for round in 0..6u8 {
-            data.extend(message("X/1 200 OK", Some("Body-Size"), &"b".repeat(3 + usize::from(round))));
+            data.extend(message(
+                "X/1 200 OK",
+                Some("Body-Size"),
+                &"b".repeat(3 + usize::from(round)),
+            ));
             data.extend([b'$', round % 2, 0, 5, 0, 0xff, 13, 10, round]);
         }
         data

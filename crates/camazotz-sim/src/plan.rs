@@ -1352,7 +1352,12 @@ impl Plan {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
             FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
-            FrameRule::StatusByte => match self.spec.framing.as_ref().and_then(|framing| framing.to_device.as_ref()) {
+            FrameRule::StatusByte => match self
+                .spec
+                .framing
+                .as_ref()
+                .and_then(|framing| framing.to_device.as_ref())
+            {
                 Some(StreamFraming::StatusByte(rules)) => crate::framing::status_byte_frame(buffer, rules),
                 _ => Frame::Unrecognized,
             },

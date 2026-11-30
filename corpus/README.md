@@ -22,6 +22,8 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | nesttlv (synthetic) | UDP, one datagram per message, nested tag-length-value blocks (short and long length forms, base 128 identifiers, a request id of 1 to 4 bytes echoed in the response) and a count-prefixed table of fixed-width records | 240 | [`nesttlv/`](nesttlv/NOTES.md) |
 | tlvkeyed (synthetic) | UDP, one datagram per message, three request types (get, get-next, set) under one outer tag that differ only by a depth-2 tag, one shared response tag | 240 | [`tlvkeyed/`](tlvkeyed/NOTES.md) |
 | tlvshared (synthetic) | UDP, one datagram per message, four request types under one outer tag that differ only by a depth-2 tag, every response with one depth-2 tag and the echoed 4-byte id, responses partly out of order | 366 | [`tlvshared/`](tlvshared/NOTES.md) |
+| statusbyte (synthetic) | Binary, every message opens with a status byte (`0x80` or above) and carries 7-bit data, the data count depends on the status range, some messages are `0xF0` ... `0xF7` blocks with no length field, sometimes several commands in one segment | 144 | [`statusbyte/`](statusbyte/NOTES.md) |
+| headermix (synthetic) | Text with a start line and headers, requests that never have a body, binary frames (`$`, channel, 16-bit size) interleaved between the responses | 206 | [`headermix/`](headermix/NOTES.md) |
 
 Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
@@ -43,10 +45,12 @@ python3 corpus/scripts/generate.py --check
 `nesttlv` has its own generator too: `python3 corpus/scripts/generate_nesttlv.py` (and `--check`).
 `tlvkeyed` has its own generator too: `python3 corpus/scripts/generate_tlvkeyed.py` (and `--check`).
 `tlvshared` has its own generator too: `python3 corpus/scripts/generate_tlvshared.py` (and `--check`).
+`statusbyte` has its own generator too: `python3 corpus/scripts/generate_statusbyte.py` (and `--check`).
+`headermix` has its own generator too: `python3 corpus/scripts/generate_headermix.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `statusbyte`, `headermix`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.

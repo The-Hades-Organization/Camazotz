@@ -112,7 +112,10 @@ fn given_a_length_that_disagrees_with_the_bytes_when_detecting_then_the_header_i
     assert!(
         !matches!(
             &decision.framing,
-            Framing::HeaderBlock(HeaderBlock { length_header: Some(_), .. })
+            Framing::HeaderBlock(HeaderBlock {
+                length_header: Some(_),
+                ..
+            })
         ),
         "{decision:?}"
     );
