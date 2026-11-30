@@ -41,6 +41,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Decryption: a manifest plugin cannot set a timeout (the flag applies to the command line only); a message still in detection at the end of a decrypted capture is not emitted, and a first message of a few bytes that only prefixes a ClientHello is dropped at the end of a read.
 - `compare` samples a bounded number of messages: the type level holds, the field level depends on symmetric sessions, and a small sample can change the class `infer` gives a field and report a field change that is not real.
 - `infer` on a single-session capture picks a text key that contains the address and port; compare captures with several sessions each.
+- `compare`, `emit kaitai`, `emit nom` and `emit fuzz` do not read the second-level TLV keys (`tlv_keys`): request types told apart only by them are paired by layout (`compare`) or parsed as the first type (`emit`).
+- `infer --label` on a relay recording together with a decryption source drops records before decryption; do not combine them.
 - `emit`: `modbus` has 62 of 300 messages outside what the specification explains, left out of the Kaitai check; header-block framing is not in the fuzz grammar.
 
 ## [0.2.2] - 2026-11-29
