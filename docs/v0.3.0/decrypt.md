@@ -57,7 +57,7 @@ The `SSLKEYLOGFILE` format: one secret per line, `<label> <client_random hex> <s
 
 ### Decrypting a session
 
-1. Detect TLS: the first bytes of the client-to-device stream are a handshake record (`0x16 0x03 0x01..0x03`) holding a `ClientHello`. Otherwise the session is not TLS and passes through.
+1. Detect TLS: the first bytes of the client-to-device stream are a handshake record (`0x16 0x03 0x01..0x03`) holding a `ClientHello`. Otherwise the session is not TLS and passes through. A flow that ends before this can be decided is emitted as it is, as unencrypted bytes.
 2. Read the `ClientHello` (client random) and the `ServerHello` (version, chosen suite, encrypt-then-MAC) in plaintext.
 3. Look up the client random in the key log. Missing: drop the session, warning `tls: session N (<random prefix>): no key in the key log`.
 4. Derive the record keys per RFC 8446 section 7 (TLS 1.3) or RFC 5246 section 6.3 (TLS 1.2).
