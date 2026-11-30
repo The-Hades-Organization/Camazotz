@@ -88,8 +88,8 @@ types:
         type:
           switch-on: tag
           cases:
-          48: tlv_items
-          162: tlv_items
+            48: tlv_items
+            162: tlv_items
     instances:
       len:
         value: 'len_first < 128 ? len_first : (len_first == 129 ? len_ext_1 : (len_first == 130 ? len_ext_2 : (len_first == 131 ? len_ext_3_high * 65536 + len_ext_3_low : len_ext_4)))'

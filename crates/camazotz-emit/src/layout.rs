@@ -316,6 +316,9 @@ fn open_window(mut steps: Vec<Step<'_>>) -> Vec<Step<'_>> {
             Step::Field(FieldStep {
                 kind: Kind::Delimited(_),
                 ..
+            }) | Step::Field(FieldStep {
+                measured_by: Some(_),
+                ..
             })
         )
     });

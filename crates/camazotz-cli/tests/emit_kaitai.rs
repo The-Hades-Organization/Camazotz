@@ -342,3 +342,24 @@ fn given_a_spec_with_rules_when_emitting_kaitai_then_stderr_counts_the_parts_kep
         "{message}"
     );
 }
+
+#[test]
+fn given_the_nesttlv_spec_when_emitting_then_the_tag_cases_are_nested_under_cases() {
+    let dir = workdir("nesttlv-indent");
+    let spec = infer("nesttlv", &dir);
+    let out = dir.join("nesttlv.ksy");
+    let output = emit_kaitai(&spec, &out, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let ksy = std::fs::read_to_string(&out).expect("read the .ksy");
+    let lines: Vec<&str> = ksy.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.trim() == "cases:")
+        .expect("a switch with cases");
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    assert!(
+        indent(lines[at + 1]) > indent(lines[at]),
+        "the cases must be children of `cases:`:\n{}",
+        lines[at..=at + 1].join("\n")
+    );
+}

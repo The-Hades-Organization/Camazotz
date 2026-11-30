@@ -1022,7 +1022,7 @@ impl KsyTlv {
                 .iter()
                 .map(|raw| {
                     format!(
-                        "        {}: {TLV_ITEMS}",
+                        "            {}: {TLV_ITEMS}",
                         read_uint(raw, endianness.map(endian_of).or(Some(KsyEndian::Big))).unwrap_or(0)
                     )
                 })
@@ -1032,7 +1032,7 @@ impl KsyTlv {
         if !fixed_cases.is_empty() {
             out.push_str("        type:\n          switch-on: tag\n          cases:\n");
             for case in fixed_cases {
-                let _ = writeln!(out, "  {case}");
+                let _ = writeln!(out, "{case}");
             }
         }
         if self.length == LengthForm::ShortLong {

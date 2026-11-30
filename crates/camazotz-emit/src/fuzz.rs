@@ -690,7 +690,7 @@ impl TlvGrammar<'_> {
             .iter()
             .filter(|node| {
                 let steps = path_steps(&node.path).map_or(0, |steps| steps.len());
-                steps <= self.depth && parent_path(&node.path).unwrap_or_default() == parent
+                steps <= self.depth && normalized_path(&parent_path(&node.path).unwrap_or_default()) == parent
             })
             .collect()
     }
@@ -733,7 +733,7 @@ impl TlvGrammar<'_> {
         let printable = builder.grammar.printable();
         let range = node
             .length_range
-            .map_or((0, 4), |range| (range.min, range.max.min(256)));
+            .map_or((0, 4), |range| (range.min.min(256), range.max.min(256)));
         let mut alternatives: Vec<Vec<String>> = Vec::new();
         match &node.class {
             Some(NodeClass::Constant { value }) => alternatives.push(literal(value)),
@@ -911,8 +911,9 @@ fn json_leaf(field: &JsonField, index: usize) -> String {
     match field.json_type {
         JsonType::Null | JsonType::Mixed => "null".to_owned(),
         JsonType::Bool => index.is_multiple_of(2).to_string(),
-        JsonType::Integer => format!("{}", low as i64 + index as i64),
-        JsonType::Number => format!("{:.1}", low + index as f64),
+        JsonType::Integer => format!("{}", (low as i64).saturating_add(index as i64)),
+        JsonType::Number if low.is_finite() => format!("{:.1}", low + index as f64),
+        JsonType::Number => "0.0".to_owned(),
         JsonType::String => format!("\"{}\"", "x".repeat(length)),
         JsonType::Array => "[]".to_owned(),
         JsonType::Object => "{}".to_owned(),

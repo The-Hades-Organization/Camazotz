@@ -131,7 +131,7 @@ pub fn generate_nom(spec: &Spec, options: &NomOptions) -> Result<Emitted, NomErr
         });
         files.push(GeneratedFile {
             path: "tests/recorded.rs".to_owned(),
-            contents: recorded_test(&name),
+            contents: recorded_test(&name, top),
             write_once: false,
         });
     }
@@ -193,33 +193,45 @@ fn select_recorded(
         .zip(chosen)
         .filter(|(_, keep)| *keep)
         .take(NOM_MAX_RECORDED)
-        .map(|(message, _)| {
+        .filter_map(|(message, _)| {
+            let layout = idents.get(message.type_id.as_str())?;
             let mut bytes = message.bytes.clone();
+            let filler = masking_filler(layout);
             for mark in spec.sensitive.iter().filter(|mark| mark.message == message.type_id) {
-                if let Some(field) = idents
-                    .get(message.type_id.as_str())
-                    .and_then(|layout| layout.message.fields.iter().find(|field| field.name == mark.field))
-                {
-                    // O zero que mascara viraria separador de uma chave de texto delimitada por zero e deslocaria o
-                    // despacho; nesse caso o campo é preenchido com o dígito '0'.
-                    let separator = layout_separator(idents, message.type_id.as_str());
-                    let filler = if separator == Some(0) { b'0' } else { 0 };
-                    let end = (field.offset + field.width).min(bytes.len());
-                    if field.offset < end {
-                        bytes[field.offset..end].fill(filler);
-                    }
+                let Some(field) = layout.message.fields.iter().find(|field| field.name == mark.field) else {
+                    continue;
+                };
+                // Depois de um campo de largura variável o deslocamento de referência não aponta o valor real:
+                // mascarar ali apagaria outro campo ou deixaria o segredo, então a mensagem não é gravada.
+                if variable_width_before(layout, field.offset) {
+                    return None;
+                }
+                let end = (field.offset + field.width).min(bytes.len());
+                if field.offset < end {
+                    bytes[field.offset..end].fill(filler);
                 }
             }
-            (message.direction, message.type_id.clone(), bytes)
+            Some((message.direction, layout.ident.clone(), bytes))
         })
         .collect())
 }
 
-fn layout_separator(idents: &BTreeMap<&str, &Layout<'_>>, type_id: &str) -> Option<u8> {
-    idents
-        .get(type_id)
-        .and_then(|layout| layout.message.type_key.as_ref())
-        .map(|key| key.separator)
+/// O zero que mascara viraria separador de uma chave ou de um campo delimitado por zero e deslocaria a leitura;
+/// nesse caso o valor mascarado é preenchido com o dígito '0'.
+fn masking_filler(layout: &Layout<'_>) -> u8 {
+    let key_separator = layout.message.type_key.as_ref().map(|key| key.separator);
+    let delimited = layout
+        .fields()
+        .iter()
+        .any(|step| matches!(step.kind, Kind::Delimited(0)));
+    if key_separator == Some(0) || delimited { b'0' } else { 0 }
+}
+
+/// Algum campo antes de `offset` tem largura que muda de mensagem para mensagem (delimitado ou medido por outro).
+fn variable_width_before(layout: &Layout<'_>, offset: usize) -> bool {
+    layout.fields().iter().any(|step| {
+        step.field.offset < offset && (matches!(step.kind, Kind::Delimited(_)) || step.measured_by.is_some())
+    })
 }
 
 fn direction_text(direction: Direction) -> &'static str {
@@ -233,12 +245,12 @@ fn messages_txt(recorded: &[(Direction, String, Vec<u8>)]) -> String {
     let mut out = String::new();
     for (direction, type_id, bytes) in recorded {
         let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let _ = writeln!(out, "{} {} {hex}", direction_text(*direction), snake(type_id));
+        let _ = writeln!(out, "{} {} {hex}", direction_text(*direction), type_id);
     }
     out
 }
 
-fn recorded_test(name: &str) -> String {
+fn recorded_test(name: &str, top: Direction) -> String {
     let krate = name.replace('-', "_");
     format!(
         r#"//! Every recorded message parses, uses all its bytes and gets the type the specification assigns to it.
@@ -272,7 +284,7 @@ fn every_recorded_message_parses_to_its_type() {{
     assert!(checked > 0, "messages.txt is empty");
 }}
 "#,
-        top = "client_to_device",
+        top = direction_text(top),
         krate = krate,
     )
 }
