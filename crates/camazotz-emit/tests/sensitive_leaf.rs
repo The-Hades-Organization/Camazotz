@@ -2,8 +2,9 @@
 
 use camazotz_emit::{NomOptions, RecordedMessage, ReportContext, generate_nom, render_report};
 use camazotz_spec::{
-    Confidence, DeviceRole, Direction, Endianness, Field, LengthForm, MessageRole, MessageType, NodeClass, Protocol,
-    SemanticClass, SensitiveKind, SensitiveMark, Spec, Structure, StructureNode, StructureShape, TagForm, Transport,
+    Confidence, DeviceRole, Direction, Endianness, Field, FieldRule, LengthForm, MessageRole, MessageType, NodeClass,
+    Protocol, SemanticClass, SensitiveKind, SensitiveMark, SizeRule, SizeSpan, Spec, Structure, StructureNode,
+    StructureShape, TagForm, Transport,
 };
 
 const SERIAL: &[u8] = b"ORIG0001";
@@ -220,4 +221,30 @@ fn given_a_marked_delimited_field_when_it_is_longer_than_the_reference_then_no_b
     let recorded = recorded_lines(&spec, b"RABCDEFGHIJ ");
     let expected = format!("{}{}{}", hex(b"R"), "00".repeat(10), hex(b" "));
     assert!(recorded.contains(&expected), "{recorded}");
+}
+
+/// Como `sized_spec`, mas `owner` é medido só pela regra `next_field` de `size`.
+fn rule_sized_spec(marked: &str) -> Spec {
+    let mut spec = sized_spec(marked);
+    let fields = &mut spec.messages[1].fields;
+    fields[1].semantics = SemanticClass::Size;
+    fields[1].rule = Some(FieldRule::Size(SizeRule {
+        span: SizeSpan::NextField,
+        scale: 1,
+        delta: 0,
+    }));
+    fields[2].width_from = None;
+    spec
+}
+
+#[test]
+fn given_a_marked_field_measured_only_by_a_size_rule_when_recording_then_no_byte_of_it_is_written() {
+    let recorded = recorded_lines(&rule_sized_spec("owner"), b"R\x00\x0aABCDEFGHIJ1234");
+    assert!(recorded.is_empty(), "{recorded}");
+}
+
+#[test]
+fn given_a_marked_field_after_one_measured_only_by_a_size_rule_when_recording_then_the_message_is_left_out() {
+    let recorded = recorded_lines(&rule_sized_spec("pin"), b"R\x00\x0aABCDEFGHIJ1234");
+    assert!(recorded.is_empty(), "{recorded}");
 }

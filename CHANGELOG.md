@@ -29,7 +29,7 @@ The specification format changes are additive: specifications written by 0.3.0 s
 - Sensitive values in TLV leaves are detected, hidden in the report, left out of the generated `nom` crate, masked by `mask` and replaced by the simulator identity.
 - `diff` in listen mode over UDP compares the first datagram of each device.
 - With `--tls-keylog`, a flow that ends while still in TLS detection is no longer lost.
-- `emit nom --capture` zeroes a sensitive field with `width_from` or a delimiter, and the fields after a `width_from` one, where each message has them. A marked message whose fields cannot be located is left out of the generated crate.
+- `emit nom --capture` zeroes a sensitive field with `width_from` or a delimiter, and the fields after a `width_from` one, where each message has them. A marked message whose fields cannot be located, or whose sensitive field is measured only by a `next_field` size rule, is left out of the generated crate.
 - Fidelity on the corpus: `mqtt` N1 76.0% to 98.1% (N2 84.4% to 90.5%).
 
 ### Known limits
@@ -45,9 +45,9 @@ The 0.3.0 limits not covered by the entries above still apply.
 - Status byte framing: the message type comes from the high four bits of the status, the channel in the low bits is not echoed, requests sent in one segment are paired as a group, and streams whose data is under half of the bytes are not detected. A binary protocol with high header bytes and mostly low data can be read as status bytes.
 - Interleaved header blocks: there is one response type with no request link, so the sequence header in a reply is the recorded one; interleaved frames are not sent at the recorded pace, and the simulator does not separate interleaved frames sent by the client.
 - Neither new framing is supported by `emit dissector` (the dissector declares no reassembly) or by `diff`, `accept` and `fidelity` against real targets, and `compare` does not report a change in `framing`.
-- `emit nom --capture` zeroes a sensitive field whose width comes from a size rule alone (no `width_from`) at the width of the reference message, so a longer value is written in part to the test messages of the generated crate. Check that file before sharing the crate.
 - `diff` in listen mode: `fidelity` does not score the first datagram over UDP.
 - The write-to-read check (N3) classifies a recorded response without the pending request.
+- `emit nom --capture`: a sensitive field measured only by an `after_field` or `whole_message` size rule is zeroed at the reference width, so a longer value may be written in part to `tests/messages.txt`. Check that file before sharing the crate.
 
 ## [0.3.0] - 2026-11-30
 

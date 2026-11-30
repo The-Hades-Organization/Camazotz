@@ -210,6 +210,11 @@ fn select_recorded(
                 if variable_width_before(layout, reference.offset) {
                     return None;
                 }
+                // `resolved` não recalcula a largura medida só por regra de tamanho: o campo inteiro marcado sairia em
+                // parte. A folha de uma estrutura se localiza lendo a própria estrutura.
+                if mark.path.is_none() && !reference.is_variable() && measured_by_size_rule(layout, reference) {
+                    return None;
+                }
                 if mark.path.is_some() {
                     // Folha de uma estrutura: zera só o valor dela. Região que não se lê inteira não é gravada.
                     let structure = spec.structures.iter().find(|found| {
@@ -248,10 +253,22 @@ fn masking_filler(layout: &Layout<'_>) -> u8 {
     if key_separator == Some(0) || delimited { b'0' } else { 0 }
 }
 
-/// Algum campo antes de `offset` tem largura que muda de mensagem para mensagem (delimitado ou medido por outro).
+/// Algum campo antes de `offset` muda de largura (delimitado ou medido por outro): o deslocamento de referência não
+/// aponta o valor real.
 fn variable_width_before(layout: &Layout<'_>, offset: usize) -> bool {
-    layout.fields().iter().any(|step| {
-        step.field.offset < offset && (matches!(step.kind, Kind::Delimited(_)) || step.measured_by.is_some())
+    layout
+        .message
+        .fields
+        .iter()
+        .any(|field| field.offset < offset && (field.delimiter.is_some() || measured_by_size_rule(layout, field)))
+}
+
+/// O campo logo depois de um campo de tamanho `next_field`. Vale a regra da especificação, não o
+/// `FieldStep::measured_by` do layout, que ignora o campo cuja largura de referência o faz parecer um número.
+fn measured_by_size_rule(layout: &Layout<'_>, field: &Field) -> bool {
+    layout.message.fields.iter().any(|size| {
+        size.offset + size.width == field.offset
+            && matches!(size.rule, Some(FieldRule::Size(rule)) if rule.span == SizeSpan::NextField)
     })
 }
 
