@@ -24,8 +24,9 @@ fn camazotz(args: &[&str]) -> Output {
         .expect("run the camazotz binary")
 }
 
-fn view(protocol: &str, extra: &[&str]) -> (Output, String) {
-    let dir = workdir(protocol);
+// `case` separa o diretório de cada teste: os testes rodam em paralelo e `workdir` apaga o que encontra.
+fn view(case: &str, protocol: &str, extra: &[&str]) -> (Output, String) {
+    let dir = workdir(case);
     let spec = dir.join("spec.json");
     let capture = corpus(protocol);
     let inferred = camazotz(&["infer", capture.to_str().unwrap(), "-o", spec.to_str().unwrap()]);
@@ -49,7 +50,7 @@ fn view(protocol: &str, extra: &[&str]) -> (Output, String) {
 
 #[test]
 fn given_the_modbus_corpus_when_viewed_plain_then_messages_show_type_hex_letters_and_fields() {
-    let (output, text) = view("modbus", &["--color", "never"]);
+    let (output, text) = view("plain", "modbus", &["--color", "never"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(text.contains("Message 1:"), "{text}");
     assert!(text.contains("0000  "), "{text}");
@@ -60,14 +61,14 @@ fn given_the_modbus_corpus_when_viewed_plain_then_messages_show_type_hex_letters
 
 #[test]
 fn given_the_textrpc_corpus_when_viewed_with_always_color_then_ansi_codes_appear() {
-    let (output, text) = view("textrpc", &["--color", "always", "--samples", "1"]);
+    let (output, text) = view("color", "textrpc", &["--color", "always", "--samples", "1"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(text.contains('\x1b'), "{text}");
 }
 
 #[test]
 fn given_a_message_number_when_viewed_then_only_that_message_is_shown() {
-    let (output, text) = view("modbus", &["--message", "2", "--color", "never"]);
+    let (output, text) = view("message", "modbus", &["--message", "2", "--color", "never"]);
     assert!(output.status.success());
     assert_eq!(text.matches("Message ").count(), 1, "{text}");
     assert!(text.contains("Message 2:"));
@@ -75,6 +76,6 @@ fn given_a_message_number_when_viewed_then_only_that_message_is_shown() {
 
 #[test]
 fn given_an_unknown_type_when_viewed_then_it_is_a_usage_error() {
-    let (output, _) = view("modbus", &["--type", "no-such-type"]);
+    let (output, _) = view("unknown-type", "modbus", &["--type", "no-such-type"]);
     assert_eq!(output.status.code(), Some(2));
 }

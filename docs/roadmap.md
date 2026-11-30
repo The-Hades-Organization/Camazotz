@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -92,6 +92,18 @@ Everything works on captures and relay recordings that already exist. Implementa
 | Simulator | Fixes to the choice of the recorded response |
 
 Left out of v0.3.0 and moved to v0.4.0: active learning (L*), mutated resend, non-IP buses and eBPF capture. Known limits are listed in the [changelog](../CHANGELOG.md).
+
+## v0.3.1: closing v0.3.0 limits, delivered 2026-11-30
+
+Fix release, still offline. It closes limits listed for v0.3.0 and frames two kinds of stream that came out with no request/response pair.
+
+| Area | Change |
+|---|---|
+| Framing | Status byte streams and header blocks with interleaved binary frames, with the new corpora `statusbyte` and `headermix` |
+| Fields | Field width taken from an earlier size field (`width_from`), so the `mqtt` publish acknowledgement echoes its id |
+| Fields | TLV: choice of the encoding, echo of a correlation id among sibling integers, sensitive marks on leaves |
+| Simulator | Responses that share the outer tag, request flag bits, TLV write and bulk read requests with a new id |
+| Capture | Decryption plugin timeout in the manifest, short flows at the end of a TLS capture, first datagram in `diff` over UDP |
 
 ## v0.4.0: active modes and other buses
 
