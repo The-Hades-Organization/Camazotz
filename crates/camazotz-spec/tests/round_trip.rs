@@ -105,6 +105,7 @@ fn sample() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     });
     spec.messages = vec![request(), response()];
     spec
@@ -159,6 +160,7 @@ fn given_an_empty_spec_when_round_tripped_then_it_is_identical() {
         transport: Transport::Udp,
         device_role: DeviceRole::Client,
         port: None,
+        decryption: None,
     });
     assert_eq!(Spec::from_json(&spec.to_json().unwrap()).unwrap(), spec);
 }

@@ -98,6 +98,7 @@ fn spec() -> Spec {
         transport: Transport::Tcp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     let info = vec![
         size_field(),

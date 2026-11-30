@@ -439,6 +439,7 @@ mod silent_spec_tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         });
         spec.messages.push(message);
         spec

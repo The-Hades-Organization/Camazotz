@@ -23,6 +23,7 @@ fn spec_of(name: &str, transport: Transport) -> Spec {
         transport,
         device_role: SpecRole::Server,
         port: None,
+        decryption: None,
     };
     infer_spec(protocol, &flows).expect("especificação válida")
 }

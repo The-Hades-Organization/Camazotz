@@ -89,6 +89,7 @@ pub fn run(args: &InferArgs) -> Result<(), CliError> {
             CaptureRole::Client => DeviceRole::Client,
         },
         port: profile.port.or(dataset.service_port),
+        decryption: None,
     };
     let options = match args.states_k {
         Some(k) => StatesOptions::new(k).map_err(|err| CliError::failure(format!("--states-k: {err}")))?,
@@ -356,6 +357,7 @@ mod tests {
             transport: Transport::Tcp,
             device_role: DeviceRole::Server,
             port: None,
+            decryption: None,
         };
         let mut spec = Spec::new(protocol);
         spec.messages = types;

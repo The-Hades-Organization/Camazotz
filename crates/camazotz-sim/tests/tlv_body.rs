@@ -113,6 +113,7 @@ fn spec() -> Spec {
         transport: Transport::Udp,
         device_role: DeviceRole::Server,
         port: None,
+        decryption: None,
     });
     spec.messages = vec![
         message(

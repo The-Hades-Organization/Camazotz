@@ -49,7 +49,7 @@ pub use message::{
     Segmentation, SegmentationMethod, TYPE_KEY_HEADER_REACH, TypeKey,
 };
 pub use overrides::{Override, OverrideAction, OverrideTarget};
-pub use protocol::{DeviceRole, Protocol, Transport};
+pub use protocol::{Decryption, DecryptionMethod, DeviceRole, MAX_PLUGIN_NAME_LEN, Protocol, Transport};
 pub use selector::{Selector, SelectorSource, TypeSelectors};
 pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};

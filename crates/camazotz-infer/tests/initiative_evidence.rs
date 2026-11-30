@@ -87,6 +87,7 @@ fn spec_of(capture: &Capture, with_evidence: bool) -> Spec {
         transport: SpecTransport::Udp,
         device_role: DeviceRole::Server,
         port: Some(9000),
+        decryption: None,
     };
     let evidence = if with_evidence {
         InitiativeEvidence {
