@@ -9,7 +9,7 @@ use camazotz_spec::{
     Opcode, Protocol, SemanticClass, Spec, Transport,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
 
 const REQUEST_LEN: usize = 4;
@@ -230,4 +230,53 @@ async fn a_device_that_never_dials_in_times_out() {
         matches!(error, DiffError::Reference(_) | DiffError::Candidate(_)),
         "{error}"
     );
+}
+
+/// Dispositivo UDP sintético: declara-se com `hello` e responde cada pedido repetindo o id.
+async fn dial_udp(address: SocketAddr, hello: &'static [u8]) -> JoinHandle<()> {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.expect("device socket");
+    socket.connect(address).await.expect("device connect");
+    socket.send(hello).await.expect("first datagram");
+    tokio::spawn(async move {
+        let mut request = [0u8; REQUEST_LEN];
+        for _ in 0..recorded_requests().len() {
+            socket.recv(&mut request).await.expect("request");
+            let mut response = vec![b'R'];
+            response.extend_from_slice(&request[1..]);
+            response.push(b'0');
+            socket.send(&response).await.expect("response");
+        }
+    })
+}
+
+async fn listen_udp(reference_hello: &'static [u8], candidate_hello: &'static [u8]) -> DiffReport {
+    let mut spec = spec();
+    spec.protocol.transport = Transport::Udp;
+    let pair = config(true).bind(&spec).await.expect("bind the listeners");
+    let (reference, candidate) = pair.local_addrs().expect("bound addresses");
+    let reference_device = dial_udp(reference, reference_hello).await;
+    let candidate_device = dial_udp(candidate, candidate_hello).await;
+    let outcome = pair.run(&spec, &recorded_requests()).await.expect("diff runs");
+    reference_device.await.expect("reference device");
+    candidate_device.await.expect("candidate device");
+    outcome.report
+}
+
+#[tokio::test]
+async fn given_udp_devices_that_differ_only_in_the_first_datagram_when_diffing_then_it_is_reported() {
+    let report = listen_udp(b"hello-one", b"hello-two").await;
+    assert_eq!((report.total, report.equivalent), (5, 4));
+    assert_eq!(report.divergences.len(), 1);
+    assert_eq!(report.divergences[0].exchange, 0);
+    assert_eq!(
+        report.divergences[0].detail.as_deref(),
+        Some("first datagram of the device")
+    );
+}
+
+#[tokio::test]
+async fn given_udp_devices_with_the_same_first_datagram_when_diffing_then_everything_is_equivalent() {
+    let report = listen_udp(b"hello", b"hello").await;
+    assert_eq!((report.total, report.equivalent), (5, 5));
+    assert!(report.divergences.is_empty());
 }

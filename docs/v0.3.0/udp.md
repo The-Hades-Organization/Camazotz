@@ -45,7 +45,7 @@ New flag in `TargetArgs` (shared): `--udp-idle-ms <MS>`, default 60 000, applies
 
 ### Listen mode of `diff` and `fidelity`
 
-`--listen-a`/`--listen-b` gain UDP: each binds a UDP socket, and the first datagram that arrives on it declares the device (its source address). The rest is as for TCP: `--allow-active` required, `--accept-timeout-ms` bounds the wait for that first datagram, which is not a request and is not compared. Without `--allow-active` no socket is bound (same check as TCP, same message).
+`--listen-a`/`--listen-b` gain UDP: each binds a UDP socket, and the first datagram that arrives on it declares the device (its source address). The rest is as for TCP: `--allow-active` required, `--accept-timeout-ms` bounds the wait for that first datagram. It is not a request, but `diff` compares the two first datagrams as one more exchange (since 0.3.1): they count in `total`, and their divergences carry `exchange` 0 and `first datagram of the device` in `detail`, while requests keep their numbering. A first datagram that no message type explains is compared byte for byte. `fidelity` in listen mode scores only the replies to its requests. Without `--allow-active` no socket is bound (same check as TCP, same message).
 
 ### Exit codes and messages
 
