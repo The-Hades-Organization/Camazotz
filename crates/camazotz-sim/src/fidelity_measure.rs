@@ -17,7 +17,7 @@ use crate::fidelity::{
 };
 use crate::fidelity_keyed::measure_request_keyed;
 use crate::fidelity_rhythm::{Driver, Unprompted, measure_rhythm};
-use crate::matcher::classify;
+use crate::matcher::classify_in;
 use crate::plan::{Plan, answered_request};
 use crate::recording::Recording;
 use crate::state::StatePolicy;
@@ -113,7 +113,7 @@ pub(crate) fn split(spec: &Spec, recording: &Recording) -> (Vec<Exchange>, Vec<U
             });
             continue;
         }
-        let kind = classify(&spec.messages, Direction::DeviceToClient, &message.bytes);
+        let kind = classify_in(&spec, Direction::DeviceToClient, &message.bytes);
         let answers = kind.is_some_and(|kind| {
             spec.messages[kind].role == MessageRole::Response && spec.messages[kind].initiative.is_none()
         });
@@ -206,14 +206,14 @@ pub fn measure_simulator(
             *fallbacks.entry((name.clone(), reason_text(reason))).or_default() += 1;
         }
         if let Some(data) = &data {
-            let request_kind = classify(&spec.messages, Direction::ClientToDevice, &exchange.request);
+            let request_kind = classify_in(&spec, Direction::ClientToDevice, &exchange.request);
             if let Some(kind) = request_kind {
                 written.extend(data.written(kind, &exchange.request).into_keys());
             }
             let recorded_kind = exchange
                 .response
                 .as_deref()
-                .and_then(|bytes| classify(&spec.messages, Direction::DeviceToClient, bytes).map(|kind| (kind, bytes)));
+                .and_then(|bytes| classify_in(&spec, Direction::DeviceToClient, bytes).map(|kind| (kind, bytes)));
             if let Some((kind, recorded)) = recorded_kind.filter(|(kind, _)| data.reads(*kind)) {
                 let expected = data.shown(kind, recorded);
                 // Só conta como leitura depois de escrita a que mostra um valor que alguma escrita anterior tocou.

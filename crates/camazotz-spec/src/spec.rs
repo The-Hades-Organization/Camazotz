@@ -59,6 +59,10 @@ pub struct Spec {
     /// quando nenhum campo seleciona a resposta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selectors: Vec<TypeSelectors>,
+    /// Chave de tipo por nó TLV de segundo nível, nos tipos de pedido que dividem a tag externa e não têm assinatura
+    /// própria; ausente quando nenhum tipo precisa dela.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tlv_keys: Vec<crate::tlv_key::TlvTypeKey>,
     /// Enquadramento por sentido quando os tipos sozinhos não dizem onde cada mensagem termina (bloco de cabeçalhos
     /// de texto com corpo de tamanho declarado); ausente quando cada tipo traz o seu tamanho ou marcadores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +92,7 @@ impl Spec {
             actions: Vec::new(),
             overrides: Vec::new(),
             selectors: Vec::new(),
+            tlv_keys: Vec::new(),
             framing: None,
         }
     }
@@ -135,6 +140,7 @@ impl Spec {
         validate_bodies(&self.bodies, &self.messages)?;
         crate::structure::validate(&self.structures, &self.messages)?;
         crate::selector::validate(&self.selectors, &self.messages, &self.bodies)?;
+        crate::tlv_key::validate(&self.tlv_keys, &self.messages, &self.structures)?;
         for mark in &self.sensitive {
             let known = self
                 .messages
