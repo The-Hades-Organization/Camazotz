@@ -60,7 +60,9 @@ impl TypeKey {
         if truncated && tokens.next().is_none() {
             return false;
         }
-        found == self.value.as_bytes()
+        // O token acaba no primeiro terminador de linha, como na detecção: `LIST\n` vale `LIST`.
+        let end = found.iter().position(|byte| matches!(byte, b'\r' | b'\n')).unwrap_or(found.len());
+        &found[..end] == self.value.as_bytes()
     }
 }
 
@@ -287,6 +289,15 @@ mod type_key_tests {
     fn a_different_value_with_the_same_prefix_does_not_match() {
         assert!(!key("/A/1").matches(b"x\x00/A/10\x00y"));
         assert!(!key("/A/1").matches(b"x\x00/A\x00y"));
+    }
+
+    #[test]
+    fn a_token_ended_by_a_line_terminator_matches_its_value() {
+        let separator_key = TypeKey { separator: b' ', index: 0, value: "LIST".to_owned() };
+
+        assert!(separator_key.matches(b"LIST\n"));
+        assert!(separator_key.matches(b"LIST\r\n"));
+        assert!(!separator_key.matches(b"LISTS\n"));
     }
 
     #[test]
