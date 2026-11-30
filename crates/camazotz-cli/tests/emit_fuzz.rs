@@ -234,7 +234,7 @@ fn write_value(bytes: &mut [u8], offset: usize, width: usize, order: Endianness,
 }
 
 /// Um fixup que não é de bloco: contagem, tamanho, contador ou checksum.
-fn apply_fixup(fixup: &Value, bytes: &mut Vec<u8>, counter: &mut u64) {
+fn apply_fixup(fixup: &Value, bytes: &mut [u8], counter: &mut u64) {
     let offset = fixup["offset"].as_u64().expect("offset") as usize;
     let width = fixup["width"].as_u64().expect("width") as usize;
     let order = endianness(&fixup["endianness"]);
