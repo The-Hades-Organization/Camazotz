@@ -4,8 +4,8 @@
 use camazotz_capture::{DecryptMethod, DecryptSummary, Decryptor, PluginConfig};
 use camazotz_spec::{Decryption, DecryptionMethod};
 
-use crate::error::CliError;
-use crate::profile::DecryptionSource;
+use super::error::CliError;
+use super::profile::DecryptionSource;
 
 /// Sobe o decifrador. Erro de key log ou de plugin sai aqui, antes de ler a captura.
 pub fn start(source: &DecryptionSource) -> Result<Decryptor, CliError> {

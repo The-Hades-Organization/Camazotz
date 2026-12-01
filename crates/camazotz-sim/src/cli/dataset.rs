@@ -20,12 +20,12 @@ use camazotz_capture::{
     Options, RecordingReader, RecordingTransport, SessionId, SessionInfo, Stats, Timestamp, Transport,
 };
 use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Decision, Flow, FlowAnalysis, Framing, TypeAnalysis, analyze};
-use camazotz_sim::{RecordedMessage, Recording};
 use camazotz_spec::{Decryption, Direction as SpecDirection, MessageActions};
 
-use crate::decryption;
-use crate::error::CliError;
-use crate::profile::Profile;
+use super::decryption;
+use super::error::CliError;
+use super::profile::Profile;
+use crate::{RecordedMessage, Recording};
 
 /// Assinatura do início de uma gravação do `relay`.
 const RELAY_MAGIC: &[u8; 8] = b"CMZRELAY";
@@ -33,7 +33,9 @@ const RELAY_MAGIC: &[u8; 8] = b"CMZRELAY";
 /// Uma mensagem já separada, com o sentido da especificação.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
+    /// Sentido em relação ao dispositivo.
     pub direction: SpecDirection,
+    /// A mensagem inteira.
     pub bytes: Vec<u8>,
 }
 
@@ -80,8 +82,11 @@ impl Labels {
 /// O que se leu do arquivo e a análise de enquadramento sobre ele.
 #[derive(Debug)]
 pub struct Dataset {
+    /// Fluxos de cada sentido de cada sessão.
     pub flows: Vec<Flow>,
+    /// Análise de enquadramento de cada fluxo, na ordem de `flows`.
     pub analyses: Vec<FlowAnalysis>,
+    /// Papel do dispositivo na leitura.
     pub role: DeviceRole,
     /// Mensagens na ordem de chegada, os dois sentidos juntos.
     pub timeline: Vec<Observed>,
@@ -96,6 +101,7 @@ pub struct Dataset {
     pub flow_times_ns: Vec<Option<u64>>,
     /// Instante e sessão de cada mensagem de `timeline`, na mesma ordem dela; vazio quando a fonte não tem horários.
     pub timeline_times_ns: Vec<Option<u64>>,
+    /// Sessão de cada mensagem de `timeline`, na mesma ordem dela.
     pub timeline_sessions: Vec<u64>,
     /// Ações marcadas com `camazotz mark`; vazio fora de gravações do `relay`.
     pub labels: Labels,
@@ -177,6 +183,7 @@ impl<I> Decrypting<'_, I> {
     }
 }
 
+/// O sentido da captura no vocabulário da especificação.
 pub fn spec_direction(direction: Direction) -> SpecDirection {
     match direction {
         Direction::ToDevice => SpecDirection::ClientToDevice,
