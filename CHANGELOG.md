@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `camazotz simulate --password-file <FILE>`: the simulator finds the password proof carried inside the recorded requests (SHA-1 or SHA-256, base64 or hex, over the password and up to two other values of the request) and answers a request whose proof does not check out with the recorded refusal (logged `proof_refused`), without writing to the device state. Without a recorded refusal that request gets no response, and the simulator does not start when no recorded request proves the password. See `docs/fidelity.md`, "Password proofs".
+- `camazotz simulate --password-file <FILE>`: the simulator finds the password proof carried inside the recorded requests (SHA-1 or SHA-256, base64 or hex, over the password and up to two other values of the request) and answers a request whose proof does not check out with the recorded refusal (logged `proof_refused`). The proof is checked before anything else, so a refused request has no effect on the conversation state, the session id, unprompted messages, the `on_write` hook or the device state. A proof that is incomplete, unreadable or of the other hash function is a wrong proof, and a request without the proof field is not judged. Without a recorded refusal that request gets no response, and the simulator does not start when no recorded request proves the password. See `docs/fidelity.md`, "Password proofs".
 - Optional `transfer_header` in the `header_block` and `interleaved_header_block` framing, for bodies sent with `Transfer-Encoding: chunked`.
 - New synthetic corpora `tlvrandid` (five captures), `httpchunked` and `httpauth`.
 
