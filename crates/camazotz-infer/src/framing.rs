@@ -73,14 +73,15 @@ pub struct AsciiLength {
 
 /// Bloco de cabeçalhos de texto (linha inicial, linhas `Nome: valor` em CRLF, linha vazia) seguido de um corpo.
 ///
-/// O corpo tem o tamanho decimal do cabeçalho `length_header` (nome lido dos dados); sem esse cabeçalho na mensagem o
-/// corpo é vazio. Sem nenhum cabeçalho de tamanho (`None`), toda mensagem termina na linha vazia.
+/// Cada mensagem escolhe a forma do corpo: em pedaços, se o cabeçalho `transfer_header` termina em `chunked`; senão do
+/// tamanho decimal do cabeçalho `length_header`; sem nenhum dos dois, vazio. Os dois nomes são lidos dos dados.
 ///
 /// Com `interleaved`, o byte indicado abre um quadro binário entre dois blocos: marcador, canal de 1 byte, tamanho do
 /// conteúdo em 16 bits (ordem de rede) e o conteúdo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderBlock {
     pub length_header: Option<Vec<u8>>,
+    pub transfer_header: Option<Vec<u8>>,
     pub interleaved: Option<u8>,
 }
 
