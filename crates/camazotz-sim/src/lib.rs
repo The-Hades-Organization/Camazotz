@@ -12,6 +12,8 @@
 
 mod acceptance;
 mod checksum;
+#[cfg(feature = "cli")]
+pub mod cli;
 mod coverage;
 mod data_plan;
 mod diff;

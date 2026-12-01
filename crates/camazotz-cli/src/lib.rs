@@ -2,10 +2,8 @@
 
 pub mod cli;
 pub mod commands;
-pub mod dataset;
-pub mod decryption;
 pub mod describe;
-pub mod error;
 pub mod hex;
-pub mod manifest;
-pub mod profile;
+
+// Moram em `camazotz-sim` para o `simulate` e o executável gerado usarem o mesmo código.
+pub use camazotz_sim::cli::{dataset, decryption, error, manifest, profile};
