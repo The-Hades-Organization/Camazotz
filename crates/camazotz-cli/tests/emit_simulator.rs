@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use camazotz_sim::{Reply, score_peer_replies};
@@ -62,8 +62,18 @@ fn emit_named(spec: &Path, capture: &Path, out: &Path, name: &str, extra: &[&str
     camazotz(&args);
 }
 
+/// Os testes rodam em paralelo, mas cada crate gerado compila sozinho no alvo comum: vários linkers ao mesmo tempo
+/// esgotam disco e memória do runner (`ld` morre com Bus error).
+static COMPILING: Mutex<()> = Mutex::new(());
+
+fn one_build_at_a_time() -> MutexGuard<'static, ()> {
+    // Um teste que falhou segurando a trava não impede os demais de compilar.
+    COMPILING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Compila o crate gerado no alvo comum aos testes e devolve o executável.
 fn build(crate_dir: &Path, name: &str) -> PathBuf {
+    let _turn = one_build_at_a_time();
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-simulator-target");
     let build = Command::new("cargo")
         .args(["build", "--offline", "--quiet"])
@@ -761,6 +771,7 @@ fn emit_with_build_leaves_an_executable_in_bin_with_the_fidelity_of_simulate() {
     let crate_dir = dir.join("crate");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-simulator-target");
     let root = repo_root();
+    let turn = one_build_at_a_time();
     let output = Command::new(env!("CARGO_BIN_EXE_camazotz"))
         .args(["emit", "simulator", "--spec"])
         .arg(&spec)
@@ -775,6 +786,7 @@ fn emit_with_build_leaves_an_executable_in_bin_with_the_fidelity_of_simulate() {
         .env("CARGO_NET_OFFLINE", "true")
         .output()
         .expect("run camazotz emit simulator --build");
+    drop(turn);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let binary = crate_dir.join("bin/device-built");
     assert!(binary.is_file(), "no executable in {}", binary.display());
