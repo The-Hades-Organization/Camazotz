@@ -73,7 +73,7 @@ impl TimingMode {
     pub fn shape(self, recording: Recording) -> Result<Recording, SimError> {
         match self {
             Self::Recorded => Ok(recording),
-            Self::None => Recording::new(recording.messages().to_vec()),
+            Self::None => Ok(recording.without_delays()),
             Self::Scaled(_) => {
                 let delays = (0..recording.messages().len())
                     .map(|index| self.apply(recording.delay_before(index)))

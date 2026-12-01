@@ -7,7 +7,7 @@
 //! Em protocolos texto/híbridos o eco é um token do cabeçalho (identificador de transação em ASCII) e não uma janela
 //! de bytes fixa; quando há chave de tipo, a resposta só se liga a um pedido da mesma chave.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::framing::confidence_from_count;
 use crate::tlv_key;
@@ -141,6 +141,8 @@ struct Echo {
     distinct_share: f32,
     /// Respostas comparadas na detecção.
     comparable: usize,
+    /// Pedidos cujo valor não se repete na sessão: só nesses o valor diz qual pedido a resposta fecha.
+    unique: usize,
 }
 
 fn window_candidates() -> Vec<Extract> {
@@ -204,18 +206,23 @@ fn detect_echo(sessions: &[SessionMessages], bytes: &[&[u8]], candidates: &[Extr
         let mut comparable = 0usize;
         let mut matching = 0usize;
         let mut distinct: BTreeSet<&[u8]> = BTreeSet::new();
+        let mut unique = 0usize;
         for session in sessions {
-            let sent: BTreeSet<&[u8]> = session
+            let mut sent: BTreeMap<&[u8], usize> = BTreeMap::new();
+            for value in session
                 .requests
                 .iter()
                 .filter_map(|request| extract.read(bytes[*request]))
-                .collect();
+            {
+                *sent.entry(value).or_default() += 1;
+            }
+            unique += sent.values().filter(|times| **times == 1).count();
             for response in &session.responses {
                 let Some(value) = extract.read(bytes[*response]) else {
                     continue;
                 };
                 comparable += 1;
-                if sent.contains(value) {
+                if sent.contains_key(value) {
                     matching += 1;
                     distinct.insert(value);
                 }
@@ -235,6 +242,7 @@ fn detect_echo(sessions: &[SessionMessages], bytes: &[&[u8]], candidates: &[Extr
                 distinct: distinct.len(),
                 distinct_share,
                 comparable,
+                unique,
             });
         }
     }
@@ -278,12 +286,18 @@ fn pair_by_echo(
 /// captura para outra. Por isso o critério não depende de quais pares ela formou. O bloco toma o lugar quando pareia e
 /// distingue ao menos tanto quanto ela; parear mais sozinho não basta, porque um conteúdo repetido também pareia.
 ///
+/// No empate de pares e de valores distintos, quem decide é quantos pedidos o valor identifica sozinho: um conteúdo
+/// repetido (um nome ecoado) pareia pela ordem e trocaria o id quando as respostas chegam fora de ordem.
+///
 /// Sem eco nenhum, o bloco precisa parear quase todas as respostas: um eco que só parte dos tipos carrega trocaria o
 /// pareamento por ordem por um parcial.
 fn block_reads_better(block: (&Echo, usize), current: Option<(&Echo, usize)>, responses: usize) -> bool {
     let (block, block_pairs) = block;
     match current {
-        Some((current, pairs)) => block_pairs >= pairs && block.distinct >= current.distinct,
+        Some((current, pairs)) => {
+            let tie = block_pairs == pairs && block.distinct == current.distinct;
+            block_pairs >= pairs && block.distinct >= current.distinct && (!tie || block.unique >= current.unique)
+        }
         None => block_pairs as f32 >= MIN_ECHO_MATCH * responses as f32,
     }
 }
@@ -432,6 +446,47 @@ mod tests {
         outer.extend(block(operation, &inner));
         outer.extend(block(0x04, &vec![0x55; data]));
         block(0x30, &outer)
+    }
+
+    /// `[operação [id], [nome]]`: o nome ecoado se repete na sessão, o id não.
+    fn named(operation: u8, id: u8, name: u8) -> Vec<u8> {
+        let mut outer = block(operation, &block(0x02, &[0x40, id]));
+        outer.extend(block(0x30, &block(0x04, &[name; 4])));
+        block(0x30, &outer)
+    }
+
+    /// Os ids recomeçam a cada sessão e há tantos nomes quanto ids ao todo: pares e valores distintos empatam.
+    #[test]
+    fn given_ids_restarting_per_session_and_a_repeated_name_when_pairing_then_the_id_keeps_the_pairing() {
+        let mut messages = Vec::new();
+        let mut sessions = Vec::new();
+        for session_index in 0..4u8 {
+            let mut session = SessionMessages {
+                requests: Vec::new(),
+                responses: Vec::new(),
+            };
+            let name = |id: u8| 0x61 + session_index * 2 + id / 4;
+            for id in 0..8u8 {
+                session.requests.push(messages.len());
+                messages.push(named(0xa0, id, name(id)));
+            }
+            // As respostas chegam na ordem inversa.
+            for id in (0..8u8).rev() {
+                session.responses.push(messages.len());
+                messages.push(named(0xa2, id, name(id)));
+            }
+            sessions.push(session);
+        }
+        let bytes: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
+        let keys = vec![None; bytes.len()];
+
+        let result = pair(&sessions, &bytes, &keys, None).expect("pairing");
+
+        assert_eq!(result.pairs.len(), 32);
+        for (request, response) in result.pairs {
+            // Pedido e resposta têm o mesmo tamanho e só diferem na operação.
+            assert_eq!(bytes[request][4..], bytes[response][4..], "{:?}", result.method);
+        }
     }
 
     #[test]
