@@ -440,6 +440,12 @@ fn opens_header_block(after: &[u8]) -> bool {
     after.starts_with(b"\r\n") || (name > 0 && after.get(name) == Some(&b':'))
 }
 
+/// A mensagem é um bloco de cabeçalhos que abre com uma linha de estado.
+fn is_status_line(message: &[u8]) -> bool {
+    let view = key_view(message);
+    view.bytes.len() < message.len() && view.bytes.split(|byte| *byte == b' ').next().is_some_and(is_version)
+}
+
 /// Num bloco de cabeçalhos a chave sai só da linha inicial: os valores dos cabeçalhos mudam de tamanho e de ordem de um
 /// cliente para outro. Na linha de estado vale até o código. Na linha de pedido com alvo absoluto (ou `*`) vale só o
 /// método: o alvo leva o endereço do dispositivo. Outra mensagem fica inteira.
@@ -686,7 +692,8 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     result
 }
 
-/// Pareia pedidos e respostas por sessão e liga cada tipo de resposta ao tipo de pedido mais frequente.
+/// Pareia pedidos e respostas por sessão e liga cada tipo de resposta ao tipo de pedido mais frequente, ou a vários
+/// quando a resposta não diz a que operação responde.
 fn link_requests(
     result: &mut TypeAnalysis,
     refs: &[MessageRef],
@@ -847,6 +854,27 @@ fn link_requests(
                 result.types[response_type].id
             ));
         }
+        // Linha de estado não diz a que operação responde: o mesmo código atende a todos os pedidos com que tem par.
+        // Ligar só ao mais frequente deixaria os demais sem troca gravada no simulador.
+        // Não vale para o tipo por opcode: ali a linha de estado divide o sentido com dados que não
+        // são resposta, e o vínculo restringiria o simulador a pares que a ordem da sessão não prova.
+        if by_request.len() > 1
+            && result.types[response_type].opcode.is_none()
+            && result.types[response_type]
+                .messages
+                .iter()
+                .all(|message| is_status_line(bytes[*message]))
+        {
+            result.types[response_type].responds_to = Some(link_all_methods(
+                &result.types,
+                &by_request,
+                *best_type,
+                total,
+                confidence,
+                LinkBasis::StatusLine,
+            ));
+            continue;
+        }
         if share < MIN_LINK_SHARE {
             result.warnings.push(format!(
                 "responses of type {} are split among several request types: no link recorded",
@@ -932,6 +960,7 @@ fn pair_by_echoed_token(
 enum LinkBasis {
     EchoedId,
     SessionOrder,
+    StatusLine,
 }
 
 impl LinkBasis {
@@ -939,6 +968,7 @@ impl LinkBasis {
         match self {
             Self::EchoedId => "the echoed id confirms each pair",
             Self::SessionOrder => "the session order pairs each response with its request (every session alternates)",
+            Self::StatusLine => "a status line names no operation, so each one it was paired with is linked",
         }
     }
 }

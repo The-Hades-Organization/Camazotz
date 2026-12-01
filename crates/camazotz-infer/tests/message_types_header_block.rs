@@ -96,3 +96,23 @@ fn given_bodies_of_many_lengths_when_inferring_then_the_path_is_the_key_in_every
         assert_eq!(keys("soapweb", run, MessageRole::Request), expected(1, &paths), "{run}");
     }
 }
+
+#[test]
+fn given_a_status_shared_by_several_operations_when_linking_then_no_operation_is_left_unanswered() {
+    for corpus in ["soapweb", "streamctl"] {
+        for run in RUNS {
+            let types = analyse(corpus, run).types;
+            let requests: BTreeSet<&str> = types
+                .iter()
+                .filter(|kind| kind.role == MessageRole::Request)
+                .map(|kind| kind.id.as_str())
+                .collect();
+            let answered: BTreeSet<&str> = types
+                .iter()
+                .filter_map(|kind| kind.responds_to.as_ref())
+                .flat_map(|pairing| pairing.links().map(|(request, _)| request))
+                .collect();
+            assert_eq!(answered, requests, "{corpus}/{run}");
+        }
+    }
+}
