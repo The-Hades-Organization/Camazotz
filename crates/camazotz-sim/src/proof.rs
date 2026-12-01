@@ -1,0 +1,383 @@
+//! Prova de senha: um valor do pedido que é o resumo de campos voláteis do mesmo pedido com a senha. A senha não
+//! trafega, então a receita não sai da captura sozinha: com a senha dada pelo operador, procura-se a concatenação que
+//! reproduz os valores gravados, e o simulador passa a conferir a mesma conta em cada pedido novo.
+//!
+//! Os valores são lidos pelo nome que o texto dá a eles (elemento, chave ou cabeçalho), não pela posição: o nonce e a
+//! data mudam a cada pedido e o resto do pedido muda de tamanho entre operações.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use sha1::{Digest, Sha1};
+use sha2::Sha256;
+
+use crate::hex;
+
+/// Bytes que separam um valor do texto em volta.
+const DELIMITERS: &[u8] = b"<>\"' \r\n\t,;{}[]";
+/// Teto de nomes distintos lidos por mensagem: limita a busca sobre uma entrada de fora.
+const MAX_NAMES: usize = 64;
+/// Teto de tamanho de um nome ou valor considerado.
+const MAX_TOKEN: usize = 256;
+const SHA1_LEN: usize = 20;
+const SHA256_LEN: usize = 32;
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Como um valor é escrito no texto, quando é a codificação de bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Base64,
+    Hex,
+}
+
+impl Encoding {
+    fn decode(self, text: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Self::Base64 => base64_decode(text),
+            Self::Hex => hex::decode(std::str::from_utf8(text).ok()?).ok(),
+        }
+    }
+}
+
+/// Um pedaço da entrada do resumo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    /// O valor de um nome, como texto ou decodificado.
+    Value {
+        name: String,
+        decoded: Option<Encoding>,
+    },
+    Secret,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Recipe {
+    proof: String,
+    encoding: Encoding,
+    parts: Vec<Part>,
+}
+
+/// A receita achada na gravação e a senha que a alimenta.
+#[derive(Clone)]
+pub(crate) struct Proof {
+    recipe: Recipe,
+    secret: Vec<u8>,
+}
+
+/// A senha nunca sai na formatação.
+impl fmt::Debug for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Proof({:?})", self.recipe)
+    }
+}
+
+impl Proof {
+    /// Procura nos pedidos gravados o resumo de até dois valores com `secret`, ao menos um deles volátil. Um resumo
+    /// criptográfico que
+    /// confere uma vez não é coincidência, então um pedido basta; os pedidos de senha errada só não confirmam nada.
+    pub(crate) fn learn(requests: &[&[u8]], secret: &[u8]) -> Option<Self> {
+        let named: Vec<BTreeMap<String, &[u8]>> = requests.iter().map(|request| named_values(request)).collect();
+        let volatile = volatile_names(&named);
+        for values in &named {
+            for (proof, text) in values {
+                for (encoding, wanted) in digests_in(text) {
+                    let inputs = inputs(values, proof);
+                    let found = candidates(&inputs)
+                        .filter(|parts| parts.iter().filter_map(name_of).any(|name| volatile.contains(name)))
+                        .find(|parts| digest(parts, values, secret, wanted.len()).as_ref() == Some(&wanted));
+                    if let Some(parts) = found {
+                        let recipe = Recipe {
+                            proof: proof.clone(),
+                            encoding,
+                            parts,
+                        };
+                        return Some(Self {
+                            recipe,
+                            secret: secret.to_vec(),
+                        });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// `Some(true)` quando a prova do pedido confere com a senha, `Some(false)` quando não confere, `None` quando o
+    /// pedido não traz a prova (ou os valores de que ela é feita) e portanto não há o que julgar.
+    pub(crate) fn verdict(&self, request: &[u8]) -> Option<bool> {
+        let values = named_values(request);
+        let text = values.get(&self.recipe.proof)?;
+        let has_inputs = self.recipe.parts.iter().all(|part| match part {
+            Part::Value { name, .. } => values.contains_key(name),
+            Part::Secret => true,
+        });
+        if !has_inputs {
+            return None;
+        }
+        let Some(given) = self.recipe.encoding.decode(text) else {
+            return Some(false);
+        };
+        Some(digest(&self.recipe.parts, &values, &self.secret, given.len()) == Some(given))
+    }
+}
+
+/// O resumo das partes com o algoritmo do tamanho `len`; `None` quando falta um valor, ele não decodifica ou nenhum
+/// algoritmo tem esse tamanho.
+fn digest(parts: &[Part], values: &BTreeMap<String, &[u8]>, secret: &[u8], len: usize) -> Option<Vec<u8>> {
+    let mut input = Vec::new();
+    for part in parts {
+        match part {
+            Part::Secret => input.extend_from_slice(secret),
+            Part::Value { name, decoded: None } => input.extend_from_slice(values.get(name)?),
+            Part::Value {
+                name,
+                decoded: Some(encoding),
+            } => input.extend(encoding.decode(values.get(name)?)?),
+        }
+    }
+    match len {
+        SHA1_LEN => Some(Sha1::digest(&input).to_vec()),
+        SHA256_LEN => Some(Sha256::digest(&input).to_vec()),
+        _ => None,
+    }
+}
+
+/// As leituras de `text` que têm o tamanho de um resumo conhecido.
+fn digests_in(text: &[u8]) -> impl Iterator<Item = (Encoding, Vec<u8>)> + '_ {
+    [Encoding::Hex, Encoding::Base64].into_iter().filter_map(|encoding| {
+        let bytes = encoding.decode(text)?;
+        matches!(bytes.len(), SHA1_LEN | SHA256_LEN).then_some((encoding, bytes))
+    })
+}
+
+/// Nomes cujo valor muda entre os pedidos que o trazem.
+fn volatile_names<'a>(named: &'a [BTreeMap<String, &[u8]>]) -> BTreeSet<&'a str> {
+    let mut first: BTreeMap<&str, &[u8]> = BTreeMap::new();
+    let mut volatile = BTreeSet::new();
+    for (name, value) in named.iter().flatten() {
+        let seen = *first.entry(name).or_insert(value);
+        if seen != *value {
+            volatile.insert(name.as_str());
+        }
+    }
+    volatile
+}
+
+/// As formas em que cada valor do pedido pode entrar no resumo: o texto e, quando decodifica, os bytes.
+fn inputs(values: &BTreeMap<String, &[u8]>, proof: &str) -> Vec<Part> {
+    values
+        .iter()
+        .filter(|(name, _)| name.as_str() != proof)
+        .flat_map(|(name, value)| {
+            let decoded = [Encoding::Base64, Encoding::Hex]
+                .into_iter()
+                .filter(|encoding| encoding.decode(value).is_some())
+                .map(Some);
+            std::iter::once(None).chain(decoded).map(|decoded| Part::Value {
+                name: name.clone(),
+                decoded,
+            })
+        })
+        .collect()
+}
+
+/// Um ou dois valores de nomes distintos, com a senha em qualquer posição.
+fn candidates(inputs: &[Part]) -> impl Iterator<Item = Vec<Part>> + '_ {
+    let one = inputs.iter().map(|part| vec![part.clone()]);
+    let two = inputs.iter().flat_map(move |first| {
+        inputs
+            .iter()
+            .filter(move |second| name_of(second) != name_of(first))
+            .map(move |second| vec![first.clone(), second.clone()])
+    });
+    one.chain(two).flat_map(|parts| {
+        (0..=parts.len()).map(move |position| {
+            let mut with_secret = parts.clone();
+            with_secret.insert(position, Part::Secret);
+            with_secret
+        })
+    })
+}
+
+fn name_of(part: &Part) -> Option<&str> {
+    match part {
+        Part::Value { name, .. } => Some(name),
+        Part::Secret => None,
+    }
+}
+
+/// Cada valor do texto pelo nome que o precede; vale a primeira ocorrência de cada nome.
+fn named_values(message: &[u8]) -> BTreeMap<String, &[u8]> {
+    let mut values = BTreeMap::new();
+    let mut start = 0;
+    for end in 0..=message.len() {
+        if end < message.len() && !DELIMITERS.contains(&message[end]) {
+            continue;
+        }
+        let token = &message[start..end];
+        if !token.is_empty() && token.len() <= MAX_TOKEN {
+            if let Some(name) = name_before(&message[..start]) {
+                values.entry(name).or_insert(token);
+                if values.len() == MAX_NAMES {
+                    break;
+                }
+            }
+        }
+        start = end + 1;
+    }
+    values
+}
+
+/// O nome de um valor: o elemento que ele preenche (sem prefixo de espaço de nomes) ou a chave, atributo ou cabeçalho
+/// que vem antes dele.
+fn name_before(before: &[u8]) -> Option<String> {
+    let name = if let Some(tag) = before.strip_suffix(b">") {
+        let open = tag.iter().rposition(|&byte| byte == b'<')?;
+        let element = tag[open + 1..].split(|byte| b" \r\n\t/".contains(byte)).next()?;
+        element.rsplit(|&byte| byte == b':').next()?
+    } else {
+        let end = before.iter().rposition(|byte| !b"\"' \t:=".contains(byte))? + 1;
+        let word = &before[..end];
+        let begin = word
+            .iter()
+            .rposition(|byte| DELIMITERS.contains(byte) || b":=".contains(byte))
+            .map_or(0, |at| at + 1);
+        &word[begin..]
+    };
+    if name.is_empty() || name.len() > MAX_TOKEN {
+        return None;
+    }
+    std::str::from_utf8(name).ok().map(str::to_owned)
+}
+
+/// Base64 do alfabeto padrão, com o preenchimento obrigatório.
+fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
+    // Resto por máscara em vez de `is_multiple_of`, que só existe depois do MSRV (1.88).
+    if text.is_empty() || text.len() & 3 != 0 {
+        return None;
+    }
+    let data = text
+        .strip_suffix(b"==")
+        .or_else(|| text.strip_suffix(b"="))
+        .unwrap_or(text);
+    let mut bytes = Vec::with_capacity(data.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0_u32, 0_u32);
+    for byte in data {
+        let value = BASE64.iter().position(|digit| digit == byte)?;
+        buffer = ((buffer << 6) | value as u32) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((buffer >> bits) as u8);
+        }
+    }
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &[u8] = b"fictitious-secret";
+
+    fn base64(bytes: &[u8]) -> String {
+        let mut text = String::new();
+        for chunk in bytes.chunks(3) {
+            let mut block = [0_u8; 3];
+            block[..chunk.len()].copy_from_slice(chunk);
+            let word = u32::from_be_bytes([0, block[0], block[1], block[2]]);
+            for index in 0..4 {
+                if index <= chunk.len() {
+                    text.push(char::from(BASE64[(word >> (18 - 6 * index)) as usize & 63]));
+                } else {
+                    text.push('=');
+                }
+            }
+        }
+        text
+    }
+
+    /// Prova `SHA-1(bytes do nonce + data + senha)` num corpo com marcação.
+    fn markup(nonce: u8, secret: &[u8]) -> Vec<u8> {
+        let raw = [nonce; 16];
+        let when = format!("2030-01-01T00:00:{nonce:02}Z");
+        let proof = Sha1::digest([&raw[..], when.as_bytes(), secret].concat());
+        format!(
+            "<a:Auth><a:Proof Type=\"digest\">{}</a:Proof><a:Nonce>{}</a:Nonce><a:At>{when}</a:At></a:Auth>",
+            base64(&proof),
+            base64(&raw)
+        )
+        .into_bytes()
+    }
+
+    /// Prova `SHA-256(senha + nonce + data)` em hexadecimal, em chaves de um objeto; a data é a mesma em todos.
+    fn object(nonce: u8) -> Vec<u8> {
+        let nonce = hex::encode(&[nonce; 8]);
+        let proof = Sha256::digest([SECRET, nonce.as_bytes(), b"1700"].concat());
+        format!(
+            "{{\"nonce\": \"{nonce}\", \"ts\": \"1700\", \"proof\": \"{}\"}}",
+            hex::encode(&proof)
+        )
+        .into_bytes()
+    }
+
+    fn learn(requests: &[Vec<u8>], secret: &[u8]) -> Option<Proof> {
+        let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+        Proof::learn(&requests, secret)
+    }
+
+    #[test]
+    fn learns_a_digest_over_decoded_nonce_and_date() {
+        // O primeiro pedido gravado tem a senha errada: a receita sai dos outros.
+        let requests = [markup(1, b"wrong"), markup(2, SECRET), markup(3, SECRET)];
+        let proof = learn(&requests, SECRET).unwrap();
+        assert_eq!(proof.verdict(&markup(40, SECRET)), Some(true));
+        assert_eq!(proof.verdict(&markup(40, b"wrong")), Some(false));
+        assert_eq!(proof.verdict(&requests[0]), Some(false));
+    }
+
+    #[test]
+    fn learns_a_digest_with_the_secret_first_and_a_value_that_never_changes() {
+        let proof = learn(&[object(1), object(2)], SECRET).unwrap();
+        assert_eq!(proof.verdict(&object(9)), Some(true));
+    }
+
+    #[test]
+    fn another_secret_finds_no_recipe() {
+        assert!(learn(&[markup(1, SECRET), markup(2, SECRET)], b"other").is_none());
+        assert!(learn(&[], SECRET).is_none());
+    }
+
+    #[test]
+    fn a_request_without_the_proof_is_not_judged() {
+        let proof = learn(&[markup(1, SECRET), markup(2, SECRET)], SECRET).unwrap();
+        assert_eq!(proof.verdict(b"<a:Ping/>"), None);
+        assert_eq!(proof.verdict(b"<a:Proof>abc</a:Proof>"), None);
+        let garbled = b"<Proof>!!</Proof><Nonce>AAAA</Nonce><At>x</At>";
+        assert_eq!(proof.verdict(garbled), Some(false));
+    }
+
+    #[test]
+    fn the_secret_stays_out_of_debug_output() {
+        let proof = learn(&[markup(1, SECRET), markup(2, SECRET)], SECRET).unwrap();
+        assert!(!format!("{proof:?}").contains("fictitious"));
+    }
+
+    #[test]
+    fn values_are_named_by_element_key_attribute_and_header() {
+        let values = named_values(b"X-Proof: abc\r\n<n:Id kind=\"k\">7</n:Id>{\"key\":\"v\"}");
+        assert_eq!(values.get("X-Proof"), Some(&&b"abc"[..]));
+        assert_eq!(values.get("Id"), Some(&&b"7"[..]));
+        assert_eq!(values.get("kind"), Some(&&b"k"[..]));
+        assert_eq!(values.get("key"), Some(&&b"v"[..]));
+    }
+
+    #[test]
+    fn base64_rejects_bad_length_and_alphabet() {
+        assert_eq!(base64_decode(b"TWFu"), Some(b"Man".to_vec()));
+        assert_eq!(base64_decode(b"TQ=="), Some(b"M".to_vec()));
+        assert_eq!(base64_decode(b""), None);
+        assert_eq!(base64_decode(b"TWF"), None);
+        assert_eq!(base64_decode(b"TW-u"), None);
+    }
+}

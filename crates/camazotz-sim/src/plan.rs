@@ -28,10 +28,11 @@ use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{
     carries_second_level_block, classify_in, classify_reply, flagged_opcode, is_answered, signature_len,
 };
+use crate::proof::Proof;
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
-    NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
-    similarity,
+    NEAREST, PROOF_REFUSED, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields,
+    shared_tokens, similarity,
 };
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
@@ -119,6 +120,8 @@ struct Exchange {
     response: Vec<u8>,
     /// Valores dos campos seletores do pedido gravado; `None` quando o tipo não tem seletor.
     selector: Option<SelectorValues>,
+    /// A resposta é a recusa que o dispositivo deu a uma prova de senha que não confere.
+    refusal: bool,
 }
 
 /// A troca escolhida para um pedido e por que a escolha saiu assim.
@@ -278,6 +281,8 @@ pub struct Plan {
     /// Byte de preenchimento que o cliente de um fluxo de texto por linha deixa depois do fim de linha; na gravação
     /// enquadrada ele abre a mensagem seguinte, e o simulador alinha o pedido recebido a esse formato.
     line_padding: Option<u8>,
+    /// Conferência da prova de senha dos pedidos; `None` sem a senha do operador.
+    proof: Option<Proof>,
 }
 
 impl Plan {
@@ -426,6 +431,7 @@ impl Plan {
             identity: None,
             request_starts: None,
             line_padding: None,
+            proof: None,
         };
         plan.check_framing();
         plan.request_starts = plan.leading_bytes();
@@ -472,6 +478,46 @@ impl Plan {
         self.identity = Some(Arc::new(swap));
         self.assigned_sessions = Arc::default();
         Ok(self)
+    }
+
+    /// Passa a conferir a prova de senha de cada pedido com `password`: a que confere recebe a resposta da operação, a
+    /// que não confere recebe a recusa gravada. Falha quando nenhum pedido gravado prova essa senha, para o simulador
+    /// não seguir aceitando qualquer uma.
+    pub fn with_password(mut self, password: &[u8]) -> Result<Self, SimError> {
+        let requests: Vec<&[u8]> = self
+            .exchanges
+            .iter()
+            .map(|exchange| exchange.request.as_slice())
+            .collect();
+        let proof = Proof::learn(&requests, password).ok_or(SimError::NoPasswordProof)?;
+        let verdicts: Vec<Option<bool>> = requests.iter().map(|request| proof.verdict(request)).collect();
+        // Recusa é a resposta que só quem não confere recebe: um segundo usuário, com outra senha, falha na conta mas
+        // recebe as mesmas respostas de quem confere.
+        let outcome = |exchange: &Exchange| {
+            let first_line = exchange
+                .response
+                .split(|&byte| byte == b'\n')
+                .next()
+                .unwrap_or_default();
+            (exchange.response_type, first_line.to_vec())
+        };
+        let accepted: BTreeSet<(usize, Vec<u8>)> = self
+            .exchanges
+            .iter()
+            .zip(&verdicts)
+            .filter(|(_, verdict)| **verdict == Some(true))
+            .map(|(exchange, _)| outcome(exchange))
+            .collect();
+        for (exchange, verdict) in self.exchanges.iter_mut().zip(&verdicts) {
+            exchange.refusal = *verdict == Some(false) && !accepted.contains(&outcome(exchange));
+        }
+        self.proof = Some(proof);
+        Ok(self)
+    }
+
+    /// A gravação tem uma recusa para dar a quem erra a senha.
+    pub fn has_recorded_refusal(&self) -> bool {
+        self.exchanges.iter().any(|exchange| exchange.refusal)
     }
 
     /// Mensagens da gravação que o plano guarda (índice do tipo, bytes).
@@ -712,7 +758,10 @@ impl Plan {
         }
         // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
         let mut response = exchange.map(|exchange| {
-            let write_failure = kind.and_then(|index| self.store_write(index, request));
+            // Pedido recusado não escreve nada no dispositivo.
+            let write_failure = kind
+                .filter(|_| selection != Some(PROOF_REFUSED))
+                .and_then(|index| self.store_write(index, request));
             let mut response = self.render_shifted(
                 state,
                 exchange.response_type,
@@ -860,6 +909,17 @@ impl Plan {
         {
             of_kind.retain(|exchange| flagged_opcode(ty, &exchange.request) == flags);
         }
+        match self.proof.as_ref().and_then(|proof| proof.verdict(request)) {
+            Some(true) => of_kind.retain(|exchange| !exchange.refusal),
+            Some(false) => {
+                return Found {
+                    exchange: self.refusal_for(kind),
+                    dependent: false,
+                    selection: Some(PROOF_REFUSED),
+                };
+            }
+            None => {}
+        }
         let selected = self
             .selectors
             .values(kind, &self.spec.messages[kind], request)
@@ -977,6 +1037,15 @@ impl Plan {
             dependent,
             selection: Some(selection),
         }
+    }
+
+    /// A recusa gravada: a do próprio tipo de pedido ou, sem ela, a de outro, porque a recusa é da credencial e não da
+    /// operação. `None` quando a gravação não tem recusa: o simulador não inventa uma.
+    fn refusal_for(&self, kind: usize) -> Option<&Exchange> {
+        let refusals = || self.exchanges.iter().filter(|exchange| exchange.refusal);
+        refusals()
+            .find(|exchange| exchange.request_type == kind)
+            .or_else(|| refusals().next())
     }
 
     /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
@@ -1995,6 +2064,7 @@ fn pair_up(
                         response_type: kind,
                         response: message.bytes.clone(),
                         selector: None,
+                        refusal: false,
                     });
                 }
             }

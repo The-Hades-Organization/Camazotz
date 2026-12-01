@@ -15,6 +15,8 @@ pub enum SimError {
     InvalidRecording(String),
     /// A gravação não tem nenhum par pedido/resposta nem abertura que o simulador possa repetir.
     NothingToReplay,
+    /// Nenhum pedido gravado traz um resumo que se reproduza com a senha dada.
+    NoPasswordProof,
     /// O peer mandou mais bytes sem fechar uma mensagem do que o teto configurado.
     MessageTooLarge { limit: usize },
     /// O script de eventos não lê ou não casa com a especificação.
@@ -36,6 +38,11 @@ impl fmt::Display for SimError {
                 f,
                 "the recording has no request/response pair or device-initiated message to replay"
             ),
+            Self::NoPasswordProof => write!(
+                f,
+                "no recorded request carries a proof computed with this password (SHA-1 or SHA-256 over up to two \
+                 request values and the password)"
+            ),
             Self::MessageTooLarge { limit } => {
                 write!(f, "peer sent more than {limit} bytes without completing a message")
             }
@@ -56,6 +63,7 @@ impl std::error::Error for SimError {
             Self::Identity(err) => Some(err),
             Self::InvalidRecording(_)
             | Self::NothingToReplay
+            | Self::NoPasswordProof
             | Self::MessageTooLarge { .. }
             | Self::InvalidEvents(_) => None,
         }

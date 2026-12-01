@@ -58,6 +58,10 @@ pub struct SimulateArgs {
     /// state lives in memory and is lost on exit.
     #[arg(long, value_name = "DIR")]
     pub state_dir: Option<PathBuf>,
+    /// File whose first line is the password of the recorded client. When a request proves the password with a digest
+    /// over its own values, the simulator checks that digest and answers a wrong one with the recorded refusal.
+    #[arg(long, value_name = "FILE")]
+    pub password_file: Option<PathBuf>,
     /// Serial the simulated device reports instead of the recorded one (same width; text).
     #[arg(long, value_name = "SERIAL", conflicts_with = "identity_file")]
     pub serial: Option<String>,
@@ -172,6 +176,18 @@ pub async fn run(args: &SimulateArgs) -> Result<(), CliError> {
         plan = plan
             .with_store(Arc::new(store))
             .map_err(|err| CliError::failure(err.to_string()))?;
+    }
+    if let Some(path) = &args.password_file {
+        let text = std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?;
+        let password = text.lines().next().filter(|line| !line.is_empty());
+        let password =
+            password.ok_or_else(|| CliError::usage(format!("{}: the first line is empty", path.display())))?;
+        plan = plan
+            .with_password(password.as_bytes())
+            .map_err(|err| CliError::failure(err.to_string()))?;
+        if !plan.has_recorded_refusal() {
+            eprintln!("warning: the recording has no refused request: a wrong password gets no response");
+        }
     }
     for warning in plan.warnings() {
         eprintln!("warning: {warning}");
