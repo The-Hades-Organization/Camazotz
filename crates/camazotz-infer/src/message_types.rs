@@ -458,6 +458,8 @@ fn key_view(message: &[u8]) -> KeyView<'_> {
         }
         _ => return whole,
     };
+    // O espaço depois do último token fica na vista: sem ele, o separador NUL leria a vista cortada como um token só.
+    let cut = cut.map(|cut| line.len().min(cut + 1));
     KeyView {
         bytes: cut.map_or(line, |cut| &line[..cut]),
         cut_inside_line: cut.is_some_and(|cut| cut < line.len()),
@@ -929,7 +931,7 @@ mod tests {
     #[test]
     fn given_an_absolute_target_when_viewing_the_key_then_only_the_method_is_left() {
         let view = key_view(b"OPTIONS stc://10.0.0.1:554/a STC/1.0\r\nCSeq: 1\r\n\r\n");
-        assert_eq!(view.bytes, b"OPTIONS");
+        assert_eq!(view.bytes, b"OPTIONS ");
         assert!(view.cut_inside_line);
     }
 
@@ -943,7 +945,7 @@ mod tests {
     #[test]
     fn given_a_status_line_when_viewing_the_key_then_it_ends_at_the_code() {
         let view = key_view(b"HTTP/1.1 404 Not Found\r\n\r\n");
-        assert_eq!(view.bytes, b"HTTP/1.1 404");
+        assert_eq!(view.bytes, b"HTTP/1.1 404 ");
     }
 
     #[test]
