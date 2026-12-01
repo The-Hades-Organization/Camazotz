@@ -1346,7 +1346,8 @@ fn comparable_framing(framing: Option<&StreamFraming>) -> Option<StreamFraming> 
     let mut framing = framing.cloned();
     match &mut framing {
         Some(
-            StreamFraming::HeaderBlock { length_header } | StreamFraming::InterleavedHeaderBlock { length_header, .. },
+            StreamFraming::HeaderBlock { length_header, .. }
+            | StreamFraming::InterleavedHeaderBlock { length_header, .. },
         ) => {
             if let Some(name) = length_header {
                 name.make_ascii_lowercase();

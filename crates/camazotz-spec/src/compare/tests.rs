@@ -587,9 +587,8 @@ fn framed(to_device: Option<StreamFraming>) -> Spec {
 }
 
 fn header_block(name: &str) -> Option<StreamFraming> {
-    Some(StreamFraming::HeaderBlock {
-        length_header: Some(name.to_string()),
-    })
+    // Pela forma do arquivo, para o teste não depender dos outros parâmetros da variante.
+    Some(serde_json::from_value(json!({ "kind": "header_block", "length_header": name })).unwrap())
 }
 
 #[test]
