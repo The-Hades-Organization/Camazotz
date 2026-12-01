@@ -708,7 +708,7 @@ fn a_channel_that_cannot_bind_does_not_stop_the_other_one() {
     assert!(!stderr.contains("error: channel `lines`"), "{stderr}");
 }
 
-/// Na inferência de `jsonline`, um só tipo de resposta atende todos os pedidos, e `get_item` é o primeiro deles.
+/// Na inferência de `jsonline`, um só tipo de resposta atende todos os pedidos, e `get_config` é o primeiro deles na spec.
 #[test]
 fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regeneration() {
     let channels = Channels::prepare("dispatch");
@@ -723,7 +723,7 @@ fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regen
     let hooks = format!(
         "use crate::handlers::lines::Handlers;\n\n#[derive(Default)]\npub struct Behavior;\n\n\
          impl Handlers for Behavior {{\n{}{}}}\n",
-        method("get_item"),
+        method("get_config"),
         method("get_version")
     );
     let path = channels.crate_dir().join("src/hooks/lines.rs");
@@ -734,14 +734,17 @@ fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regen
 
     let mut running = Running::spawn(both_channels(&binary));
     let mut link = Link::connect(&running.select("lines").address, Wire::Lines);
-    // `get_config` não foi sobrescrito: cai no método do primeiro pedido, `get_item`.
+    // `get_item` não foi sobrescrito: cai no método do primeiro pedido, `get_config`.
     for (name, method) in [
         ("get_version", "get_version"),
-        ("get_item", "get_item"),
-        ("get_config", "get_item"),
+        ("get_config", "get_config"),
+        ("get_item", "get_config"),
     ] {
         link.send(format!("{{\"id\":1,\"method\":\"{name}\",\"params\":[]}}\n").as_bytes());
-        let reply = link.receive(Wire::Lines).expect("a reply from the hook");
+        // As notificações gravadas do dispositivo (`from_device.key_method`) podem chegar antes da resposta.
+        let reply = std::iter::from_fn(|| link.receive(Wire::Lines).ok())
+            .find(|line| !line.starts_with(b"{\"method\""))
+            .expect("a reply from the hook");
         assert_eq!(
             String::from_utf8_lossy(&reply),
             format!("{method} to_device.key_{name}\n")

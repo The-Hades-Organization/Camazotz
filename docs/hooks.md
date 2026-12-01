@@ -54,7 +54,8 @@ multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel'
 | `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond` |
 
 A reply type that answers several requests calls the `<type>_respond` of the request received. A method you do not
-override there falls back to the first request's, so hooks that handle every case in that one method keep working. A
+override there falls back to the first request's, so hooks that handle every case in that one method keep working. The
+first request is the one listed first in the specification's `messages`, which need not be the reply's `responds_to`. A
 request the specification does not recognise goes to the first one's too. The generated `handlers` file shows which
 methods fall back.
 
