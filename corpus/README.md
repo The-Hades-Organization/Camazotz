@@ -71,7 +71,7 @@ python3 corpus/scripts/generate.py --check
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `interleaved`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `httpauth`, `soapweb`, `streamctl`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `interleaved`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `httpauth`, `soapweb`, `streamctl`, `playvariant`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.

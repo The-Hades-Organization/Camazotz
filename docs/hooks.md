@@ -17,8 +17,10 @@ cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 ```
 
 The crate embeds `spec.json` and a `recording.jsonl` made from the recording (the specification alone is not enough:
-the simulator replays recorded responses). `--recording FILE` at run time swaps it. The run options are the ones of
-`camazotz simulate` except `--identity-file` and the target profile options.
+the simulator replays recorded responses). `--recording FILE` at run time swaps it. Each line of the file is one
+message, `{"direction": "client_to_device", "hex": "0a0b"}`, with optional `delay_ms` and `session` (the connection;
+written when the recording has more than one). The run options are the ones of `camazotz simulate` except
+`--identity-file` and the target profile options.
 
 | File | Who owns it |
 |---|---|

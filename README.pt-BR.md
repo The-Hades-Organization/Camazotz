@@ -12,7 +12,7 @@ O Camazotz recebe o tráfego entre um dispositivo e o cliente legítimo dele e e
 
 O objetivo principal é o item 2: chegar o mais perto possível de um simulador escrito à mão por quem conhece o dispositivo.
 
-> **Estado:** pré-1.0, versão atual 0.3.2. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
+> **Estado:** pré-1.0, versão atual 0.3.3. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
 
 O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um espaço que não vê pelo eco que volta; o Camazotz faz o mesmo com protocolos.
 
