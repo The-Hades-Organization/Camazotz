@@ -30,6 +30,18 @@ The session log records the state before and after each message and, at the end,
 
 When the spec has `selectors` for a request type, the simulator picks the recorded exchange by the selector values of the request (for example the resource path) before any other criterion, so a request answers with the body of the resource it asked for even when the order differs from the recording. A request with a known selector but unseen parameters is answered by the nearest exchange of the same selector instead of falling back to replay. The session log marks the reason as `selector` or `selector_nearest`. Specs without `selectors` keep the previous choice. Without a selector (a type whose values never repeat, such as writes seen once per path) and without a recorded exchange of the same content, the simulator compares the header of the request with the recorded ones ignoring the body, echoed fields and fields that change by themselves, and among those with the same header answers with the one that shares the most fields, the resource path included; it logs `nearest`. A header field that differs and is not echoed (an address, a parameter) still leaves the request unanswered, as before.
 
+## Password proofs
+
+Some clients prove the password inside each request with a digest over values that change every time, such as a nonce and a date. Such requests differ from each other only in those values, so without the password a wrong proof looks like a right one and gets the response of the operation.
+
+`camazotz simulate --password-file <FILE>` (first line of the file) closes that gap. At startup the simulator looks for the digest in the recorded requests: SHA-1 or SHA-256, written in base64 or hex, over the password and up to two other values of the same request (as text or decoded), at least one of which changes between requests. Values are found by the name the text gives them (element, key, attribute or header), not by offset. The search covers the first 64 recorded requests that carry a value the size of a digest. For each new request it repeats the calculation:
+
+- a proof that checks out is answered as before, never with a recorded refusal;
+- a proof that does not is answered with the recorded refusal (logged `proof_refused`) and writes nothing to the device state. A refusal is a response whose type and first line only requests with a failing proof received. Without one in the recording the request gets no response;
+- a request without the proof is not judged.
+
+The simulator does not start when no recorded request proves the given password. Not covered: HMAC, other hash functions, digests over three or more values or over values joined with separators, and refusals that share the first line with accepted responses. `fidelity` and `diff` do not take the password.
+
 ## Every response says where it came from
 
 Each response the simulator sends is tagged with the level that produced it. When the simulator falls back to a lower level (for example, to replay because a write could not be tied to any read), the session log records the reason. This makes the gap to the next level visible message by message, instead of a single score.
