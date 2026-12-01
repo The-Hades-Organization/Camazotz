@@ -577,6 +577,74 @@ fn given_the_same_sensitive_paths_in_another_order_when_compared_then_nothing_ch
     assert!(compare(&old, &new).unwrap().changes.is_empty());
 }
 
+#[test]
+fn given_a_sensitive_mark_removed_when_compared_then_it_is_breaking() {
+    let comparison = compare(&marked(&[None]), &marked(&[])).unwrap();
+    assert_eq!(kinds(&comparison.changes), [ChangeKind::SensitiveMarkRemoved]);
+    assert!(comparison.changes[0].breaking);
+    assert_eq!(comparison.changes[0].old, json!({ "offset": 0, "paths": [null] }));
+    assert_eq!(comparison.changes[0].new, Value::Null);
+    assert_eq!(comparison.changes[0].what, "sensitive mark removed (whole field)");
+}
+
+#[test]
+fn given_a_sensitive_mark_added_when_compared_then_it_is_not_breaking() {
+    let comparison = compare(&marked(&[]), &marked(&[Some("/30/a0")])).unwrap();
+    assert_eq!(kinds(&comparison.changes), [ChangeKind::SensitiveMarkAdded]);
+    assert!(!comparison.changes[0].breaking);
+    assert_eq!(comparison.changes[0].old, Value::Null);
+    assert_eq!(comparison.changes[0].new, json!({ "offset": 0, "paths": ["/30/a0"] }));
+    assert_eq!(comparison.changes[0].what, "sensitive mark added (/30/a0)");
+}
+
+#[test]
+fn given_another_sensitive_kind_when_compared_then_it_is_breaking() {
+    let old = marked(&[Some("/30/a0")]);
+    let mut new = marked(&[Some("/30/a0")]);
+    new.sensitive[0].kind = crate::sensitive::SensitiveKind::Serial;
+    let comparison = compare(&old, &new).unwrap();
+    assert_eq!(kinds(&comparison.changes), [ChangeKind::SensitiveKindChanged]);
+    assert!(comparison.changes[0].breaking);
+    assert_eq!(
+        comparison.changes[0].new,
+        json!({ "offset": 0, "path": "/30/a0", "kinds": ["serial"] })
+    );
+    assert_eq!(
+        comparison.changes[0].what,
+        "sensitive kind credential -> serial at /30/a0"
+    );
+    new.sensitive[0].path = Some("/30/a1".to_string());
+    assert_eq!(
+        kinds(&compare(&old, &new).unwrap().changes),
+        [ChangeKind::SensitiveKindChanged, ChangeKind::SensitivePathChanged]
+    );
+}
+
+#[test]
+fn given_a_low_confidence_field_when_its_mark_is_removed_then_the_change_is_uncertain() {
+    let mut new = marked(&[]);
+    new.messages[0].fields[0].confidence = Confidence::new(0.4).unwrap();
+    let changes = compare(&marked(&[None]), &new).unwrap().changes;
+    assert!(changes[0].uncertain && !changes[0].breaking, "{changes:?}");
+}
+
+#[test]
+fn given_another_delimiter_at_the_same_offset_and_width_when_compared_then_it_is_breaking() {
+    let delimited = |delimiter: Option<u8>| {
+        let mut field = unknown(0, 4);
+        field.delimiter = delimiter;
+        vec![field]
+    };
+    let change = only_change(delimited(Some(0x00)), delimited(Some(0x0a)));
+    assert_eq!(change.kind, ChangeKind::FieldDelimiterChanged);
+    assert!(change.breaking);
+    assert_eq!(change.old, json!({ "offset": 0, "delimiter": "0x00" }));
+    assert_eq!(change.new, json!({ "offset": 0, "delimiter": "0x0a" }));
+    assert_eq!(change.what, "delimiter 0x00 -> 0x0a");
+    let dropped = only_change(delimited(Some(0x00)), delimited(None));
+    assert_eq!(dropped.what, "delimiter 0x00 -> none");
+}
+
 fn framed(to_device: Option<StreamFraming>) -> Spec {
     let mut spec = spec_of(one_request(vec![unknown(0, 4)]));
     spec.framing = Some(StreamFramings {

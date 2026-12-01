@@ -76,11 +76,15 @@ Types with an opcode or a text key match when the key is equal. Types with neith
 | `transition_removed` | yes | Edge in `old` only |
 | `field_width_source_changed` | yes: a client reads the length from the wrong place | `width_from` appears, disappears or names a field that does not match the old source. The index alone changing (a field added before it) is no change |
 | `sensitive_path_changed` | yes: a mask built for the old version lets the value through | A field marked sensitive in both versions has another set of marked `path`s (no `path` is the whole field) |
+| `sensitive_mark_removed` | yes: a mask built from the new version no longer covers the field | A field marked sensitive in `old` has no mark in `new` |
+| `sensitive_mark_added` | no | A field with no mark in `old` is marked in `new` |
+| `sensitive_kind_changed` | yes: the value is replaced and reported as another kind | The `kind` of a marked `path` changes. When no `path` is marked in both versions, the kinds of the whole field are compared and `path` is `null` |
+| `field_delimiter_changed` | yes: a client ends the field at the wrong byte | `delimiter` appears, disappears or names another byte, even with the same offset and width |
 | `framing_changed` | yes: a client cuts the stream in the wrong place | The `framing` of a direction (`to_device`, `from_device`) appears, disappears or changes kind or parameter. `length_header` and `transfer_header` are compared ignoring case. Inferred framing depends on what was recorded (a header name appears only if the capture holds such a body), so two captures of one version can differ, and the difference is still reported as breaking. `sensitive_path_changed` depends in the same way on the paths each capture held |
 
 A change touching a field whose confidence is below 0.5 in either version, or an enumeration change on values seen in fewer than 3 messages, is marked **uncertain**: it is reported, flagged, and not counted as breaking. Two captures of one version always differ in what they happened to record; this flag keeps that from looking like a protocol change.
 
-A sensitive mark that appears or disappears from a field altogether is not reported, nor is a change of its `kind`.
+A mark on a field that was added or removed is part of that change and is not reported on its own.
 `framing` has no confidence, so its change is never uncertain.
 
 Nested structures ([nested.md](nested.md)) are compared node by node by `path` with the same field changes. Selectors, timing, data links and segmentation notes are not compared.
@@ -124,7 +128,9 @@ JSON (`--json`):
 
 - `changes` is ordered as the text output. `old`/`new` hold the fields relevant to the change (for a type change, the type key, direction and role; for a transition, `previous` and `next`; for `framing_changed`, `direction` and `framing`, which is `null` when absent;
   for `field_width_source_changed`, `offset` and `width_source_offset`; for `sensitive_path_changed`, `offset` and
-  `paths`, where `null` stands for the whole field). `framing_changed` has no `type`.
+  `paths`, where `null` stands for the whole field, and the same for `sensitive_mark_removed` and `sensitive_mark_added`,
+  with `null` as the side without a mark; for `sensitive_kind_changed`, `offset`, `path` and `kinds`; for
+  `field_delimiter_changed`, `offset` and `delimiter`, as hex or `null`). `framing_changed` has no `type`.
 - `format` and `version` let a reader refuse a future incompatible layout; new keys are added without bumping `version`.
 - The comparison is symmetric up to naming: swapping `--old` and `--new` turns `added` into `removed` and leaves the rest (a test asserts it).
 
