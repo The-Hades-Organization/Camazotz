@@ -43,6 +43,30 @@ impl Encoding {
     }
 }
 
+/// Algoritmo do resumo: o da receita, nunca o que o tamanho do valor recebido sugerir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hash {
+    Sha1,
+    Sha256,
+}
+
+impl Hash {
+    fn of_len(len: usize) -> Option<Self> {
+        match len {
+            SHA1_LEN => Some(Self::Sha1),
+            SHA256_LEN => Some(Self::Sha256),
+            _ => None,
+        }
+    }
+
+    fn digest(self, input: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Sha1 => Sha1::digest(input).to_vec(),
+            Self::Sha256 => Sha256::digest(input).to_vec(),
+        }
+    }
+}
+
 /// Um pedaço da entrada do resumo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
@@ -58,6 +82,7 @@ enum Part {
 struct Recipe {
     proof: String,
     encoding: Encoding,
+    hash: Hash,
     parts: Vec<Part>,
 }
 
@@ -88,14 +113,18 @@ impl Proof {
         for values in with_digest.take(MAX_SEARCHED) {
             for (proof, text) in values {
                 for (encoding, wanted) in digests_in(text) {
+                    let Some(hash) = Hash::of_len(wanted.len()) else {
+                        continue;
+                    };
                     let inputs = inputs(values, proof);
                     let found = candidates(&inputs)
                         .filter(|parts| parts.iter().filter_map(name_of).any(|name| volatile.contains(name)))
-                        .find(|parts| digest(parts, values, secret, wanted.len()).as_ref() == Some(&wanted));
+                        .find(|parts| digest(parts, values, secret, hash).as_ref() == Some(&wanted));
                     if let Some(parts) = found {
                         let recipe = Recipe {
                             proof: proof.clone(),
                             encoding,
+                            hash,
                             parts,
                         };
                         return Some(Self {
@@ -109,28 +138,59 @@ impl Proof {
         None
     }
 
-    /// `Some(true)` quando a prova do pedido confere com a senha, `Some(false)` quando não confere, `None` quando o
-    /// pedido não traz a prova (ou os valores de que ela é feita) e portanto não há o que julgar.
+    /// `Some(true)` quando a prova do pedido confere com a senha, `None` quando o pedido não tem o campo da prova e
+    /// portanto não há o que julgar. Com o campo, todo o resto é `Some(false)`: valor da receita ausente ou com outro
+    /// nome, prova vazia, ilegível ou de outro algoritmo.
     pub(crate) fn verdict(&self, request: &[u8]) -> Option<bool> {
-        let values = named_values(request);
-        let text = values.get(&self.recipe.proof)?;
-        let has_inputs = self.recipe.parts.iter().all(|part| match part {
-            Part::Value { name, .. } => values.contains_key(name),
-            Part::Secret => true,
-        });
-        if !has_inputs {
+        let Recipe {
+            proof,
+            encoding,
+            hash,
+            parts,
+        } = &self.recipe;
+        let in_recipe = |name: &str| name == proof || parts.iter().any(|part| name_of(part) == Some(name));
+        // Sem o teto de nomes: enchimento antes da prova não pode escondê-la.
+        let values = read_values(request, in_recipe, usize::MAX);
+        if !values.contains_key(proof) && !has_field(request, proof) {
             return None;
         }
-        let Some(given) = self.recipe.encoding.decode(text) else {
+        let Some(given) = values.get(proof).and_then(|text| encoding.decode(text)) else {
             return Some(false);
         };
-        Some(digest(&self.recipe.parts, &values, &self.secret, given.len()) == Some(given))
+        Some(digest(parts, &values, &self.secret, *hash) == Some(given))
     }
 }
 
-/// O resumo das partes com o algoritmo do tamanho `len`; `None` quando falta um valor, ele não decodifica ou nenhum
-/// algoritmo tem esse tamanho.
-fn digest(parts: &[Part], values: &BTreeMap<String, &[u8]>, secret: &[u8], len: usize) -> Option<Vec<u8>> {
+/// `field`, em qualquer caixa, aparece em posição de nome (elemento, chave, atributo ou cabeçalho), mesmo sem um valor
+/// legível depois.
+fn has_field(message: &[u8], field: &str) -> bool {
+    let boundary = |byte: &u8| DELIMITERS.contains(byte) || b":=/".contains(byte);
+    message.windows(field.len()).enumerate().any(|(at, word)| {
+        if !word.eq_ignore_ascii_case(field.as_bytes()) {
+            return false;
+        }
+        let (before, after) = (&message[..at], &message[at + word.len()..]);
+        let element = match before.split_last() {
+            Some((b'<', _)) => true,
+            Some((b':', prefix)) => {
+                prefix
+                    .iter()
+                    .rev()
+                    .take(MAX_TOKEN)
+                    .find(|byte| DELIMITERS.contains(byte))
+                    == Some(&b'<')
+            }
+            _ => false,
+        };
+        let keyed = after.iter().take(MAX_TOKEN).find(|byte| !b"\"' \t".contains(byte));
+        before.last().is_none_or(boundary)
+            && after.first().is_none_or(boundary)
+            && (element || matches!(keyed, Some(b':' | b'=')))
+    })
+}
+
+/// O resumo das partes; `None` quando falta um valor ou ele não decodifica.
+fn digest(parts: &[Part], values: &BTreeMap<String, &[u8]>, secret: &[u8], hash: Hash) -> Option<Vec<u8>> {
     let mut input = Vec::new();
     for part in parts {
         match part {
@@ -142,11 +202,7 @@ fn digest(parts: &[Part], values: &BTreeMap<String, &[u8]>, secret: &[u8], len: 
             } => input.extend(encoding.decode(values.get(name)?)?),
         }
     }
-    match len {
-        SHA1_LEN => Some(Sha1::digest(&input).to_vec()),
-        SHA256_LEN => Some(Sha256::digest(&input).to_vec()),
-        _ => None,
-    }
+    Some(hash.digest(&input))
 }
 
 /// As leituras de `text` que têm o tamanho de um resumo conhecido.
@@ -215,6 +271,11 @@ fn name_of(part: &Part) -> Option<&str> {
 
 /// Cada valor do texto pelo nome que o precede; vale a primeira ocorrência de cada nome.
 fn named_values(message: &[u8]) -> BTreeMap<String, &[u8]> {
+    read_values(message, |_| true, MAX_NAMES)
+}
+
+/// Como `named_values`, só com os nomes que `wanted` aceita e até `limit` deles.
+fn read_values(message: &[u8], wanted: impl Fn(&str) -> bool, limit: usize) -> BTreeMap<String, &[u8]> {
     let mut values = BTreeMap::new();
     let mut start = 0;
     for end in 0..=message.len() {
@@ -225,9 +286,9 @@ fn named_values(message: &[u8]) -> BTreeMap<String, &[u8]> {
         let name = (!token.is_empty() && token.len() <= MAX_TOKEN && !is_label(message, start, end))
             .then(|| name_before(&message[start.saturating_sub(MAX_NAME_REACH)..start]))
             .flatten();
-        if let Some(name) = name {
+        if let Some(name) = name.filter(|name| wanted(name)) {
             values.entry(name).or_insert(token);
-            if values.len() == MAX_NAMES {
+            if values.len() == limit {
                 break;
             }
         }
@@ -371,9 +432,37 @@ mod tests {
     fn a_request_without_the_proof_is_not_judged() {
         let proof = learn(&[markup(1, SECRET), markup(2, SECRET)], SECRET).unwrap();
         assert_eq!(proof.verdict(b"<a:Ping/>"), None);
-        assert_eq!(proof.verdict(b"<a:Proof>abc</a:Proof>"), None);
+        assert_eq!(proof.verdict(b"<a:Ping>Proof</a:Ping>"), None);
         let garbled = b"<Proof>!!</Proof><Nonce>AAAA</Nonce><At>x</At>";
         assert_eq!(proof.verdict(garbled), Some(false));
+    }
+
+    #[test]
+    fn a_proof_field_without_every_value_of_the_recipe_is_refused() {
+        let proof = learn(&[markup(1, SECRET), markup(2, SECRET)], SECRET).unwrap();
+        let right = String::from_utf8(markup(40, SECRET)).unwrap();
+        let long = format!("<a:Proof>{}</a:Proof>", "A".repeat(MAX_TOKEN + 4));
+        for request in [
+            right.replace("a:Nonce", "a:Other"),
+            right.replace("a:Nonce", "a:nonce"),
+            right.replace("a:Proof", "a:proof"),
+            "<a:Proof>abc</a:Proof>".to_owned(),
+            "<a:Proof></a:Proof>".to_owned(),
+            "<Proof/>".to_owned(),
+            "{\"Proof\": \"\"}".to_owned(),
+            long,
+        ] {
+            assert_eq!(proof.verdict(request.as_bytes()), Some(false), "{request}");
+        }
+    }
+
+    #[test]
+    fn a_digest_of_another_algorithm_is_refused() {
+        let proof = learn(&[object(1), object(2)], SECRET).unwrap();
+        let nonce = hex::encode(&[9; 8]);
+        let shorter = hex::encode(&Sha1::digest([SECRET, nonce.as_bytes(), b"1700"].concat()));
+        let request = format!("{{\"nonce\": \"{nonce}\", \"ts\": \"1700\", \"proof\": \"{shorter}\"}}");
+        assert_eq!(proof.verdict(request.as_bytes()), Some(false));
     }
 
     #[test]
