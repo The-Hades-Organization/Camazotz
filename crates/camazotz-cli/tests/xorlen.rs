@@ -17,10 +17,12 @@ fn capture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/xorlen/capture.pcap")
 }
 
-fn workdir() -> PathBuf {
+/// Um diretório por teste: os testes rodam em paralelo no mesmo processo e cada um grava o seu `spec.json`.
+fn workdir(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("xorlen-e2e")
-        .join(std::process::id().to_string());
+        .join(std::process::id().to_string())
+        .join(test);
     std::fs::create_dir_all(&dir).expect("create the test work directory");
     dir
 }
@@ -32,8 +34,8 @@ fn camazotz(args: &[&str]) -> Output {
         .expect("run the camazotz binary")
 }
 
-fn infer() -> (PathBuf, String) {
-    let spec = workdir().join("spec.json");
+fn infer(test: &str) -> (PathBuf, String) {
+    let spec = workdir(test).join("spec.json");
     let capture = capture();
     let output = camazotz(&[
         "infer",
@@ -49,14 +51,14 @@ fn infer() -> (PathBuf, String) {
 
 #[test]
 fn given_the_xorlen_capture_when_inferring_then_the_summary_reports_an_encrypted_body() {
-    let (_, summary) = infer();
+    let (_, summary) = infer("summary");
     assert!(summary.contains("encrypted or compressed"), "{summary}");
     assert!(!summary.contains("(0 high-entropy span(s))"), "{summary}");
 }
 
 #[test]
 fn given_the_xorlen_capture_when_measuring_fidelity_then_every_exchange_is_measured_or_declared() {
-    let (spec, _) = infer();
+    let (spec, _) = infer("fidelity");
     let capture = capture();
     let output = camazotz(&[
         "fidelity",

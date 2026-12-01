@@ -16,6 +16,7 @@ use crate::field::{Field, FieldRule, SemanticClass};
 use crate::framing::StreamFraming;
 use crate::message::{Direction, MessageRole, MessageType, Opcode};
 use crate::protocol::Transport;
+use crate::sensitive::SensitiveKind;
 use crate::spec::Spec;
 use crate::states::StateMachine;
 use crate::structure::{LengthForm, NodeClass, Structure, StructureNode, StructureShape, TagForm, normalized_path};
@@ -81,6 +82,10 @@ pub enum ChangeKind {
     FieldWidthSourceChanged,
     SensitivePathChanged,
     FramingChanged,
+    SensitiveMarkRemoved,
+    SensitiveMarkAdded,
+    SensitiveKindChanged,
+    FieldDelimiterChanged,
 }
 
 impl ChangeKind {
@@ -105,6 +110,10 @@ impl ChangeKind {
             Self::FieldWidthSourceChanged => "field_width_source_changed",
             Self::SensitivePathChanged => "sensitive_path_changed",
             Self::FramingChanged => "framing_changed",
+            Self::SensitiveMarkRemoved => "sensitive_mark_removed",
+            Self::SensitiveMarkAdded => "sensitive_mark_added",
+            Self::SensitiveKindChanged => "sensitive_kind_changed",
+            Self::FieldDelimiterChanged => "field_delimiter_changed",
         }
     }
 }
@@ -561,34 +570,69 @@ impl TypeContext<'_> {
         });
     }
 
-    /// As marcas de um campo que casou passaram a apontar para outro lugar: quem mascara pela versão antiga deixa o
-    /// valor passar. Marca que aparece ou some por inteiro não é relatada.
+    /// As marcas de um campo que casou: sumiram, apareceram, passaram a apontar para outro lugar ou mudaram de
+    /// natureza. Só a que aparece não quebra quem mascara pela versão antiga.
     fn sensitive(&self, old_index: usize, new_index: usize, changes: &mut Vec<Change>) {
         let old_field = &self.old_type.fields[old_index];
         let new_field = &self.new_type.fields[new_index];
-        let old_paths = marked_paths(self.old_spec, &self.old_type.id, &old_field.name);
-        let new_paths = marked_paths(self.new_spec, &self.new_type.id, &new_field.name);
-        if old_paths.is_empty() || new_paths.is_empty() || old_paths == new_paths {
-            return;
-        }
-        let list = |paths: &BTreeSet<Option<String>>| {
-            let names: Vec<&str> = paths
-                .iter()
-                .map(|path| path.as_deref().unwrap_or("whole field"))
-                .collect();
-            names.join(", ")
+        let old_marks = field_marks(self.old_spec, &self.old_type.id, &old_field.name);
+        let new_marks = field_marks(self.new_spec, &self.new_type.id, &new_field.name);
+        let old_paths: BTreeSet<&Option<String>> = old_marks.keys().collect();
+        let new_paths: BTreeSet<&Option<String>> = new_marks.keys().collect();
+        let uncertain = is_low_confidence(old_field) || is_low_confidence(new_field);
+        let mut push = |kind: ChangeKind, breaking: bool, what: String, old: Value, new: Value| {
+            changes.push(Change {
+                kind,
+                type_ref: Some(self.type_ref.clone()),
+                old,
+                new,
+                breaking,
+                uncertain,
+                place: format!("field at {}", old_field.offset),
+                what,
+                order: (old_field.offset, kind.as_str().to_string()),
+            });
         };
-        changes.push(Change {
-            kind: ChangeKind::SensitivePathChanged,
-            type_ref: Some(self.type_ref.clone()),
-            old: json!({ "offset": old_field.offset, "paths": old_paths }),
-            new: json!({ "offset": new_field.offset, "paths": new_paths }),
-            breaking: true,
-            uncertain: is_low_confidence(old_field) || is_low_confidence(new_field),
-            place: format!("field at {}", old_field.offset),
-            what: format!("sensitive path {} -> {}", list(&old_paths), list(&new_paths)),
-            order: (old_field.offset, ChangeKind::SensitivePathChanged.as_str().to_string()),
-        });
+        let old_json = json!({ "offset": old_field.offset, "paths": old_paths });
+        let new_json = json!({ "offset": new_field.offset, "paths": new_paths });
+        match (old_paths.is_empty(), new_paths.is_empty()) {
+            (true, true) => {}
+            (false, true) => push(
+                ChangeKind::SensitiveMarkRemoved,
+                true,
+                format!("sensitive mark removed ({})", path_list(&old_paths)),
+                old_json,
+                Value::Null,
+            ),
+            (true, false) => push(
+                ChangeKind::SensitiveMarkAdded,
+                false,
+                format!("sensitive mark added ({})", path_list(&new_paths)),
+                Value::Null,
+                new_json,
+            ),
+            (false, false) => {
+                if old_paths != new_paths {
+                    let what = format!("sensitive path {} -> {}", path_list(&old_paths), path_list(&new_paths));
+                    push(ChangeKind::SensitivePathChanged, true, what, old_json, new_json);
+                }
+                for (path, old_kinds, new_kinds) in kind_changes(&old_marks, &new_marks) {
+                    let at = path.as_ref().map_or_else(String::new, |path| format!(" at {path}"));
+                    let what = format!(
+                        "sensitive kind {} -> {}{at}",
+                        kind_list(&old_kinds),
+                        kind_list(&new_kinds)
+                    );
+                    push(
+                        ChangeKind::SensitiveKindChanged,
+                        true,
+                        what,
+                        json!({ "offset": old_field.offset, "path": path, "kinds": old_kinds }),
+                        json!({ "offset": new_field.offset, "path": path, "kinds": new_kinds }),
+                    );
+                }
+            }
+        }
     }
 
     /// Uma estrutura ou um corpo que só existe de um lado de um campo que casou: regra do campo mudou.
@@ -654,13 +698,51 @@ impl TypeContext<'_> {
     }
 }
 
-/// Os caminhos marcados como sensíveis num campo; `None` é a marca do campo todo.
-fn marked_paths(spec: &Spec, id: &str, field: &str) -> BTreeSet<Option<String>> {
-    spec.sensitive
+/// As marcas de um campo: a natureza por caminho marcado; o caminho `None` é a marca do campo todo.
+type Marks = BTreeMap<Option<String>, BTreeSet<SensitiveKind>>;
+
+fn field_marks(spec: &Spec, id: &str, field: &str) -> Marks {
+    let mut marks = Marks::new();
+    for mark in spec
+        .sensitive
         .iter()
         .filter(|mark| mark.message == id && mark.field == field)
-        .map(|mark| mark.path.as_deref().map(normalized_path))
-        .collect()
+    {
+        let path = mark.path.as_deref().map(normalized_path);
+        marks.entry(path).or_default().insert(mark.kind);
+    }
+    marks
+}
+
+type KindChange = (Option<String>, BTreeSet<SensitiveKind>, BTreeSet<SensitiveKind>);
+
+/// Trocas de natureza nos caminhos que as duas versões marcam. Sem nenhum caminho em comum (a marca mudou de lugar),
+/// compara as naturezas do campo todo, com caminho `None`.
+fn kind_changes(old: &Marks, new: &Marks) -> Vec<KindChange> {
+    let shared: Vec<KindChange> = old
+        .iter()
+        .filter_map(|(path, kinds)| new.get(path).map(|other| (path.clone(), kinds.clone(), other.clone())))
+        .collect();
+    let compared = if shared.is_empty() {
+        let all = |marks: &Marks| marks.values().flatten().copied().collect();
+        vec![(None, all(old), all(new))]
+    } else {
+        shared
+    };
+    compared.into_iter().filter(|(_, a, b)| a != b).collect()
+}
+
+fn path_list(paths: &BTreeSet<&Option<String>>) -> String {
+    let names: Vec<&str> = paths
+        .iter()
+        .map(|path| path.as_deref().unwrap_or("whole field"))
+        .collect();
+    names.join(", ")
+}
+
+fn kind_list(kinds: &BTreeSet<SensitiveKind>) -> String {
+    let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+    names.join(", ")
 }
 
 fn join_keys(keys: &BTreeSet<TypeRef>) -> String {
@@ -875,6 +957,17 @@ fn diff_field_pair(
             format!("width source {} -> {}", name(old_source), name(new_source)),
             json!({ "offset": old.offset, "width_source_offset": old_source }),
             json!({ "offset": new.offset, "width_source_offset": new_source }),
+        ));
+    }
+    if old.delimiter != new.delimiter {
+        let name = |byte: Option<u8>| byte.map_or_else(|| "none".to_string(), |byte| hex_text(&[byte]));
+        emit(make(
+            ChangeKind::FieldDelimiterChanged,
+            true,
+            uncertain,
+            format!("delimiter {} -> {}", name(old.delimiter), name(new.delimiter)),
+            json!({ "offset": old.offset, "delimiter": old.delimiter.map(|byte| hex_text(&[byte])) }),
+            json!({ "offset": new.offset, "delimiter": new.delimiter.map(|byte| hex_text(&[byte])) }),
         ));
     }
     let (old_class, new_class) = (class_name(&old.semantics), class_name(&new.semantics));
