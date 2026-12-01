@@ -35,10 +35,15 @@ pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dy
         camazotz_spec::DeviceRole::Server => camazotz_capture::DeviceRole::Server,
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
     };
-    if matches!(sources.recording, Source::Embedded(_)) {
+    // O manifesto só serve para ler uma captura. Com a gravação embutida ele não é consultado: um de vários canais
+    // exigiria um `--channel` sem efeito.
+    let manifest = if matches!(sources.recording, Source::Embedded(_)) {
         args.target.refuse_capture_flags()?;
-    }
-    let profile = args.target.resolve_with(sources.manifest, role)?;
+        None
+    } else {
+        sources.manifest
+    };
+    let profile = args.target.resolve_with(manifest, role)?;
     let recording = args
         .timing
         .shape(sources.recording.recording(&profile)?)
@@ -308,6 +313,66 @@ mod embedded_sources_tests {
         };
 
         let err = run(&sources, &args.options, None).await.expect_err("flag sem efeito");
+
+        assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
+    }
+}
+
+#[cfg(test)]
+mod built_in_manifest_tests {
+    use clap::Parser;
+
+    use super::run;
+    use crate::cli::{SimulateOptions, Source, Sources};
+
+    const MANIFEST: &str = "id = \"target-01\"\n\
+        [[channel]]\nname = \"bus\"\nrole = \"server\"\ntransport = \"tcp\"\nport = 7600\nexpected_level = \"N1\"\n\
+        [[channel]]\nname = \"mgmt\"\nrole = \"server\"\ntransport = \"udp\"\nport = 7601\nexpected_level = \"N1\"\n";
+
+    const SPEC: &str = r#"{
+        "schema_version": 1,
+        "protocol": {"name": "target-01", "transport": "tcp", "device_role": "server"},
+        "messages": [
+            {"id": "ping-request", "opcode": {"offset": 0, "width": 1, "endianness": "big", "value": 1},
+             "direction": "client_to_device", "role": "request", "fields": []}
+        ]
+    }"#;
+
+    #[derive(Parser)]
+    #[command(mut_arg("channel", |arg| arg.requires(clap::builder::Resettable::Reset)))]
+    struct Args {
+        #[command(flatten)]
+        options: SimulateOptions,
+    }
+
+    fn sources() -> Sources {
+        Sources {
+            spec: Source::Embedded(SPEC),
+            recording: Source::Embedded("{\"direction\":\"client_to_device\",\"hex\":\"01\"}\n"),
+            manifest: Some(MANIFEST),
+        }
+    }
+
+    #[tokio::test]
+    async fn given_a_built_in_recording_when_the_manifest_has_two_channels_then_no_channel_is_needed() {
+        // Porta já ocupada: a execução passa pela resolução das fontes e para no `bind`.
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("porta livre");
+        let address = taken.local_addr().expect("endereço").to_string();
+        let args = Args::try_parse_from(["device", "--listen", &address]).expect("opções válidas");
+
+        let err = run(&sources(), &args.options, None).await.expect_err("porta ocupada");
+
+        assert!(err.to_string().starts_with("cannot listen on"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn given_a_built_in_recording_when_channel_is_given_then_it_is_a_usage_error() {
+        let args = Args::try_parse_from(["device", "--listen", "127.0.0.1:0", "--channel", "mgmt"])
+            .expect("--channel sem --manifest");
+
+        let err = run(&sources(), &args.options, None)
+            .await
+            .expect_err("canal sem efeito");
 
         assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
     }

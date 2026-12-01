@@ -17,16 +17,14 @@ cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 ```
 
 The crate embeds `spec.json` and a `recording.jsonl` made from the recording (the specification alone is not enough:
-the simulator replays recorded responses). `--recording FILE` at run time swaps it. Each line of the file is one
-message, `{"direction": "client_to_device", "hex": "0a0b"}`, with optional `delay_ms` and `session` (the connection;
-written when the recording has more than one). The run options are the ones of `camazotz simulate` except
-`--identity-file` and the target profile options.
+the simulator replays recorded responses). The executable runs the same code as `camazotz simulate` and takes all of its
+options; see [emit.md](emit.md#simulator-crate) for the built-in sources and how to replace them.
 
 | File | Who owns it |
 |---|---|
 | `src/hooks.rs` | You. Written once; `emit simulator` never overwrites it |
 | `src/handlers.rs` | Generated on every run: one method per message type of the specification (`<type>_respond`, `<type>_write`, `<type>_spontaneous`) with every default empty |
-| `src/main.rs`, `spec.json`, `recording.jsonl`, `Cargo.toml`, `README.md` | Generated on every run |
+| `src/main.rs`, `spec.json`, `recording.jsonl`, `manifest.toml` (with `--manifest`), `Cargo.toml`, `README.md` | Generated on every run |
 
 Override in `impl Handlers for Behavior` only what you need. Regenerating after a new inference adds methods to
 `handlers.rs`; your `hooks.rs` keeps compiling because the new methods have defaults.

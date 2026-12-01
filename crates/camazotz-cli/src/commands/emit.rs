@@ -332,6 +332,10 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
         DeviceRole::Client => CaptureRole::Client,
     };
     let profile = args.target.resolve(role)?;
+    let manifest = match &args.target.manifest {
+        Some(path) => Some(std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?),
+        None => None,
+    };
     let recording = Dataset::load(&args.recording, &profile)?.recording()?;
     let mut lines = String::new();
     let several_sessions =
@@ -356,6 +360,7 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
             None => CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned()),
         },
         recording: lines,
+        manifest,
     };
     let files = generate_simulator(&spec_text, &options).map_err(|err| CliError::usage(err.to_string()))?;
     for file in files {
