@@ -90,6 +90,8 @@ A response type answers the request types in `responds_to` and `responds_to_also
 
 A response type of a header block protocol whose messages all open with a status line, and that has no opcode, is the exception: a status line names no operation, so `infer` links it to every request type it was paired with.
 
+When those responses have no `type_key` either, `infer` splits them by the list of header names, in order and ignoring case, so that a value only some replies carry gets a field of its own. A list that continues another stays with it, as optional headers at the end: replies with `CSeq, Session` and `CSeq, Session, Stream-Info` are one type, replies with `CSeq, Public` are another. Responses with a `type_key` are not split, since two types with the same key could not be told apart.
+
 ### Answered opcode values
 
 A type whose `opcode` has a `mask` covers every flag combination of that opcode. When the recording shows that only some of those values are answered, `infer` lists them in `answered_opcodes`: a value counts as answered when most of its requests have a response. The list is written only when it separates answered values from unanswered ones. The simulator classifies the request by the type as usual, advances the state machine, and sends nothing when the whole opcode is not in the list.
