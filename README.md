@@ -80,6 +80,8 @@ camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --durati
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
 # Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
+# Same, checking the password proof inside each request: a wrong one gets the recorded refusal (see docs/fidelity.md)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --password-file password.txt
 
 # Same, at the measured rhythm (default), as fast as possible, or scaled; the seed repeats a run; scripted device messages
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml

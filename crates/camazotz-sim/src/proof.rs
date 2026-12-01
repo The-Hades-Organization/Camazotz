@@ -19,6 +19,10 @@ const DELIMITERS: &[u8] = b"<>\"' \r\n\t,;{}[]";
 const MAX_NAMES: usize = 64;
 /// Teto de tamanho de um nome ou valor considerado.
 const MAX_TOKEN: usize = 256;
+/// Quão longe antes de um valor se procura o nome dele: sem teto, o custo cresce com o quadrado da mensagem.
+const MAX_NAME_REACH: usize = 4 * MAX_TOKEN;
+/// Teto de pedidos com cara de resumo em que a receita é procurada, para a senha errada não custar a gravação inteira.
+const MAX_SEARCHED: usize = 64;
 const SHA1_LEN: usize = 20;
 const SHA256_LEN: usize = 32;
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -78,7 +82,10 @@ impl Proof {
     pub(crate) fn learn(requests: &[&[u8]], secret: &[u8]) -> Option<Self> {
         let named: Vec<BTreeMap<String, &[u8]>> = requests.iter().map(|request| named_values(request)).collect();
         let volatile = volatile_names(&named);
-        for values in &named {
+        let with_digest = named
+            .iter()
+            .filter(|values| values.values().any(|text| digests_in(text).next().is_some()));
+        for values in with_digest.take(MAX_SEARCHED) {
             for (proof, text) in values {
                 for (encoding, wanted) in digests_in(text) {
                     let inputs = inputs(values, proof);
@@ -215,17 +222,29 @@ fn named_values(message: &[u8]) -> BTreeMap<String, &[u8]> {
             continue;
         }
         let token = &message[start..end];
-        if !token.is_empty() && token.len() <= MAX_TOKEN {
-            if let Some(name) = name_before(&message[..start]) {
-                values.entry(name).or_insert(token);
-                if values.len() == MAX_NAMES {
-                    break;
-                }
+        let name = (!token.is_empty() && token.len() <= MAX_TOKEN && !is_label(message, start, end))
+            .then(|| name_before(&message[start.saturating_sub(MAX_NAME_REACH)..start]))
+            .flatten();
+        if let Some(name) = name {
+            values.entry(name).or_insert(token);
+            if values.len() == MAX_NAMES {
+                break;
             }
         }
         start = end + 1;
     }
     values
+}
+
+/// Um rótulo (`Header:`, `"key":`, `atributo=` antes das aspas) nomeia o que vem depois e não é valor de ninguém. O
+/// `=` final de um valor em base64 entre aspas vem precedido da aspa de abertura.
+fn is_label(message: &[u8], start: usize, end: usize) -> bool {
+    let quote = |byte: &u8| matches!(byte, b'"' | b'\'');
+    match message[start..end].last() {
+        Some(b':') => true,
+        Some(b'=') => message.get(end).is_some_and(quote) && !message[..start].last().is_some_and(quote),
+        _ => false,
+    }
 }
 
 /// O nome de um valor: o elemento que ele preenche (sem prefixo de espaço de nomes) ou a chave, atributo ou cabeçalho
@@ -370,6 +389,18 @@ mod tests {
         assert_eq!(values.get("Id"), Some(&&b"7"[..]));
         assert_eq!(values.get("kind"), Some(&&b"k"[..]));
         assert_eq!(values.get("key"), Some(&&b"v"[..]));
+
+        let padded = named_values(b"<Nonce>AA==</Nonce><m id=\"QQ==\"/>");
+        assert_eq!(padded.get("Nonce"), Some(&&b"AA=="[..]));
+        assert_eq!(padded.get("id"), Some(&&b"QQ=="[..]));
+    }
+
+    #[test]
+    fn a_name_too_far_before_its_value_is_not_read() {
+        let mut message = b"<Id".to_vec();
+        message.extend(b" ".repeat(MAX_NAME_REACH));
+        message.extend_from_slice(b">7</Id>");
+        assert!(named_values(&message).is_empty());
     }
 
     #[test]
