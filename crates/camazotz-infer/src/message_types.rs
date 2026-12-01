@@ -557,6 +557,71 @@ fn split_by_body_element(groups: Vec<Group>, proposal: &type_key::Proposal, byte
     out
 }
 
+/// Nomes dos cabeçalhos de um bloco, na ordem e em minúsculas (o nome não distingue caixa).
+fn header_names(message: &[u8]) -> Vec<Vec<u8>> {
+    message
+        .split(|byte| *byte == b'\n')
+        .skip(1)
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| {
+            let colon = line.iter().position(|byte| *byte == b':')?;
+            Some(line[..colon].to_ascii_lowercase())
+        })
+        .collect()
+}
+
+/// Respostas de linha de estado com cabeçalhos diferentes viram um grupo por lista de nomes: num grupo só, um valor
+/// que vem em parte delas (o id de sessão que o dispositivo atribui) não ganha campo e é comparado byte a byte. A lista
+/// que continua outra fica com ela, como cabeçalho opcional no fim: separá-las impediria o simulador, que escolhe entre
+/// respostas de um mesmo tipo, de preferir a completa. Grupo com chave textual não se divide: a especificação não teria
+/// como distinguir dois tipos de mesma chave.
+fn split_by_header_names(groups: Vec<Group>, bytes: &[&[u8]]) -> Vec<Group> {
+    let mut out = Vec::new();
+    for group in groups {
+        let status_lines = group.opcode.is_none()
+            && group.type_key.is_none()
+            && group.members.iter().all(|member| is_status_line(bytes[*member]));
+        if !status_lines {
+            out.push(group);
+            continue;
+        }
+        let mut by_list: BTreeMap<Vec<Vec<u8>>, Vec<usize>> = BTreeMap::new();
+        for member in &group.members {
+            by_list.entry(header_names(bytes[*member])).or_default().push(*member);
+        }
+        // Na ordem lexicográfica, as listas que continuam um prefixo vêm logo depois dele.
+        let mut by_names: Vec<(Vec<Vec<u8>>, Vec<usize>)> = Vec::new();
+        for (list, members) in by_list {
+            match by_names.last_mut() {
+                Some((prefix, joined)) if list.starts_with(prefix) => joined.extend(members),
+                _ => by_names.push((list, members)),
+            }
+        }
+        if by_names.len() < 2 {
+            out.push(group);
+            continue;
+        }
+        for (list, mut members) in by_names {
+            members.sort_unstable();
+            let mut evidence = group.evidence.clone();
+            evidence.push(format!(
+                "{} of those message(s) carry the header(s) {:?}, alone or followed by others",
+                members.len(),
+                String::from_utf8_lossy(&list.join(&b','))
+            ));
+            out.push(Group {
+                opcode: None,
+                type_key: None,
+                confidence: group.confidence.min(confidence_from_count(members.len())),
+                members,
+                evidence,
+            });
+        }
+    }
+    out
+}
+
 /// Infere os tipos a partir dos fluxos e da análise de mensagens (`analyses[i]` é a análise de `flows[i]`).
 pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     let mut result = TypeAnalysis::default();
@@ -650,6 +715,9 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
                 }
             }
         };
+        if role == MessageRole::Response {
+            groups = split_by_header_names(groups, &bytes);
+        }
         groups.sort_by_key(|group| group.members[0]);
         // Chave textual repetida entre grupos: o id leva o elemento do corpo que os separa.
         let shared: BTreeSet<String> = groups
@@ -1083,6 +1151,69 @@ mod tests {
     fn given_a_status_line_when_viewing_the_key_then_it_ends_at_the_code() {
         let view = key_view(b"HTTP/1.1 404 Not Found\r\n\r\n");
         assert_eq!(view.bytes, b"HTTP/1.1 404 ");
+    }
+
+    /// Divide um grupo só, com todas as mensagens, e devolve os membros de cada grupo resultante.
+    fn split(messages: &[&[u8]]) -> Vec<Vec<usize>> {
+        let group = Group {
+            opcode: None,
+            type_key: None,
+            members: (0..messages.len()).collect(),
+            confidence: 1.0,
+            evidence: Vec::new(),
+        };
+        let mut members: Vec<Vec<usize>> = split_by_header_names(vec![group], messages)
+            .into_iter()
+            .map(|group| group.members)
+            .collect();
+        members.sort();
+        members
+    }
+
+    #[test]
+    fn given_status_replies_with_different_headers_when_splitting_then_each_header_list_is_a_group() {
+        let messages: [&[u8]; 3] = [
+            b"STC/1.0 200 OK\r\nCSeq: 1\r\nSession: 0a1b\r\n\r\n",
+            b"STC/1.0 200 OK\r\nCSeq: 2\r\nPublic: PLAY\r\n\r\n",
+            b"STC/1.0 200 OK\r\ncseq: 3\r\nsession: 2c3d\r\n\r\n",
+        ];
+        assert_eq!(split(&messages), vec![vec![0, 2], vec![1]]);
+    }
+
+    #[test]
+    fn given_a_header_added_at_the_end_when_splitting_then_the_replies_stay_together() {
+        let messages: [&[u8]; 3] = [
+            b"STC/1.0 200 OK\r\nCSeq: 1\r\nSession: 0a1b\r\nInfo: 7\r\n\r\n",
+            b"STC/1.0 200 OK\r\nCSeq: 2\r\nSession: 0a1b\r\n\r\n",
+            b"STC/1.0 200 OK\r\nCSeq: 3\r\nSession: 0a1b\r\nInfo: 9\r\nMore: 1\r\n\r\n",
+        ];
+        assert_eq!(split(&messages), vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn given_a_group_with_a_text_key_when_splitting_then_it_stays_whole() {
+        let messages: [&[u8]; 2] = [
+            b"STC/1.0 200 OK\r\nCSeq: 1\r\n\r\n",
+            b"STC/1.0 200 OK\r\nPublic: PLAY\r\n\r\n",
+        ];
+        let group = Group {
+            opcode: None,
+            type_key: Some(TypeKey {
+                index: 1,
+                separator: b' ',
+                value: "200".to_owned(),
+            }),
+            members: vec![0, 1],
+            confidence: 1.0,
+            evidence: Vec::new(),
+        };
+        assert_eq!(split_by_header_names(vec![group], &messages).len(), 1);
+    }
+
+    #[test]
+    fn given_a_group_that_is_not_all_status_lines_when_splitting_then_it_stays_whole() {
+        let messages: [&[u8]; 2] = [b"STC/1.0 200 OK\r\nCSeq: 1\r\n\r\n", b"\x01\x02"];
+        assert_eq!(split(&messages), vec![vec![0, 1]]);
     }
 
     #[test]

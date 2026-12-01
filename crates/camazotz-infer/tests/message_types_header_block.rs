@@ -1,16 +1,16 @@
 //! Chave de tipo em protocolos de bloco de cabeçalhos com cliente de cabeçalhos variáveis, nas três capturas de cada
-//! corpus (`soapweb` e `streamctl`, cada captura com sua semente).
+//! corpus (`soapweb`, `streamctl` e `playvariant`, cada captura com sua semente).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use camazotz_capture::{Capture, DeviceRole, Options};
-use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Flow, TypeAnalysis, analyze, infer_types};
-use camazotz_spec::MessageRole;
+use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Flow, TypeAnalysis, analyze, infer_spec, infer_types};
+use camazotz_spec::{DeviceRole as SpecRole, MessageRole, Protocol, SemanticClass, Transport};
 
 const RUNS: [&str; 3] = ["capture.pcap", "capture-b.pcap", "capture-c.pcap"];
 
-fn analyse(corpus: &str, run: &str) -> TypeAnalysis {
+fn flows(corpus: &str, run: &str) -> Vec<Flow> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(corpus)
@@ -19,7 +19,11 @@ fn analyse(corpus: &str, run: &str) -> TypeAnalysis {
     let messages = capture
         .messages(Options::new(DeviceRole::Server))
         .expect("start reading");
-    let flows = Flow::collect(messages, DEFAULT_MAX_FLOW_BYTES).expect("read the messages");
+    Flow::collect(messages, DEFAULT_MAX_FLOW_BYTES).expect("read the messages")
+}
+
+fn analyse(corpus: &str, run: &str) -> TypeAnalysis {
+    let flows = flows(corpus, run);
     let analysis = infer_types(&flows, &analyze(&flows));
     assert!(
         analysis.unassigned.is_empty(),
@@ -114,5 +118,37 @@ fn given_a_status_shared_by_several_operations_when_linking_then_no_operation_is
                 .collect();
             assert_eq!(answered, requests, "{corpus}/{run}");
         }
+    }
+}
+
+#[test]
+fn given_status_replies_with_different_headers_when_inferring_then_each_header_list_is_a_type() {
+    for run in RUNS {
+        let analysis = analyse("playvariant", run);
+        // OPTIONS, SETUP e o grupo de `Session`, com ou sem `Stream-Info` no fim.
+        let responses = analysis.types.iter().filter(|kind| kind.role == MessageRole::Response);
+        assert_eq!(responses.count(), 3, "{run}");
+    }
+}
+
+#[test]
+fn given_a_session_id_only_some_replies_carry_when_inferring_then_it_is_volatile_in_every_capture() {
+    for run in RUNS {
+        let protocol = Protocol {
+            name: "corpus-playvariant".to_owned(),
+            transport: Transport::Tcp,
+            device_role: SpecRole::Server,
+            port: Some(7440),
+            decryption: None,
+        };
+        let spec = infer_spec(protocol, &flows("playvariant", run)).expect("a valid specification");
+        // A resposta de SETUP, a única que atribui o id: 8 dígitos que mudam de uma sessão para outra.
+        let volatile = spec
+            .messages
+            .iter()
+            .filter(|message| message.role == MessageRole::Response)
+            .flat_map(|message| &message.fields)
+            .any(|field| field.semantics == SemanticClass::Volatile && field.width == 8);
+        assert!(volatile, "{run}");
     }
 }
