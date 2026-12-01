@@ -24,8 +24,9 @@ fn capture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/bannerbin/capture.pcap")
 }
 
-fn infer() -> (PathBuf, Value) {
-    let spec = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bannerbin-{}.json", std::process::id()));
+/// `name` separa o arquivo de cada teste: eles rodam em paralelo no mesmo processo.
+fn infer(name: &str) -> (PathBuf, Value) {
+    let spec = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bannerbin-{name}-{}.json", std::process::id()));
     let output = run(&["infer", capture().to_str().unwrap(), "-o", spec.to_str().unwrap()]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let json = serde_json::from_slice(&std::fs::read(&spec).expect("read the spec")).expect("valid JSON");
@@ -48,7 +49,7 @@ fn is_initiative(message: &Value) -> bool {
 
 #[test]
 fn given_requests_sent_in_bursts_when_inferring_then_the_responses_are_not_initiative() {
-    let (_, spec) = infer();
+    let (_, spec) = infer("bursts");
     for value in [LEVEL_RESPONSE, READ_RESPONSE] {
         let message = message_with_opcode(&spec, "device_to_client", value);
         assert!(!is_initiative(&message), "{value:#x} answers requests: {message}");
@@ -57,7 +58,7 @@ fn given_requests_sent_in_bursts_when_inferring_then_the_responses_are_not_initi
 
 #[test]
 fn given_a_greeting_and_a_periodic_report_when_inferring_then_both_are_initiative() {
-    let (_, spec) = infer();
+    let (_, spec) = infer("initiative");
     for value in [GREETING, REPORT] {
         let message = message_with_opcode(&spec, "device_to_client", value);
         assert!(is_initiative(&message), "{value:#x} is spontaneous: {message}");
@@ -66,7 +67,7 @@ fn given_a_greeting_and_a_periodic_report_when_inferring_then_both_are_initiativ
 
 #[test]
 fn given_the_bannerbin_corpus_when_measuring_then_request_response_exchanges_are_paired() {
-    let (spec, _) = infer();
+    let (spec, _) = infer("fidelity");
     let output = run(&[
         "fidelity",
         "--spec",
