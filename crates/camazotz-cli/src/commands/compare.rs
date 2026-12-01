@@ -149,7 +149,8 @@ fn render_json(old: &Version<'_>, new: &Version<'_>, comparison: &Comparison) ->
     Ok(text)
 }
 
-/// Um bloco por chave de tipo, com as quebras primeiro (a ordem já vem da biblioteca); as transições no fim.
+/// Um bloco por chave de tipo, com as quebras primeiro (a ordem já vem da biblioteca); o enquadramento e as transições
+/// no fim.
 fn render_text(comparison: &Comparison) -> String {
     let summary = &comparison.summary;
     let mut out = String::new();
@@ -158,10 +159,19 @@ fn render_text(comparison: &Comparison) -> String {
         "compare: {} type(s) changed, {} added, {} removed; {} breaking, {} uncertain",
         summary.types_changed, summary.types_added, summary.types_removed, summary.breaking, summary.uncertain
     );
-    let (transitions, typed): (Vec<&Change>, Vec<&Change>) =
+    let (untyped, typed): (Vec<&Change>, Vec<&Change>) =
         comparison.changes.iter().partition(|change| change.type_ref.is_none());
     for block in blocks(&typed) {
         render_block(&mut out, &block);
+    }
+    let (framing, transitions): (Vec<&Change>, Vec<&Change>) = untyped
+        .into_iter()
+        .partition(|change| change.kind == ChangeKind::FramingChanged);
+    if !framing.is_empty() {
+        out.push_str("framing\n");
+        for change in framing {
+            let _ = writeln!(out, "  {}: {}{}", change.place, change.what, marks(change, ""));
+        }
     }
     if !transitions.is_empty() {
         out.push_str("transitions\n");
