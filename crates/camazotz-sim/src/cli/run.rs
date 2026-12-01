@@ -334,7 +334,9 @@ mod built_in_manifest_tests {
         "protocol": {"name": "target-01", "transport": "tcp", "device_role": "server"},
         "messages": [
             {"id": "ping-request", "opcode": {"offset": 0, "width": 1, "endianness": "big", "value": 1},
-             "direction": "client_to_device", "role": "request", "fields": []}
+             "direction": "client_to_device", "role": "request", "fields": []},
+            {"id": "ping-response", "opcode": {"offset": 0, "width": 1, "endianness": "big", "value": 129},
+             "direction": "device_to_client", "role": "response", "responds_to": "ping-request", "fields": []}
         ]
     }"#;
 
@@ -348,7 +350,10 @@ mod built_in_manifest_tests {
     fn sources() -> Sources {
         Sources {
             spec: Source::Embedded(SPEC),
-            recording: Source::Embedded("{\"direction\":\"client_to_device\",\"hex\":\"01\"}\n"),
+            recording: Source::Embedded(
+                "{\"direction\":\"client_to_device\",\"hex\":\"01\"}\n\
+                 {\"direction\":\"device_to_client\",\"hex\":\"81\"}\n",
+            ),
             manifest: Some(MANIFEST),
         }
     }
