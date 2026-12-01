@@ -138,6 +138,40 @@ impl Proof {
         None
     }
 
+    /// Os pedidos que erraram a senha: a prova não confere e nada contradiz a credencial dos que conferem. Só a conta
+    /// não separa a senha errada da senha certa de outro usuário; o que separa é o que o pedido diz de quem é. Vale como
+    /// credencial o valor igual em todos os pedidos conferidos, salvo o que nunca se repete na gravação (nonce, data).
+    pub(crate) fn wrong_proofs(&self, requests: &[&[u8]]) -> Vec<bool> {
+        let verdicts: Vec<Option<bool>> = requests.iter().map(|request| self.verdict(request)).collect();
+        let named: Vec<BTreeMap<String, &[u8]>> = requests.iter().map(|request| named_values(request)).collect();
+        let fresh = fresh_names(&named);
+        let accepted = || {
+            let passing = named
+                .iter()
+                .zip(&verdicts)
+                .filter(|(_, verdict)| **verdict == Some(true));
+            passing.map(|(values, _)| values)
+        };
+        let mut credential = accepted().next().cloned().unwrap_or_default();
+        credential.retain(|name, value| {
+            *name != self.recipe.proof
+                && !fresh.contains(name.as_str())
+                && accepted().all(|values| values.get(name) == Some(value))
+        });
+        named
+            .iter()
+            .zip(&verdicts)
+            .map(|(values, verdict)| {
+                let same_credential = || {
+                    credential
+                        .iter()
+                        .all(|(name, value)| values.get(name).is_none_or(|own| own == value))
+                };
+                *verdict == Some(false) && same_credential()
+            })
+            .collect()
+    }
+
     /// `Some(true)` quando a prova do pedido confere com a senha, `None` quando o pedido não tem o campo da prova e
     /// portanto não há o que julgar. Com o campo, todo o resto é `Some(false)`: valor da receita ausente ou com outro
     /// nome, prova vazia, ilegível ou de outro algoritmo.
@@ -226,6 +260,20 @@ fn volatile_names<'a>(named: &'a [BTreeMap<String, &[u8]>]) -> BTreeSet<&'a str>
     volatile
 }
 
+/// Nomes que, trazidos por mais de um pedido, nunca repetem o valor.
+fn fresh_names<'a>(named: &'a [BTreeMap<String, &[u8]>]) -> BTreeSet<&'a str> {
+    let mut seen: BTreeMap<&str, (usize, BTreeSet<&[u8]>)> = BTreeMap::new();
+    for (name, value) in named.iter().flatten() {
+        let (carriers, distinct) = seen.entry(name).or_default();
+        *carriers += 1;
+        distinct.insert(value);
+    }
+    seen.into_iter()
+        .filter(|(_, (carriers, distinct))| *carriers > 1 && distinct.len() == *carriers)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// As formas em que cada valor do pedido pode entrar no resumo: o texto e, quando decodifica, os bytes.
 fn inputs(values: &BTreeMap<String, &[u8]>, proof: &str) -> Vec<Part> {
     values
@@ -282,9 +330,10 @@ fn read_values(message: &[u8], wanted: impl Fn(&str) -> bool, limit: usize) -> B
         if end < message.len() && !DELIMITERS.contains(&message[end]) {
             continue;
         }
-        let token = &message[start..end];
-        let name = (!token.is_empty() && token.len() <= MAX_TOKEN && !is_label(message, start, end))
-            .then(|| name_before(&message[start.saturating_sub(MAX_NAME_REACH)..start]))
+        let from = value_start(message, start, end);
+        let token = &message[from..end];
+        let name = (!token.is_empty() && token.len() <= MAX_TOKEN && !is_label(message, from, end))
+            .then(|| name_before(&message[from.saturating_sub(MAX_NAME_REACH)..from]))
             .flatten();
         if let Some(name) = name.filter(|name| wanted(name)) {
             values.entry(name).or_insert(token);
@@ -306,6 +355,30 @@ fn is_label(message: &[u8], start: usize, end: usize) -> bool {
         Some(b'=') => message.get(end).is_some_and(quote) && !message[..start].last().is_some_and(quote),
         _ => false,
     }
+}
+
+/// Onde começa o valor de um trecho entre delimitadores: depois do `:` ou `=` que o cola ao nome (`:1700`, `ts=1700`).
+/// Fica inteiro o que é elemento, conteúdo de elemento ou rótulo, o que já tem nome antes (`Host: name:80`), o texto
+/// entre aspas e o preenchimento de base64.
+fn value_start(message: &[u8], start: usize, end: usize) -> usize {
+    let (before, token) = (&message[..start], &message[start..end]);
+    let separator = |byte: &u8| matches!(byte, b':' | b'=');
+    let Some(at) = token.iter().position(separator) else {
+        return start;
+    };
+    let quoted = matches!(before.last(), Some(b'"' | b'\''));
+    let named = before
+        .iter()
+        .rev()
+        .take(MAX_TOKEN)
+        .find(|byte| !b"\"' \t".contains(byte))
+        .is_some_and(separator);
+    let glued_name = at > 0 && (quoted || !(token[0].is_ascii_alphabetic() || token[0] == b'_'));
+    let padding = token[at + 1..].iter().all(separator);
+    if matches!(before.last(), Some(b'<' | b'>')) || is_label(message, start, end) || named || glued_name || padding {
+        return start;
+    }
+    start + at + 1
 }
 
 /// O nome de um valor: o elemento que ele preenche (sem prefixo de espaço de nomes) ou a chave, atributo ou cabeçalho
@@ -482,6 +555,41 @@ mod tests {
         let padded = named_values(b"<Nonce>AA==</Nonce><m id=\"QQ==\"/>");
         assert_eq!(padded.get("Nonce"), Some(&&b"AA=="[..]));
         assert_eq!(padded.get("id"), Some(&&b"QQ=="[..]));
+    }
+
+    #[test]
+    fn a_value_glued_to_its_separator_is_read_without_it() {
+        for message in [
+            "{\"ts\":1700}",
+            "ts=1700",
+            "ts: 1700",
+            "ts:1700",
+            "<m ts=1700>",
+            "a=1, ts=1700",
+        ] {
+            let values = named_values(message.as_bytes());
+            assert_eq!(values.get("ts"), Some(&&b"1700"[..]), "{message}");
+        }
+        let whole = named_values(b"Host: device-1:8080\r\n<At>2030-01-01T00:00:01Z</At>{\"k\":\"a=b\"} X: QQ==");
+        assert_eq!(whole.get("Host"), Some(&&b"device-1:8080"[..]));
+        assert_eq!(whole.get("At"), Some(&&b"2030-01-01T00:00:01Z"[..]));
+        assert_eq!(whole.get("k"), Some(&&b"a=b"[..]));
+        assert_eq!(whole.get("X"), Some(&&b"QQ=="[..]));
+    }
+
+    #[test]
+    fn learns_a_digest_over_an_unquoted_value() {
+        let compact = |nonce: u8| {
+            let nonce = hex::encode(&[nonce; 8]);
+            let proof = Sha256::digest([SECRET, nonce.as_bytes(), b"1700"].concat());
+            format!(
+                "{{\"nonce\":\"{nonce}\",\"ts\":1700,\"proof\":\"{}\"}}",
+                hex::encode(&proof)
+            )
+            .into_bytes()
+        };
+        let proof = learn(&[compact(1), compact(2)], SECRET).unwrap();
+        assert_eq!(proof.verdict(&compact(9)), Some(true));
     }
 
     #[test]

@@ -491,9 +491,9 @@ impl Plan {
             .map(|exchange| exchange.request.as_slice())
             .collect();
         let proof = Proof::learn(&requests, password).ok_or(SimError::NoPasswordProof)?;
-        let verdicts: Vec<Option<bool>> = requests.iter().map(|request| proof.verdict(request)).collect();
-        // Recusa é a resposta que só quem não confere recebe: um segundo usuário, com outra senha, falha na conta mas
-        // recebe as mesmas respostas de quem confere.
+        let wrong = proof.wrong_proofs(&requests);
+        // Recusa é a resposta que quem errou a senha recebeu e quem confere não: sucesso de outro usuário ou de pedido
+        // sem prova nunca vira recusa.
         let outcome = |exchange: &Exchange| {
             let first_line = exchange
                 .response
@@ -505,12 +505,11 @@ impl Plan {
         let accepted: BTreeSet<(usize, Vec<u8>)> = self
             .exchanges
             .iter()
-            .zip(&verdicts)
-            .filter(|(_, verdict)| **verdict == Some(true))
-            .map(|(exchange, _)| outcome(exchange))
+            .filter(|exchange| proof.verdict(&exchange.request) == Some(true))
+            .map(outcome)
             .collect();
-        for (exchange, verdict) in self.exchanges.iter_mut().zip(&verdicts) {
-            exchange.refusal = *verdict == Some(false) && !accepted.contains(&outcome(exchange));
+        for (exchange, wrong) in self.exchanges.iter_mut().zip(wrong) {
+            exchange.refusal = wrong && !accepted.contains(&outcome(exchange));
         }
         self.proof = Some(proof);
         Ok(self)
