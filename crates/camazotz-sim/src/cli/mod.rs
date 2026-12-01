@@ -25,6 +25,11 @@
 //! run(&sources, &args.options, None).await
 //! # }
 //! ```
+//!
+//! No `camazotz simulate`, `--channel` exige `--manifest`. Um executável com manifesto embutido de vários canais solta
+//! a exigência no próprio `Parser`:
+//! `#[command(mut_arg("channel", |arg| arg.requires(clap::builder::Resettable::Reset)))]`. Com a gravação embutida,
+//! `--filter`, `--manifest`, `--role`, `--tls-keylog` e `--decrypt-plugin` são erro de uso.
 
 #![deny(missing_docs)]
 

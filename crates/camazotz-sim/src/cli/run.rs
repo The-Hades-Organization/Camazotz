@@ -10,7 +10,7 @@ use super::args::SimulateOptions;
 use super::error::CliError;
 use super::identities::{Identities, identities};
 use super::serve::{run_fleet, run_single};
-use super::source::Sources;
+use super::source::{Source, Sources};
 use crate::{
     DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Hooks, Options, Plan, SessionLog, SimError, Simulator,
 };
@@ -19,6 +19,9 @@ use crate::{
 /// o fim: Ctrl-C no servidor; no cliente, também o fim da conexão com `--no-reconnect`. `hooks` instala o
 /// comportamento próprio do dispositivo. Avisos, sementes e endereços vão para o stderr; o log de sessão, sem `--log`,
 /// para o stdout. Precisa de um runtime do tokio com rede, tempo e sinais.
+///
+/// Com `--instances`, o mesmo `hooks` atende todas as instâncias e cada uma numera as próprias sessões a partir de 1:
+/// o número de sessão sozinho não identifica o dispositivo.
 pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dyn Hooks>>) -> Result<(), CliError> {
     if args.listen.is_none() && args.connect.is_none() {
         return Err(CliError::usage("pass --listen <ADDR> or --connect <ADDR>"));
@@ -32,6 +35,9 @@ pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dy
         camazotz_spec::DeviceRole::Server => camazotz_capture::DeviceRole::Server,
         camazotz_spec::DeviceRole::Client => camazotz_capture::DeviceRole::Client,
     };
+    if matches!(sources.recording, Source::Embedded(_)) {
+        args.target.refuse_capture_flags()?;
+    }
     let profile = args.target.resolve_with(sources.manifest, role)?;
     let recording = args
         .timing
@@ -289,5 +295,20 @@ mod embedded_sources_tests {
 
         ran.expect("execução sem erro");
         assert_eq!(response, [0x81, 0xbb]);
+    }
+
+    #[tokio::test]
+    async fn given_an_embedded_recording_when_a_capture_flag_is_given_then_it_is_a_usage_error() {
+        let args = Args::try_parse_from(["device", "--connect", "127.0.0.1:9", "--filter", "port=9999"])
+            .expect("opções válidas para o clap");
+        let sources = Sources {
+            spec: Source::Embedded(SPEC),
+            recording: Source::Embedded(RECORDING),
+            manifest: None,
+        };
+
+        let err = run(&sources, &args.options, None).await.expect_err("flag sem efeito");
+
+        assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
     }
 }

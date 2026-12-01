@@ -153,6 +153,23 @@ pub struct Profile {
 }
 
 impl TargetArgs {
+    /// Recusa as flags que só servem para ler uma captura: uma gravação embutida as ignoraria em silêncio.
+    pub(super) fn refuse_capture_flags(&self) -> Result<(), CliError> {
+        let given = [
+            ("--filter", !self.filter.is_empty()),
+            ("--manifest", self.manifest.is_some()),
+            ("--role", self.role.is_some()),
+            ("--tls-keylog", self.tls_keylog.is_some()),
+            ("--decrypt-plugin", self.decrypt_plugin.is_some()),
+        ];
+        match given.iter().find(|(_, present)| *present) {
+            Some((flag, _)) => Err(CliError::usage(format!(
+                "{flag} reads a capture and the recording is built in"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// `default_role` vale quando nem o manifesto nem `--role` dizem o papel.
     pub fn resolve(&self, default_role: DeviceRole) -> Result<Profile, CliError> {
         self.resolve_with(None, default_role)
@@ -169,7 +186,7 @@ impl TargetArgs {
         let from_manifest = match (&self.manifest, built_in) {
             (Some(path), _) => Some(self.profile_from_manifest(path)?),
             (None, Some(text)) => {
-                let manifest = Manifest::parse(text).map_err(|err| CliError::failure(err.to_string()))?;
+                let manifest = Manifest::parse(text).map_err(|err| CliError::context("built-in manifest", err))?;
                 let channel = self.channel.as_deref();
                 Some(profile_of_manifest(
                     &manifest,
@@ -178,6 +195,8 @@ impl TargetArgs {
                     self.udp_idle_ms,
                 )?)
             }
+            // Só se chega aqui com `--channel` quando o executável soltou o `requires` do clap.
+            (None, None) if self.channel.is_some() => return Err(CliError::usage("--channel needs a manifest")),
             (None, None) => None,
         };
         let mut profile = match from_manifest {
@@ -408,6 +427,31 @@ mod tests {
     #[test]
     fn given_a_built_in_manifest_and_a_role_flag_when_resolving_then_it_is_a_usage_error() {
         let err = resolve_built_in(&["--role", "server"]).unwrap_err();
+        assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
+    }
+
+    #[derive(clap::Parser)]
+    #[command(mut_arg("channel", |arg| arg.requires(clap::builder::Resettable::Reset)))]
+    struct BuiltInCli {
+        #[command(flatten)]
+        target: TargetArgs,
+    }
+
+    const TWO_CHANNELS: &str = "id = \"target-01\"\n\
+        [[channel]]\nname = \"bus\"\nrole = \"client\"\ntransport = \"tcp\"\nport = 7600\nexpected_level = \"N1\"\n\
+        [[channel]]\nname = \"mgmt\"\nrole = \"server\"\ntransport = \"udp\"\nport = 7601\nexpected_level = \"N1\"\n";
+
+    #[test]
+    fn given_a_built_in_manifest_of_two_channels_when_the_requirement_is_lifted_then_channel_picks_one() {
+        let cli = <BuiltInCli as clap::Parser>::try_parse_from(["test", "--channel", "mgmt"]).unwrap();
+        let profile = cli.target.resolve_with(Some(TWO_CHANNELS), DeviceRole::Server).unwrap();
+        assert_eq!(profile.port, Some(7601));
+    }
+
+    #[test]
+    fn given_a_channel_without_any_manifest_when_resolving_then_it_is_a_usage_error() {
+        let cli = <BuiltInCli as clap::Parser>::try_parse_from(["test", "--channel", "bus"]).unwrap();
+        let err = cli.target.resolve(DeviceRole::Server).unwrap_err();
         assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
     }
 }
