@@ -374,7 +374,9 @@ Requests of a header block protocol can share a text key (the same path) and ask
 | `message` | `id` of a type with a `type_key`; at most one key per type. |
 | `element` | Local name (no namespace prefix) of the first child of the `Body` of an XML envelope (`Envelope`), or of the root element otherwise. |
 
-A request has the type only when the element of its body is `element`. A specification without `body_keys` loads and behaves as before. `compare`, the exporters, the `diff` rules, `coverage`, `fidelity` between two targets and the review matching ignore it. In `compare`, types that share a path are paired by layout, so a removed operation may not be reported as `type_removed`.
+A request has the type only when the element of its body is `element`. A specification without `body_keys` loads and behaves as before. The exporters, the `diff` rules, `coverage`, `fidelity` between two targets and the review matching ignore it.
+
+`compare` makes the element part of the type identity (`key=/svc+body=GetClock`): an operation present in only one version is reported as `type_removed` or `type_added`. When only one of the two versions names an element for a path (`infer` writes none for a path with a single operation), the types of that path are paired by the rest of the identity, the most similar layout first, so replacing the only operation of a path may not be reported as `type_removed`.
 
 ## Data
 

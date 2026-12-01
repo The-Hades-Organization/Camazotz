@@ -1,9 +1,9 @@
 //! Comparação de duas versões de um protocolo, a partir de duas especificações: o que mudou entre elas.
 //!
 //! Os ids de tipos e de estados saem da inferência e não são estáveis entre duas execuções, então tudo casa por
-//! conteúdo: tipos pela direção, o papel e a identidade (opcode, chave textual ou, sem nenhum dos dois, a semelhança
-//! de layout); campos pelo deslocamento e, na sobra, pela classe e o deslocamento mais próximo; transições pelos tipos
-//! de mensagem que as cercam. A função [`compare`] não faz entrada nem saída.
+//! conteúdo: tipos pela direção, o papel e a identidade (opcode ou chave textual, com o elemento do corpo quando há;
+//! sem nenhum dos dois, a semelhança de layout); campos pelo deslocamento e, na sobra, pela classe e o deslocamento
+//! mais próximo; transições pelos tipos de mensagem que as cercam. A função [`compare`] não faz entrada nem saída.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -118,7 +118,8 @@ impl ChangeKind {
     }
 }
 
-/// A identidade de um tipo entre versões: sentido, papel e a chave (`op=0x03`, `key=/a`, `layout=<id>`).
+/// A identidade de um tipo entre versões: sentido, papel e a chave (`op=0x03`, `key=/a`, `key=/a+body=Get`,
+/// `layout=<id>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeRef {
     pub direction: Direction,
@@ -371,7 +372,7 @@ impl Matching {
     fn build(old: &Spec, new: &Spec) -> Self {
         let old_refs: Vec<TypeRef> = old.messages.iter().map(|ty| own_ref(ty, old, Side::Old)).collect();
         let mut new_refs: Vec<TypeRef> = new.messages.iter().map(|ty| own_ref(ty, new, Side::New)).collect();
-        let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
+        let mut candidates: Vec<(bool, f64, usize, usize)> = Vec::new();
         for (old_index, old_type) in old.messages.iter().enumerate() {
             for (new_index, new_type) in new.messages.iter().enumerate() {
                 if old_type.direction != new_type.direction || old_type.role != new_type.role {
@@ -379,22 +380,28 @@ impl Matching {
                 }
                 let similarity = layout_similarity(&old_type.fields, &new_type.fields);
                 let identified = has_identity(old_type, old) || has_identity(new_type, new);
+                let exact = old_refs[old_index] == new_refs[new_index];
                 let eligible = if identified {
-                    old_refs[old_index] == new_refs[new_index]
+                    exact || same_but_one_body_element((old_type, old), (new_type, new))
                 } else {
                     similarity >= LAYOUT_SIMILARITY_MIN
                 };
                 if eligible {
-                    candidates.push((similarity, old_index, new_index));
+                    candidates.push((identified && !exact, similarity, old_index, new_index));
                 }
             }
         }
-        // Mais parecidos primeiro; a ordem das listas desempata.
-        candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        // Identidade igual primeiro, depois os mais parecidos; a ordem das listas desempata.
+        candidates.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(b.1.total_cmp(&a.1))
+                .then(a.2.cmp(&b.2))
+                .then(a.3.cmp(&b.3))
+        });
         let mut old_taken = vec![false; old.messages.len()];
         let mut new_taken = vec![false; new.messages.len()];
         let mut pairs = Vec::new();
-        for (_, old_index, new_index) in candidates {
+        for (_, _, old_index, new_index) in candidates {
             if old_taken[old_index] || new_taken[new_index] {
                 continue;
             }
@@ -456,8 +463,29 @@ fn tlv_key_text(ty: &MessageType, spec: &Spec) -> Option<String> {
     })
 }
 
+/// O elemento do corpo que separa o tipo dos outros de mesma chave textual.
+fn body_element<'a>(ty: &MessageType, spec: &'a Spec) -> Option<&'a str> {
+    let key = spec.body_keys.iter().find(|key| key.message == ty.id)?;
+    Some(&key.element)
+}
+
+/// A especificação só grava o elemento do corpo quando há outro tipo de mesma chave a separar; um lado sem ele não diz
+/// qual era a operação, e então o resto da identidade basta para o par.
+fn same_but_one_body_element(old: (&MessageType, &Spec), new: (&MessageType, &Spec)) -> bool {
+    body_element(old.0, old.1).is_some() != body_element(new.0, new.1).is_some()
+        && ref_without_body(old.0, old.1, Side::Old) == ref_without_body(new.0, new.1, Side::New)
+}
+
 /// A chave própria de um tipo, antes de casar.
 fn own_ref(ty: &MessageType, spec: &Spec, side: Side) -> TypeRef {
+    let mut type_ref = ref_without_body(ty, spec, side);
+    if let Some(element) = body_element(ty, spec) {
+        type_ref.key = format!("{}+body={element}", type_ref.key);
+    }
+    type_ref
+}
+
+fn ref_without_body(ty: &MessageType, spec: &Spec, side: Side) -> TypeRef {
     let tlv = tlv_key_text(ty, spec);
     let key = match (&ty.opcode, &ty.type_key) {
         (Some(opcode), _) => opcode_key(opcode),
