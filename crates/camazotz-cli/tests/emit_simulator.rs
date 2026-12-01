@@ -320,7 +320,7 @@ fn generated_crates_match_simulate_in_options_and_fidelity() {
         let spec = Spec::from_json(&std::fs::read_to_string(&spec).unwrap()).expect("a specification");
         let recorded = replay(&recording, None);
         let report = score_peer_replies(&spec, &recorded.requests, &recorded.replies, &generated.replies, false);
-        let levels = serde_json::to_value(&report.total).expect("serializable levels");
+        let levels = serde_json::to_value(report.total).expect("serializable levels");
         // Escrita direta no stderr não é capturada pelo libtest: os números ficam no log da execução.
         writeln!(std::io::stderr(), "emit simulator fidelity {corpus}: {levels}").expect("write the measured levels");
     }
