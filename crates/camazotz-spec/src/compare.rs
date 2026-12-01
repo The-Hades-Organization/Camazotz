@@ -1341,15 +1341,22 @@ fn framing_changes(old: &Spec, new: &Spec) -> Vec<Change> {
         .collect()
 }
 
-/// O nome do cabeçalho de tamanho vale sem diferenciar maiúsculas.
+/// Os nomes dos cabeçalhos de tamanho e de transferência valem sem diferenciar maiúsculas.
 fn comparable_framing(framing: Option<&StreamFraming>) -> Option<StreamFraming> {
     let mut framing = framing.cloned();
     match &mut framing {
         Some(
-            StreamFraming::HeaderBlock { length_header, .. }
-            | StreamFraming::InterleavedHeaderBlock { length_header, .. },
+            StreamFraming::HeaderBlock {
+                length_header,
+                transfer_header,
+            }
+            | StreamFraming::InterleavedHeaderBlock {
+                length_header,
+                transfer_header,
+                ..
+            },
         ) => {
-            if let Some(name) = length_header {
+            for name in [length_header, transfer_header].into_iter().flatten() {
                 name.make_ascii_lowercase();
             }
         }

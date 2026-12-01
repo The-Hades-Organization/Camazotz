@@ -616,3 +616,17 @@ fn given_the_same_framing_when_compared_then_nothing_changes() {
     let none = spec_of(one_request(vec![unknown(0, 4)]));
     assert!(compare(&framed(None), &none).unwrap().changes.is_empty());
 }
+
+#[test]
+fn given_a_transfer_header_differing_only_in_case_when_compared_then_nothing_changes() {
+    let with = |name: &str| {
+        framed(Some(StreamFraming::HeaderBlock {
+            length_header: None,
+            transfer_header: Some(name.to_string()),
+        }))
+    };
+    let (old, new) = (with("Transfer-Encoding"), with("transfer-encoding"));
+    assert!(compare(&old, &new).unwrap().changes.is_empty());
+    let other = compare(&old, &with("Transfer-Coding")).unwrap();
+    assert_eq!(kinds(&other.changes), [ChangeKind::FramingChanged]);
+}
