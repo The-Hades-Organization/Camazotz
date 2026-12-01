@@ -8,11 +8,21 @@ publish.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+# A execução do `camazotz simulate` como biblioteca (módulo `cli`): opções, leitura de capturas e rede.
+cli = ["dep:camazotz-capture", "dep:camazotz-infer", "dep:clap", "tokio/signal"]
+# Decifração TLS com key log nas fontes lidas pelo módulo `cli`.
+tls = ["cli", "camazotz-capture/tls"]
+
 [lints]
 workspace = true
 
 [dependencies]
+camazotz-capture = { workspace = true, optional = true }
+camazotz-infer = { workspace = true, optional = true }
 camazotz-spec.workspace = true
+clap = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true

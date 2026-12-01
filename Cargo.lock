@@ -207,7 +207,10 @@ dependencies = [
 name = "camazotz-sim"
 version = "0.3.3"
 dependencies = [
+ "camazotz-capture",
+ "camazotz-infer",
  "camazotz-spec",
+ "clap",
  "serde",
  "serde_json",
  "sha1",

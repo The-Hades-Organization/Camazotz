@@ -23,7 +23,9 @@ pub enum Role {
 /// Transporte do canal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Transport {
+    /// Transporte TCP.
     Tcp,
+    /// Transporte UDP.
     Udp,
 }
 
@@ -56,11 +58,17 @@ impl fmt::Display for Level {
 /// Canal de comunicação do alvo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {
+    /// Nome do canal, único no manifesto.
     pub name: String,
+    /// Papel do dispositivo.
     pub role: Role,
+    /// Transporte.
     pub transport: Transport,
+    /// Porta do lado servidor.
     pub port: u16,
+    /// Nível de fidelidade que se espera medir.
     pub expected_level: Level,
+    /// Observação livre.
     pub notes: Option<String>,
     /// Como decifrar a captura deste canal, quando ela é cifrada.
     pub decryption: Option<ChannelDecryption>,
@@ -69,9 +77,13 @@ pub struct Channel {
 /// Decifração declarada no manifesto; os caminhos são relativos à pasta do manifesto.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelDecryption {
+    /// Decifrar TLS com este key log.
     TlsKeylog(PathBuf),
+    /// Decifrar com um plugin de cifra.
     Plugin {
+        /// Executável do plugin.
         path: PathBuf,
+        /// Argumentos do plugin, em ordem.
         args: Vec<String>,
         /// Prazo por resposta; sem ele vale o padrão, e a flag vence os dois.
         timeout_ms: Option<u64>,
@@ -81,15 +93,20 @@ pub enum ChannelDecryption {
 /// Roteiro de ações executadas pelo cliente legítimo durante a gravação.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Script {
+    /// Nomes das ações, em ordem.
     pub actions: Vec<String>,
 }
 
 /// Manifesto validado de um alvo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
+    /// Id neutro do alvo.
     pub id: String,
+    /// Descrição livre.
     pub description: Option<String>,
+    /// Canais, ao menos um.
     pub channels: Vec<Channel>,
+    /// Roteiro de ações.
     pub script: Script,
 }
 
@@ -98,53 +115,88 @@ pub struct Manifest {
 pub enum ManifestError {
     /// Não foi possível ler o arquivo.
     Io {
+        /// Caminho do manifesto.
         path: String,
+        /// Erro do sistema.
         source: std::io::Error,
     },
     /// O texto não é TOML válido ou não tem o formato esperado.
     Parse(String),
+    /// `id` vazio.
     EmptyId,
+    /// Nenhum `[[channel]]`.
     NoChannels,
+    /// Canal com `name` vazio.
     EmptyChannelName {
+        /// Posição do canal, contando de 1.
         index: usize,
     },
+    /// Nome de canal repetido.
     DuplicateChannelName {
+        /// Nome repetido.
         name: String,
     },
+    /// `role` desconhecido.
     InvalidRole {
+        /// Nome do canal.
         channel: String,
+        /// Valor recusado.
         value: String,
     },
+    /// `transport` desconhecido.
     InvalidTransport {
+        /// Nome do canal.
         channel: String,
+        /// Valor recusado.
         value: String,
     },
+    /// `expected_level` fora de N0 a N5.
     InvalidLevel {
+        /// Nome do canal.
         channel: String,
+        /// Valor recusado.
         value: String,
     },
+    /// Porta fora de 1 a 65535.
     InvalidPort {
+        /// Nome do canal.
         channel: String,
+        /// Valor recusado.
         value: i64,
     },
+    /// Dois canais na mesma porta e transporte.
     DuplicatePort {
+        /// Transporte em conflito.
         transport: Transport,
+        /// Porta em conflito.
         port: u16,
+        /// Canal que declarou a porta primeiro.
         first: String,
+        /// Canal que a repetiu.
         second: String,
     },
+    /// Ação do roteiro vazia.
     EmptyAction {
+        /// Posição da ação, contando de 1.
         index: usize,
     },
+    /// `tls_keylog` e `decrypt_plugin` no mesmo canal.
     BothDecryptions {
+        /// Nome do canal.
         channel: String,
     },
+    /// Caminho de decifração vazio.
     EmptyDecryptionPath {
+        /// Nome do canal.
         channel: String,
+        /// Chave do manifesto com o caminho vazio.
         key: &'static str,
     },
+    /// Prazo do plugin fora da faixa.
     InvalidPluginTimeout {
+        /// Nome do canal.
         channel: String,
+        /// Valor recusado.
         value: u64,
     },
 }

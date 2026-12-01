@@ -13,7 +13,7 @@ default = ["tls"]
 # Captura ao vivo (`camazotz capture`): exige a libpcap no build.
 live = ["camazotz-capture/live"]
 # Decifração TLS com key log (`--tls-keylog`); sem ela a flag sai com erro.
-tls = ["camazotz-capture/tls"]
+tls = ["camazotz-capture/tls", "camazotz-sim/tls"]
 
 [lints]
 workspace = true
@@ -30,7 +30,7 @@ path = "src/main.rs"
 camazotz-capture.workspace = true
 camazotz-infer.workspace = true
 camazotz-spec.workspace = true
-camazotz-sim.workspace = true
+camazotz-sim = { workspace = true, features = ["cli"] }
 camazotz-emit.workspace = true
 camazotz-review.workspace = true
 clap.workspace = true

@@ -24,6 +24,7 @@ pub struct CliError {
 }
 
 impl CliError {
+    /// Falha de execução ([`EXIT_FAILURE`]).
     pub fn failure(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_FAILURE,
@@ -31,6 +32,7 @@ impl CliError {
         }
     }
 
+    /// Uso incorreto ([`EXIT_USAGE`]).
     pub fn usage(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_USAGE,
@@ -38,6 +40,7 @@ impl CliError {
         }
     }
 
+    /// O resultado não passou ([`EXIT_CHECK_FAILED`]).
     pub fn check_failed(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_CHECK_FAILED,
@@ -45,6 +48,7 @@ impl CliError {
         }
     }
 
+    /// Nada a fazer com a entrada ([`EXIT_NOTHING_TO_DO`]).
     pub fn nothing_to_do(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_NOTHING_TO_DO,
@@ -57,10 +61,12 @@ impl CliError {
         Self::failure(format!("{context}: {source}"))
     }
 
+    /// O código de saída do processo.
     pub fn exit_code(&self) -> ExitCode {
         ExitCode::from(self.code)
     }
 
+    /// O código de saída como número.
     pub fn code(&self) -> u8 {
         self.code
     }
