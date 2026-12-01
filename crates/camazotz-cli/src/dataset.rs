@@ -380,6 +380,9 @@ impl Dataset {
                 bytes: message.bytes.clone(),
             })
             .collect();
+        let timeline_sessions = (0..recording.messages().len())
+            .map(|index| recording.session_of(index))
+            .collect();
         Ok(Self {
             flows: Vec::new(),
             analyses: Vec::new(),
@@ -390,7 +393,7 @@ impl Dataset {
             service_port: None,
             flow_times_ns: Vec::new(),
             timeline_times_ns: Vec::new(),
-            timeline_sessions: Vec::new(),
+            timeline_sessions,
             labels: Labels::default(),
             decryption: None,
         })
@@ -506,7 +509,13 @@ impl Dataset {
                 bytes: message.bytes.clone(),
             })
             .collect();
-        let recording = Recording::new(messages).map_err(|err| CliError::failure(err.to_string()))?;
+        let mut recording = Recording::new(messages).map_err(|err| CliError::failure(err.to_string()))?;
+        // Só a gravação lida de fluxos conhece a conexão de cada mensagem.
+        if self.timeline_sessions.len() == self.timeline.len() {
+            recording = recording
+                .with_sessions(self.timeline_sessions.clone())
+                .map_err(|err| CliError::failure(err.to_string()))?;
+        }
         match self.recorded_delays() {
             Some(delays) => recording
                 .with_delays(delays)

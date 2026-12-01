@@ -53,6 +53,8 @@ impl Default for MeasureOptions {
 pub(crate) struct Exchange {
     /// Instante do pedido desde o início da gravação.
     pub(crate) at: Duration,
+    /// Conexão do pedido: só uma resposta da mesma conexão o fecha.
+    pub(crate) session: u64,
     pub(crate) request: Vec<u8>,
     pub(crate) response: Option<Vec<u8>>,
 }
@@ -84,11 +86,17 @@ fn echo_matches(spec: &Spec, response_kind: usize, response: &[u8], request: &[u
 /// O pedido ainda sem resposta com que a resposta gravada mais repete campos de eco (o mais recente, no empate): o
 /// eco do id da transação decide entre pedidos em rajada. Sem campo de eco ou sem nenhum que case, quem decide é a
 /// ordem.
-fn pending_by_echo(spec: &Spec, exchanges: &[Exchange], response_kind: usize, response: &[u8]) -> Option<usize> {
+fn pending_by_echo(
+    spec: &Spec,
+    exchanges: &[Exchange],
+    session: u64,
+    response_kind: usize,
+    response: &[u8],
+) -> Option<usize> {
     exchanges
         .iter()
         .enumerate()
-        .filter(|(_, exchange)| exchange.response.is_none())
+        .filter(|(_, exchange)| exchange.session == session && exchange.response.is_none())
         .filter_map(|(index, exchange)| {
             echo_matches(spec, response_kind, response, &exchange.request)
                 .filter(|matches| *matches > 0)
@@ -99,9 +107,17 @@ fn pending_by_echo(spec: &Spec, exchanges: &[Exchange], response_kind: usize, re
 }
 
 /// O pedido ainda sem resposta (o mais recente) cujo id a resposta devolve num bloco TLV.
-fn pending_by_block_echo(plan: &Plan, exchanges: &[Exchange], response_kind: usize, response: &[u8]) -> Option<usize> {
+fn pending_by_block_echo(
+    plan: &Plan,
+    exchanges: &[Exchange],
+    session: u64,
+    response_kind: usize,
+    response: &[u8],
+) -> Option<usize> {
     exchanges.iter().rposition(|exchange| {
-        exchange.response.is_none() && plan.echoes_request_block(response_kind, &exchange.request, response)
+        exchange.session == session
+            && exchange.response.is_none()
+            && plan.echoes_request_block(response_kind, &exchange.request, response)
     })
 }
 
@@ -122,6 +138,7 @@ fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
         if message.direction == Direction::ClientToDevice {
             exchanges.push(Exchange {
                 at: elapsed,
+                session: recording.session_of(index),
                 request: message.bytes.clone(),
                 response: None,
             });
@@ -131,17 +148,19 @@ fn split(plan: &Plan, recording: &Recording) -> (Vec<Exchange>, Vec<Unprompted>)
         let answers = kind.is_some_and(|kind| {
             spec.messages[kind].role == MessageRole::Response && spec.messages[kind].initiative.is_none()
         });
-        // Com respostas fora de ordem (rajada), o eco liga a resposta ao pedido dela; sem eco vale o último pedido.
+        // Com respostas fora de ordem (rajada), o eco liga a resposta ao pedido dela; sem eco vale o último pedido da
+        // conexão.
+        let session = recording.session_of(index);
         let target = answers
             .then(|| {
                 kind.and_then(|kind| {
-                    pending_by_echo(spec, &exchanges, kind, &message.bytes)
-                        .or_else(|| pending_by_block_echo(plan, &exchanges, kind, &message.bytes))
+                    pending_by_echo(spec, &exchanges, session, kind, &message.bytes)
+                        .or_else(|| pending_by_block_echo(plan, &exchanges, session, kind, &message.bytes))
                 })
                 .or_else(|| {
                     exchanges
-                        .len()
-                        .checked_sub(1)
+                        .iter()
+                        .rposition(|exchange| exchange.session == session)
                         .filter(|last| exchanges[*last].response.is_none())
                 })
             })

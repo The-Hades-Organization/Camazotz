@@ -2027,16 +2027,16 @@ fn pair_up(
     // Pedidos ainda sem resposta, na ordem em que chegaram: o servidor pode mandar vários em rajada antes da primeira
     // resposta, e cada resposta fecha o pedido mais antigo do tipo a que ela responde.
     let mut pending: Vec<(usize, usize)> = Vec::new();
-    // Só há rajada comprovada quando duas respostas seguem coladas, sem pedido no meio; sem isso a resposta é a
-    // mensagem logo após o pedido, e um pedido sem resposta não pode roubar a resposta de outro.
-    let burst = messages.windows(2).zip(classified.windows(2)).any(|(pair, kinds)| {
-        pair.iter().zip(kinds).all(|(m, k)| {
-            m.direction == Direction::DeviceToClient
-                && k.is_some_and(|k| {
-                    spec.messages[k].role == MessageRole::Response && spec.messages[k].initiative.is_none()
-                })
-        })
-    });
+    let previous = previous_in_session(recording);
+    let is_reply = |index: usize| {
+        messages[index].direction == Direction::DeviceToClient
+            && classified[index].is_some_and(|k| {
+                spec.messages[k].role == MessageRole::Response && spec.messages[k].initiative.is_none()
+            })
+    };
+    // Só há rajada comprovada quando duas respostas da mesma conexão seguem coladas, sem pedido no meio; sem isso a
+    // resposta é a mensagem logo após o pedido, e um pedido sem resposta não pode roubar a resposta de outro.
+    let burst = (0..messages.len()).any(|index| is_reply(index) && previous[index].is_some_and(is_reply));
     let correlations: Vec<Option<Correlation>> = (0..spec.messages.len())
         .map(|kind| correlation(spec, messages, classified, kind))
         .collect();
@@ -2045,8 +2045,10 @@ fn pair_up(
         let ty = &spec.messages[kind];
         match (message.direction, ty.role) {
             (Direction::DeviceToClient, MessageRole::Response) if ty.initiative.is_none() => {
-                let matches = |&(_, request_kind): &(usize, usize)| {
-                    ty.responds_to.is_none() || ty.answers(&spec.messages[request_kind].id)
+                let session = recording.session_of(index);
+                let matches = |&(request_index, request_kind): &(usize, usize)| {
+                    recording.session_of(request_index) == session
+                        && (ty.responds_to.is_none() || ty.answers(&spec.messages[request_kind].id))
                 };
                 // Resposta que ecoa um id único do pedido fecha o pedido de mesmo id, não o mais antigo.
                 let correlated = correlations[kind].as_ref().and_then(|link| {
@@ -2074,16 +2076,16 @@ fn pair_up(
                 } else if burst {
                     pending.iter().position(matches)
                 } else {
-                    // Sem rajada: só vale o pedido imediatamente anterior; os demais pendentes são descartados.
-                    let last = pending
-                        .len()
-                        .checked_sub(1)
-                        .filter(|&i| pending[i].0 + 1 == index && matches(&pending[i]));
-                    let keep = last.map(|i| pending[i]);
-                    pending.clear();
+                    // Sem rajada: só vale o pedido imediatamente anterior na conexão; os demais pendentes dela são
+                    // descartados.
+                    let keep = pending
+                        .iter()
+                        .copied()
+                        .find(|entry| previous[index] == Some(entry.0) && matches(entry));
+                    pending.retain(|&(request_index, _)| recording.session_of(request_index) != session);
                     keep.map(|entry| {
                         pending.push(entry);
-                        0
+                        pending.len() - 1
                     })
                 };
                 if let Some(position) = position {
@@ -2121,6 +2123,14 @@ fn pair_up(
         }
     }
     (exchanges, initiated)
+}
+
+/// A mensagem anterior de cada mensagem na mesma conexão.
+fn previous_in_session(recording: &Recording) -> Vec<Option<usize>> {
+    let mut last = std::collections::BTreeMap::new();
+    (0..recording.messages().len())
+        .map(|index| last.insert(recording.session_of(index), index))
+        .collect()
 }
 
 /// Estado da máquina antes de cada mensagem da gravação (`None` sem máquina ou sem tipo casado). Mensagem que o estado
