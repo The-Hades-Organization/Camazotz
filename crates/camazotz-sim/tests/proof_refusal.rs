@@ -97,32 +97,80 @@ fn login(nonce: u8, secret: &str) -> Vec<u8> {
     format!("L {{\"nonce\": \"{nonce:08}\", \"proof\": \"{proof}\"}}").into_bytes()
 }
 
-fn plan() -> Plan {
-    let messages = [
-        (login(1, "wrong"), &b"l denied\n"[..]),
-        (login(2, SECRET), &b"l welcome\n"[..]),
-        (login(3, SECRET), &b"l welcome\n"[..]),
-        (b"R".to_vec(), &b"r data\n"[..]),
-    ]
-    .into_iter()
-    .flat_map(|(request, response)| {
+fn recorded(exchanges: &[(Vec<u8>, &[u8])]) -> Plan {
+    let messages = exchanges.iter().flat_map(|(request, response)| {
         [
             RecordedMessage {
                 direction: Direction::ClientToDevice,
-                bytes: request,
+                bytes: request.clone(),
             },
             RecordedMessage {
                 direction: Direction::DeviceToClient,
                 bytes: response.to_vec(),
             },
         ]
-    })
-    .collect();
-    Plan::build(spec(), &Recording::new(messages).unwrap())
+    });
+    Plan::build(spec(), &Recording::new(messages.collect::<Vec<_>>()).unwrap())
         .unwrap()
         .with_password(SECRET.as_bytes())
         .unwrap()
-        .with_state_policy(StatePolicy::Strict)
+}
+
+fn plan() -> Plan {
+    recorded(&[
+        (login(1, "wrong"), b"l denied\n"),
+        (login(2, SECRET), b"l welcome\n"),
+        (login(3, SECRET), b"l welcome\n"),
+        (b"R".to_vec(), b"r data\n"),
+    ])
+    .with_state_policy(StatePolicy::Strict)
+}
+
+/// Como `login`, com o nome do usuário no pedido.
+fn login_as(user: &str, nonce: u8, secret: &str) -> Vec<u8> {
+    let mut request = login(nonce, secret);
+    request.truncate(request.len() - 1);
+    request.extend_from_slice(format!(", \"user\": \"{user}\"}}").as_bytes());
+    request
+}
+
+#[test]
+fn given_the_success_of_another_user_when_the_password_is_wrong_then_only_the_recorded_refusal_answers() {
+    let plan = recorded(&[
+        (login_as("guest", 1, "guest-secret"), b"l guest area\n"),
+        (login_as("operator", 2, SECRET), b"l welcome\n"),
+        (login_as("operator", 3, "wrong"), b"l denied\n"),
+        (login_as("operator", 4, SECRET), b"l welcome\n"),
+    ]);
+
+    let refused = plan.respond(&mut plan.new_session(), &login_as("operator", 9, "wrong"));
+
+    assert_eq!(refused.response.unwrap().bytes, b"l denied\n");
+}
+
+#[test]
+fn given_no_recorded_wrong_proof_when_another_user_succeeded_then_there_is_no_refusal() {
+    let plan = recorded(&[
+        (login_as("guest", 1, "guest-secret"), b"l guest area\n"),
+        (login_as("operator", 2, SECRET), b"l welcome\n"),
+        (login_as("guest", 3, "guest-secret"), b"l guest area\n"),
+        (login_as("operator", 4, SECRET), b"l welcome\n"),
+    ]);
+
+    let refused = plan.respond(&mut plan.new_session(), &login_as("operator", 9, "wrong"));
+
+    assert!(!plan.has_recorded_refusal());
+    assert_eq!(refused.response, None);
+}
+
+#[test]
+fn given_one_passing_request_when_the_same_user_fails_then_the_refusal_is_kept() {
+    let plan = recorded(&[
+        (login_as("operator", 1, "wrong"), b"l denied\n"),
+        (login_as("operator", 2, SECRET), b"l welcome\n"),
+    ]);
+
+    assert!(plan.has_recorded_refusal());
 }
 
 #[test]
