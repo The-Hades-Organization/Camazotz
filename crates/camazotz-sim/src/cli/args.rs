@@ -50,7 +50,7 @@ impl SourceArgs {
 }
 
 /// As opções de execução, sem as fontes: o que um executável com as fontes embutidas também aceita.
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 #[command(about = None, long_about = None)]
 pub struct SimulateOptions {
     /// Act as the device and listen on this address.

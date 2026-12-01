@@ -20,16 +20,17 @@ pub(super) async fn run_single(
     args: &SimulateOptions,
     transport: Transport,
     simulator: Simulator,
+    channel: Option<&str>,
 ) -> Result<(), CliError> {
     match (args.listen, args.connect, transport) {
         (Some(address), _, Transport::Tcp) => {
             let listener = bind_tcp(address).await?;
-            announce(listener.local_addr(), "tcp")?;
+            announce(listener.local_addr(), "tcp", channel)?;
             Ok(simulator.serve_tcp(listener, ctrl_c()).await?)
         }
         (Some(address), _, Transport::Udp) => {
             let socket = bind_udp(address).await?;
-            announce(socket.local_addr(), "udp")?;
+            announce(socket.local_addr(), "udp", channel)?;
             Ok(simulator.serve_udp(socket, ctrl_c()).await?)
         }
         (None, Some(address), Transport::Tcp) => Ok(simulator.run_tcp_client(address, ctrl_c(), None).await?),
@@ -38,13 +39,18 @@ pub(super) async fn run_single(
     }
 }
 
-pub(super) async fn run_fleet(args: &SimulateOptions, transport: Transport, fleet: &Fleet) -> Result<(), CliError> {
+pub(super) async fn run_fleet(
+    args: &SimulateOptions,
+    transport: Transport,
+    fleet: &Fleet,
+    channel: Option<&str>,
+) -> Result<(), CliError> {
     match (args.listen, args.connect, transport) {
         (Some(address), _, Transport::Tcp) => {
             let mut listeners = Vec::with_capacity(fleet.len());
             for address in instance_addresses(address, fleet.len())? {
                 let listener = bind_tcp(address).await?;
-                announce(listener.local_addr(), "tcp")?;
+                announce(listener.local_addr(), "tcp", channel)?;
                 listeners.push(listener);
             }
             Ok(fleet.serve_tcp(listeners, ctrl_c()).await?)
@@ -53,7 +59,7 @@ pub(super) async fn run_fleet(args: &SimulateOptions, transport: Transport, flee
             let mut sockets = Vec::with_capacity(fleet.len());
             for address in instance_addresses(address, fleet.len())? {
                 let socket = bind_udp(address).await?;
-                announce(socket.local_addr(), "udp")?;
+                announce(socket.local_addr(), "udp", channel)?;
                 sockets.push(socket);
             }
             Ok(fleet.serve_udp(sockets, ctrl_c()).await?)
@@ -120,9 +126,10 @@ async fn connected_udp(address: SocketAddr) -> Result<UdpSocket, CliError> {
     Ok(socket)
 }
 
-fn announce(address: io::Result<SocketAddr>, transport: &str) -> Result<(), CliError> {
+fn announce(address: io::Result<SocketAddr>, transport: &str, channel: Option<&str>) -> Result<(), CliError> {
     let address = address.map_err(|err| CliError::failure(err.to_string()))?;
-    eprintln!("simulator listening on {address} ({transport}); Ctrl-C to stop");
+    let channel = channel.map_or_else(String::new, |name| format!(", channel {name}"));
+    eprintln!("simulator listening on {address} ({transport}{channel}); Ctrl-C to stop");
     Ok(())
 }
 

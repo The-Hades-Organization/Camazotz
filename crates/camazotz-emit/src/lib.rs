@@ -27,4 +27,7 @@ pub use nom_crate::{NOM_MAX_RECORDED, NomError, NomOptions, RecordedMessage, gen
 pub use report::{
     EntropyFlag, LOW_AGREEMENT_THRESHOLD, LOW_CONFIDENCE_THRESHOLD, MAX_EXAMPLES, ReportContext, render_report,
 };
-pub use simulator::{CamazotzSource, GeneratedFile, SimulatorError, SimulatorOptions, generate_simulator};
+pub use simulator::{
+    CamazotzSource, ChannelsSimulatorOptions, GeneratedFile, SimulatorChannel, SimulatorError, SimulatorOptions,
+    generate_channels_simulator, generate_simulator,
+};

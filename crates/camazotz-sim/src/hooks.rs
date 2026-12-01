@@ -60,9 +60,19 @@ impl<'a> Call<'a> {
         }
     }
 
+    /// `id` do tipo do pedido recebido. Em [`Hooks::before_respond`], `message_type` é o tipo da resposta, e uma
+    /// resposta pode atender vários pedidos. `None` numa mensagem espontânea e num pedido que a especificação não
+    /// reconhece.
+    pub fn request_type(&self) -> Option<&'a str> {
+        if self.request.is_empty() {
+            return None;
+        }
+        self.plan.request_type_of(self.request)
+    }
+
     /// Bytes do campo `name` do pedido, pela especificação do tipo do pedido.
     pub fn request_field(&self, name: &str) -> Option<&'a [u8]> {
-        let request_type = self.plan.request_type_of(self.request)?;
+        let request_type = self.request_type()?;
         field_bytes(
             self.plan.spec().messages.iter().find(|m| m.id == request_type)?,
             self.request,
