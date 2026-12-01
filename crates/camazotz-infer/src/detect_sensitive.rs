@@ -4,9 +4,15 @@
 //! Regras, em ordem: o conteúdo constante do campo é um MAC ou IP; o nome do campo contém uma chave conhecida; o campo
 //! vem logo depois de um campo constante que termina numa chave (`user=`, `PASS `, `"token":`); uma resposta de
 //! identificação traz uma constante alfanumérica com letras e dígitos (cara de número de série).
+//!
+//! As folhas de uma estrutura TLV seguem as mesmas regras, menos a do nome (folha não tem nome); a chave é a folha
+//! constante anterior no mesmo bloco.
 
 use camazotz_capture::{key_kind, value_kind};
-use camazotz_spec::{Direction, Field, MessageRole, MessageType, SemanticClass, SensitiveKind, SensitiveMark, Spec};
+use camazotz_spec::{
+    Direction, Field, MessageRole, MessageType, NodeClass, SemanticClass, SensitiveKind, SensitiveMark, Spec,
+    StructureNode, StructureShape, parent_path,
+};
 
 /// Faixa de tamanho de uma constante com cara de número de série.
 const SERIAL_LEN: std::ops::RangeInclusive<usize> = 6..=32;
@@ -19,20 +25,78 @@ pub fn detect_sensitive(spec: &Spec) -> Vec<SensitiveMark> {
             let Some(kind) = classify(message, index, field) else {
                 continue;
             };
-            let known = spec
-                .sensitive
-                .iter()
-                .any(|mark| mark.message == message.id && mark.field == field.name);
-            if !known {
-                marks.push(SensitiveMark {
+            push_new(
+                &mut marks,
+                spec,
+                SensitiveMark {
                     message: message.id.clone(),
                     field: field.name.clone(),
                     kind,
-                });
+                    path: None,
+                },
+            );
+        }
+        for structure in spec.structures.iter().filter(|found| found.message == message.id) {
+            let (StructureShape::Tlv { nodes, .. }, Some(field)) =
+                (&structure.shape, message.fields.get(structure.field))
+            else {
+                continue;
+            };
+            for (index, node) in nodes.iter().enumerate().filter(|(_, node)| !node.constructed) {
+                let Some(kind) = classify_leaf(message, &nodes[..index], node) else {
+                    continue;
+                };
+                push_new(
+                    &mut marks,
+                    spec,
+                    SensitiveMark {
+                        message: message.id.clone(),
+                        field: field.name.clone(),
+                        kind,
+                        path: Some(node.path.clone()),
+                    },
+                );
             }
         }
     }
     marks
+}
+
+fn push_new(marks: &mut Vec<SensitiveMark>, spec: &Spec, found: SensitiveMark) {
+    let known = spec
+        .sensitive
+        .iter()
+        .any(|mark| mark.message == found.message && mark.field == found.field && mark.path == found.path);
+    if !known {
+        marks.push(found);
+    }
+}
+
+fn node_values(node: &StructureNode) -> Vec<&[u8]> {
+    match &node.class {
+        Some(NodeClass::Constant { value }) => vec![value.as_slice()],
+        Some(NodeClass::Enumeration { values }) => values.iter().map(Vec::as_slice).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn classify_leaf(message: &MessageType, before: &[StructureNode], node: &StructureNode) -> Option<SensitiveKind> {
+    if matches!(node.class, Some(NodeClass::Counter | NodeClass::Echo { .. })) {
+        return None;
+    }
+    let parent = parent_path(&node.path);
+    let previous = before.iter().rev().find(|other| parent_path(&other.path) == parent);
+    node_values(node)
+        .into_iter()
+        .find_map(value_kind)
+        .or_else(|| match previous.and_then(|other| other.class.as_ref()) {
+            Some(NodeClass::Constant { value }) => key_before(value).or_else(|| key_kind(value)),
+            _ => None,
+        })
+        .or_else(|| match &node.class {
+            Some(NodeClass::Constant { value }) => serial_shaped(message, value),
+            _ => None,
+        })
 }
 
 /// Acrescenta à especificação as marcas detectadas e devolve quantas entraram.
@@ -72,6 +136,11 @@ fn after_key(message: &MessageType, index: usize) -> Option<SensitiveKind> {
     let SemanticClass::Constant { value } = &previous.semantics else {
         return None;
     };
+    key_before(value)
+}
+
+/// A chave em que o texto termina, descontada a pontuação que a separa do valor.
+fn key_before(value: &[u8]) -> Option<SensitiveKind> {
     let trimmed = value
         .iter()
         .rposition(|byte| !matches!(byte, b'=' | b':' | b' ' | b'\t' | b'"' | b'\'' | 0))
@@ -84,10 +153,14 @@ fn after_key(message: &MessageType, index: usize) -> Option<SensitiveKind> {
 }
 
 fn looks_like_serial(message: &MessageType, field: &Field) -> Option<SensitiveKind> {
-    let response = message.role == MessageRole::Response || message.direction == Direction::DeviceToClient;
     let SemanticClass::Constant { value } = &field.semantics else {
         return None;
     };
+    serial_shaped(message, value)
+}
+
+fn serial_shaped(message: &MessageType, value: &[u8]) -> Option<SensitiveKind> {
+    let response = message.role == MessageRole::Response || message.direction == Direction::DeviceToClient;
     let alphanumeric = value.iter().all(u8::is_ascii_alphanumeric);
     let mixed = value.iter().any(u8::is_ascii_alphabetic) && value.iter().any(u8::is_ascii_digit);
     (response && alphanumeric && mixed && SERIAL_LEN.contains(&value.len())).then_some(SensitiveKind::Serial)
@@ -109,6 +182,7 @@ mod tests {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 

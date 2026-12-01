@@ -37,6 +37,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass, rule
         evidence: Vec::new(),
         rule,
         delimiter: None,
+        width_from: None,
     }
 }
 
@@ -125,6 +126,7 @@ fn spec() -> Spec {
         message: message.to_owned(),
         field: field.to_owned(),
         kind,
+        path: None,
     })
     .collect();
     spec

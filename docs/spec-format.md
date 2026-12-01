@@ -113,6 +113,7 @@ A type whose `opcode` has a `mask` covers every flag combination of that opcode.
 | `evidence` | Indexes of the capture messages that support the classification |
 | `rule` | Optional, only with `size`, `counter`, `echo`, `timestamp`, `checksum` or `session_id`: how to recompute the field, see below |
 | `delimiter` | Optional byte value (0 to 255): the field has variable width and ends before the first occurrence of this byte, see below |
+| `width_from` | Optional integer: index, in the same `fields` list, of an earlier field whose value is the width of this one, see below |
 
 ### Semantic classes
 
@@ -134,6 +135,8 @@ A type whose `opcode` has a `mask` covers every flag combination of that opcode.
 ### Variable-width fields
 
 Text and hybrid protocols carry tokens whose width changes from message to message. A field with `delimiter` runs from where the previous field ended up to (not including) the first byte equal to `delimiter`, or to the end of the message when the byte does not occur. `offset` and `width` describe the reference message the field was inferred from; for any other message they are recomputed by walking the fields in order, keeping the gap between fields. A reader that does not know `delimiter` treats the field as fixed-width, which is exact only for messages of the reference length. In the file the field always has `width` of at least 1; in a message where the token is empty (two delimiters in a row) the walk gives it width 0, and the simulator accepts that.
+
+A field with `width_from` runs from where the previous field ended for as many bytes as the value of the field it names (read as an unsigned integer in that field's `endianness`), as in a text preceded by its length. The named field comes earlier in the list, has fixed width of at most 8 bytes, and a field never has both `delimiter` and `width_from`. A value of 0 gives an empty field; a value that runs past the end of the message means the message does not fit the type. Offsets of the following fields are recomputed as for `delimiter`, and a reader that does not know `width_from` treats the field as fixed-width.
 
 ### Field rule
 
@@ -189,13 +192,16 @@ Optional `states` section: the conversation as a deterministic automaton, learne
 
 ## Sensitive fields
 
-Optional top-level array `sensitive`, absent when empty. Each entry marks a field whose values must not leave the machine:
+Optional top-level array `sensitive`, absent when empty. Each entry marks a field, or one leaf of its TLV structure, whose values must not leave the machine:
 
 | Key | Values | Meaning |
 |---|---|---|
 | `message` | string | `id` of the message type |
 | `field` | string | `name` of a field of that type |
 | `kind` | `credential`, `serial`, `mac`, `ip`, `custom` | Class of the value; decides the shape of its pseudonym and the label in reports |
+| `path` | string, optional | Path of a leaf in the TLV structure of the field, as in a structure node. Absent: the whole field is marked |
+
+With `path`, the report, `mask`, the `emit nom` crate and the simulator identity act on that leaf only. The path is not validated against the structure when the specification is read, and a build older than 0.3.1 ignores it.
 
 `infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
 
@@ -306,7 +312,7 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 |---|---|
 | `message`, `field` | Type `id` and index of the field that holds the structure. |
 | `kind` | `tlv` or `records`. |
-| `tag` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness` when wider than 1) or `base128` (a byte with the high bit set continues the tag). |
+| `tag` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness` when wider than 1) or `base128` (a byte with the high bit set continues the tag, up to 5 bytes). |
 | `length` | `tlv` only. `form`: `fixed` (`width` 1, 2 or 4, `endianness`) or `short_long` (a byte below `0x80` is the length; `0x80 + n`, n from 1 to 4, says the length follows in n big-endian bytes). The indefinite form is not read. |
 | `max_depth` | `tlv` only. Deepest nesting seen, 1 to 8; a reader refuses to walk deeper. |
 | `nodes[].path` | Stable identifier of a node: `/` and the tag in lowercase hex, one step per level. `[]` after a step means the tag repeats at that level (not on the last step). Never renamed once published. |
@@ -318,9 +324,13 @@ A message made of tag-length-value blocks (blocks inside blocks) or of a count-p
 | `record` | `records` only: the fields of one record, with the keys of a message field and offsets from the record start. |
 | `confidence`, `evidence` | As in a message field. |
 
-**Inference.** `infer` tries each tag and length form on the region of every message (at least 3 messages, 95% of them consumed exactly), descends into a value that parses as blocks in every message where its tag appears (down to depth 8, at most 4096 nodes per message; past that the type stays flat), keeps the encoding that leaves the fewest leaf bytes unexplained (a tie goes to the deeper tree, then to `short_long`) and classifies each leaf by path with the field detectors. A structure is kept only with at least 2 recurring leaves when nested (4 when flat) and only when the specification still validates with it. The message type of a single-block message comes from the first byte and the tag of the first inner block that varies, not from the length byte. A table whose size is `count * k` with a constant record width `k` (2 to 64) becomes a `records` structure. Types with no nesting keep the specification they had.
+**Inference.** `infer` tries each tag and length form on the region of every message (at least 3 messages, 95% of them consumed exactly), descends into a value that parses as blocks in every message where its tag appears (down to depth 8, at most 4096 nodes per message; past that the type stays flat), keeps the encoding that consumes the most messages (between equals, the one that leaves the fewest leaf bytes unexplained, then the deeper tree, then `short_long`). When one encoding covers more than half of the structured messages, a type that picked another one takes it too, as long as it closes at least the same messages: a type whose lengths are all in the long form also closes with `base128` tags that swallow the length bytes. `infer` then classifies each leaf by path with the field detectors. A structure is kept only with at least 2 recurring leaves when nested (4 when flat) and only when the specification still validates with it. The message type of a single-block message comes from the first byte and the tag of the first inner block that varies, not from the length byte. A table whose size is `count * k` with a constant record width `k` (2 to 64) becomes a `records` structure. Types with no nesting keep the specification they had.
 
-**Simulator.** The field is rebuilt from its tree: the recorded bytes are parsed, the dynamic leaves are written, and every length is re-encoded from the bottom up, in the form it had (a length that crosses 127 moves to the long form and back); a `fixed` length that no longer fits fails the response. Only `echo` and `counter` leaves are rewritten, and only the first occurrence of a path among siblings with the same tag: the echo copies the value, of any width, of `request_path` from the request being answered. A request is matched without its echoed leaves, so an id of a width never recorded still finds its type. A tree that does not parse or a plan that does not reproduce the recorded responses falls back to replay with `plan_did_not_reproduce`.
+**Simulator.** The field is rebuilt from its tree: the recorded bytes are parsed, the dynamic leaves are written, and every length is re-encoded from the bottom up, in the form it had (a length that crosses 127 moves to the long form and back); a `fixed` length that no longer fits fails the response. Only `echo` and `counter` leaves are rewritten, and only the first occurrence of a path among siblings with the same tag: the echo copies the value, of any width, of `request_path` from the request being answered. A request is matched without its echoed leaves, so an id of a width never recorded still finds its type.
+
+**Copied blocks.** A constructed block of a recorded response whose content equals a block of the request it answered (same depth, same root tag and same last tag, such as the list of bindings of a write) takes the content of that block in the current request, and the enclosing lengths follow. Nothing in the specification declares the copy: the recorded exchange is the evidence. When no recorded request has the same content, the exchanges whose response copied a block are compared without that block, so a write with a value never recorded is answered with it (logged `nearest`). A node listed as `constructed` whose value does not parse as blocks is read as a leaf.
+
+A tree that does not parse or a plan that does not reproduce the recorded responses falls back to replay with `plan_did_not_reproduce`.
 
 **Limits.** A `records` structure is replayed as recorded (the count is not rewritten), and a data link with `target: "tlv"` is read and validated but not applied by the simulator yet. A structure does not span two messages, and `emit dissector` shows the field as bytes.
 
@@ -411,14 +421,31 @@ The optional `framing` object says how the messages of a direction are separated
 
 | Key | Type | Meaning |
 |---|---|---|
-| `kind` | string | `header_block` (the only kind so far): a start line, headers `Name: value` ended by CRLF, an empty line and a body |
-| `length_header` | string, optional | Name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: the message ends at the empty line |
+| `kind` | string | `header_block`, `interleaved_header_block` or `status_byte` |
+| `length_header` | string, optional | `header_block` and `interleaved_header_block`: name of the header whose decimal value is the body size in bytes (compared ignoring case; letters, digits, `-` and `_` only). A message without that header has an empty body. Absent: every message ends at the empty line |
+| `marker` | number | `interleaved_header_block`: the byte that opens a binary frame between two header blocks. It is followed by a 1-byte channel, the content size in 16 bits (big endian) and the content |
+| `block` | object, optional | `status_byte`: `start` and `end`, the status bytes that open and close a block with no size field |
+| `data_bytes` | array, optional | `status_byte`: entries `from`, `to` (status range, inclusive) and `count`, the number of data bytes after those status bytes. A status outside every range has no fixed number |
 
-**Inference.** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. It wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+`header_block` is a start line, headers `Name: value` ended by CRLF, an empty line and a body. `status_byte` is a binary stream where each message opens with a status byte (0x80 or above) and its data bytes are below 0x80:
 
-**Simulator.** It separates the requests by the block and the declared size, even when a request of a type it does not know arrives, (`from_device` only records what inference found). The type of a request comes from the tokens of the start line (method and resource) through `type_key`.
+```json
+"framing": {
+  "to_device": {
+    "kind": "status_byte",
+    "block": { "start": 240, "end": 247 },
+    "data_bytes": [ { "from": 144, "to": 159, "count": 2 }, { "from": 192, "to": 207, "count": 1 } ]
+  }
+}
+```
 
-Limits: binary frames interleaved in the same stream (marker byte, channel and 2-byte size) are not framed; `emit dissector` produces no dissector for a stream with `framing`, and `camazotz validate` does not frame a `header_block` stream and says so.
+**Inference (header block).** The detector reads the stream of each direction, splits it into header blocks and picks as size header the one whose value matches the bytes up to the next block in the large majority of the blocks; the name comes from the data, never from a fixed list. A direction where no block has a body is accepted without a size header when every block has at least one header line. Binary frames between blocks are accepted when the same marker byte opens them. The block reading wins over a byte delimiter only when it explains the message boundaries better (a line delimiter would turn every header line into a message). The decision carries a confidence and its evidence.
+
+**Inference (status byte).** The detector requires every flow to open with a status byte, at least two different status values outside blocks a fixed number of data bytes for most of the messages and data bytes making up at least half of the stream. The block pair is the one whose end status only ever follows the start status. The number of data bytes comes from the recording, per status value, and covers the whole 16-value range (same high four bits) when every value seen in a range below 0xF0 agrees.
+
+**Simulator.** It separates the requests by the declared framing (`from_device` only records what inference found). With a header block, a request of a type it does not know is still separated; the type of a request comes from the tokens of the start line (method and resource) through `type_key`. With `status_byte`, a request ends after its fixed number of data bytes, or at the next status byte; a status with no fixed number takes the data bytes that have arrived.
+
+Limits: `status_byte` does not cover data bytes sent without their status byte, nor a single status byte inserted inside a block (the block is cut there). `interleaved_header_block` reads only the marker, channel and 16-bit size layout, and the simulator does not separate interleaved frames sent by the client. `emit dissector` declares no reassembly for a stream with `framing`, so over TCP it reads each segment as one message, and `diff`, `accept` and `fidelity` against real targets do not frame a header block or `status_byte` response stream and say so. `compare` does not report a change in `framing`.
 
 ## Segmentation
 

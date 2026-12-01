@@ -27,6 +27,12 @@ const MAX_LENGTH_DIGITS: usize = 9;
 /// Mensagens com corpo que o cabeçalho de tamanho precisa explicar para valer como evidência.
 const MIN_BODIES: usize = 2;
 
+/// Quadros intercalados necessários para um byte valer como marcador deles.
+const MIN_FRAMES: usize = 2;
+
+/// Cabeçalho de um quadro intercalado: marcador, canal (1 byte) e tamanho do conteúdo (16 bits, ordem de rede).
+const FRAME_HEAD_BYTES: usize = 4;
+
 /// O que a leitura do início de uma mensagem encontrou.
 enum Head {
     /// Faltam bytes para fechar o bloco de cabeçalhos.
@@ -126,13 +132,28 @@ fn read_head(data: &[u8], start: usize, length_header: Option<&[u8]>) -> Head {
     Head::Complete { total }
 }
 
+/// Lê o quadro intercalado no início de `data`.
+fn read_frame(data: &[u8]) -> Head {
+    let Some(&[_, _, high, low]) = data.first_chunk::<FRAME_HEAD_BYTES>() else {
+        return Head::Incomplete;
+    };
+    Head::Complete {
+        total: FRAME_HEAD_BYTES + usize::from(u16::from_be_bytes([high, low])),
+    }
+}
+
 /// Aplica o bloco de cabeçalhos ao fluxo, a partir do byte 0.
 pub(crate) fn split(data: &[u8], header: &HeaderBlock) -> Split {
     let length_header = header.length_header.as_deref();
     let mut messages = Vec::new();
     let mut position = 0;
     while position < data.len() {
-        match read_head(data, position, length_header) {
+        let head = if header.interleaved == Some(data[position]) {
+            read_frame(&data[position..])
+        } else {
+            read_head(data, position, length_header)
+        };
+        match head {
             Head::Incomplete => break,
             Head::Invalid => return Split::finish(messages, position, data.len(), true),
             Head::Complete { total } if position + total > data.len() => break,
@@ -177,6 +198,10 @@ fn candidates(streams: &[&[u8]]) -> Vec<Vec<u8>> {
 struct Fit {
     header: HeaderBlock,
     messages: usize,
+    /// Mensagens que são quadros intercalados, contadas também em `messages`.
+    frames: usize,
+    /// Blocos sem nenhuma linha de cabeçalho.
+    bare_heads: usize,
     with_body: usize,
     remainder_bytes: usize,
     partial_streams: usize,
@@ -188,6 +213,8 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
     let mut fit = Fit {
         header,
         messages: 0,
+        frames: 0,
+        bare_heads: 0,
         with_body: 0,
         remainder_bytes: 0,
         partial_streams: 0,
@@ -203,12 +230,20 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
             fit.remainder_bytes += parts.remainder.len();
         }
         for range in &parts.messages {
+            if fit.header.interleaved == Some(stream[range.start]) {
+                fit.frames += 1;
+                continue;
+            }
             let head = stream[range.clone()]
                 .windows(HEAD_END.len())
                 .position(|bytes| bytes == HEAD_END)
                 .map_or(range.len(), |at| at + HEAD_END.len());
             if range.len() > head {
                 fit.with_body += 1;
+            }
+            let block = &stream[range.start..range.start + head.saturating_sub(HEAD_END.len())];
+            if !block.windows(LINE_END.len()).any(|bytes| bytes == LINE_END) {
+                fit.bare_heads += 1;
             }
             let word = stream[range.clone()]
                 .split(|byte| matches!(byte, b' ' | b'\r'))
@@ -221,27 +256,62 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
     Some(fit)
 }
 
-/// Propõe um bloco de cabeçalhos com corpo de tamanho declarado, ou `None` sem evidência suficiente.
+/// Bytes que podem abrir um quadro intercalado: o que está onde a leitura só de blocos deixa de valer. Letras, dígitos
+/// e espaço abrem linha inicial ou corpo mal medido, não quadro.
+fn markers(streams: &[&[u8]], length_header: Option<&[u8]>) -> BTreeSet<u8> {
+    let header = HeaderBlock {
+        length_header: length_header.map(<[u8]>::to_vec),
+        interleaved: None,
+    };
+    streams
+        .iter()
+        .filter_map(|stream| {
+            let parts = split(stream, &header);
+            stream.get(parts.remainder.start).copied()
+        })
+        .filter(|byte| !byte.is_ascii_alphanumeric() && !byte.is_ascii_whitespace() && *byte != 0)
+        .collect()
+}
+
+/// As leituras de um cabeçalho de tamanho (ou nenhum) que explicam os fluxos, com e sem quadros intercalados.
+fn readings(streams: &[&[u8]], length_header: Option<Vec<u8>>, total: usize) -> Vec<Fit> {
+    let interleaved = markers(streams, length_header.as_deref()).into_iter().map(Some);
+    std::iter::once(None)
+        .chain(interleaved)
+        .filter_map(|interleaved| {
+            fit(
+                streams,
+                HeaderBlock {
+                    length_header: length_header.clone(),
+                    interleaved,
+                },
+            )
+        })
+        .filter(|fit| {
+            let heads = fit.messages - fit.frames;
+            let sized = match fit.header.length_header {
+                // Cortes errados dão uma primeira palavra nova a cada mensagem.
+                Some(_) => fit.with_body >= MIN_BODIES && fit.start_words.len() * 2 <= heads,
+                // Sem tamanho não há corte a errar, mas linhas soltas separadas por linha vazia não são mensagens.
+                None => fit.bare_heads == 0,
+            };
+            sized
+                && heads >= MIN_MESSAGES
+                && (fit.header.interleaved.is_none() || fit.frames >= MIN_FRAMES)
+                && fit.remainder_bytes as f32 <= MAX_REMAINDER_SHARE * total as f32
+        })
+        .collect()
+}
+
+/// Propõe um bloco de cabeçalhos, ou `None` sem evidência suficiente.
 pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     let total: usize = streams.iter().map(|stream| stream.len()).sum();
-    let mut valid: Vec<Fit> = Vec::new();
-    for name in candidates(streams) {
-        let Some(fit) = fit(
-            streams,
-            HeaderBlock {
-                length_header: Some(name),
-            },
-        ) else {
-            continue;
-        };
-        if fit.messages < MIN_MESSAGES
-            || fit.with_body < MIN_BODIES
-            || fit.start_words.len() * 2 > fit.messages
-            || fit.remainder_bytes as f32 > MAX_REMAINDER_SHARE * total as f32
-        {
-            continue;
-        }
-        valid.push(fit);
+    let mut valid: Vec<Fit> = candidates(streams)
+        .into_iter()
+        .flat_map(|name| readings(streams, Some(name), total))
+        .collect();
+    if valid.is_empty() {
+        valid = readings(streams, None, total);
     }
     // Fecha melhor quem deixa menos bytes soltos; depois quem explica mais corpos.
     valid.sort_by(|a, b| {
@@ -251,22 +321,34 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
             .then_with(|| a.header.length_header.cmp(&b.header.length_header))
     });
     let fit = valid.first()?;
-    let name = String::from_utf8_lossy(fit.header.length_header.as_deref()?).into_owned();
+    let name = fit
+        .header
+        .length_header
+        .as_deref()
+        .map(|name| String::from_utf8_lossy(name).into_owned());
     let mut confidence = confidence_from_count(fit.messages);
-    let mut evidence = vec![
-        "header block: a start line, `Name: value` lines ended by CRLF and an empty line, then the body".to_string(),
-        format!(
+    let mut evidence =
+        vec!["header block: a start line, `Name: value` lines ended by CRLF and an empty line".to_string()];
+    evidence.push(match &name {
+        Some(name) => format!(
             "body size read from the `{name}` header: {} message(s) with a body whose declared size reaches the next \
              header block exactly, {} without the header (empty body)",
             fit.with_body,
-            fit.messages - fit.with_body
+            fit.messages - fit.frames - fit.with_body
         ),
-        format!(
-            "{} messages parsed with no violation across {} flow(s)",
-            fit.messages,
-            streams.len()
-        ),
-    ];
+        None => "no message has a body: every block ends at its empty line".to_string(),
+    });
+    if let Some(marker) = fit.header.interleaved {
+        evidence.push(format!(
+            "{} binary frame(s) interleaved between blocks: marker 0x{marker:02x}, 1-byte channel, 16-bit size",
+            fit.frames
+        ));
+    }
+    evidence.push(format!(
+        "{} messages parsed with no violation across {} flow(s)",
+        fit.messages,
+        streams.len()
+    ));
     if fit.partial_streams > 0 {
         confidence *= 0.9;
         evidence.push(format!(
@@ -278,7 +360,7 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         .iter()
         .filter(|other| other.messages == fit.messages && other.with_body == fit.with_body)
         .count();
-    if equivalents > 0 {
+    if let Some(name) = name.filter(|_| equivalents > 0) {
         evidence.push(format!(
             "{equivalents} other numeric header(s) give the same boundaries; `{name}` was kept"
         ));
@@ -290,7 +372,8 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     })
 }
 
-/// Declara na especificação o enquadramento por bloco de cabeçalhos de cada sentido em que a inferência o escolheu.
+/// Declara na especificação o enquadramento (bloco de cabeçalhos ou byte de status) de cada sentido em que a inferência
+/// o escolheu.
 /// Spec sem nenhum sentido assim sai igual.
 pub fn with_framing(
     mut spec: Spec,
@@ -311,12 +394,17 @@ pub fn with_framing(
 
 fn declared(framing: &Framing) -> Option<StreamFraming> {
     match framing {
-        Framing::HeaderBlock(block) => Some(StreamFraming::HeaderBlock {
-            length_header: block
+        Framing::HeaderBlock(block) => {
+            let length_header = block
                 .length_header
                 .as_ref()
-                .map(|name| String::from_utf8_lossy(name).into_owned()),
-        }),
+                .map(|name| String::from_utf8_lossy(name).into_owned());
+            Some(match block.interleaved {
+                Some(marker) => StreamFraming::InterleavedHeaderBlock { length_header, marker },
+                None => StreamFraming::HeaderBlock { length_header },
+            })
+        }
+        Framing::StatusByte(status) => Some(StreamFraming::StatusByte(status.clone())),
         _ => None,
     }
 }
@@ -348,6 +436,7 @@ mod tests {
     fn header(name: &str) -> HeaderBlock {
         HeaderBlock {
             length_header: Some(name.as_bytes().to_vec()),
+            interleaved: None,
         }
     }
 
@@ -422,12 +511,64 @@ mod tests {
     }
 
     #[test]
-    fn given_headers_without_any_body_when_detecting_then_nothing_is_proposed() {
+    fn given_headers_without_any_body_when_detecting_then_blocks_end_at_the_empty_line() {
         let mut data = Vec::new();
         for round in 0..8 {
             data.extend(message(&format!("GET /a{round} X/1"), None, ""));
         }
-        assert!(detect(&[&data]).is_none());
+        let decision = detect(&[&data]).expect("a bodiless header block is detected");
+        let bodiless = HeaderBlock {
+            length_header: None,
+            interleaved: None,
+        };
+        assert_eq!(decision.framing, Framing::HeaderBlock(bodiless));
+    }
+
+    #[test]
+    fn given_lines_separated_by_empty_lines_when_detecting_then_nothing_is_proposed() {
+        let data = "one line of text\r\n\r\n".repeat(10);
+        assert!(detect(&[data.as_bytes()]).is_none());
+    }
+
+    fn interleaved_stream() -> Vec<u8> {
+        let mut data = Vec::new();
+        for round in 0..6u8 {
+            data.extend(message(
+                "X/1 200 OK",
+                Some("Body-Size"),
+                &"b".repeat(3 + usize::from(round)),
+            ));
+            data.extend([b'$', round % 2, 0, 5, 0, 0xff, 13, 10, round]);
+        }
+        data
+    }
+
+    #[test]
+    fn given_binary_frames_between_blocks_when_detecting_then_the_marker_comes_from_the_data() {
+        let data = interleaved_stream();
+        let decision = detect(&[&data]).expect("a header block with frames is detected");
+        let expected = HeaderBlock {
+            interleaved: Some(b'$'),
+            ..header("Body-Size")
+        };
+        assert_eq!(decision.framing, Framing::HeaderBlock(expected.clone()));
+        let parts = split(&data, &expected);
+        assert_eq!(parts.messages.len(), 12);
+        assert!(parts.remainder.is_empty() && !parts.violated);
+    }
+
+    #[test]
+    fn given_a_frame_cut_by_the_capture_when_splitting_then_it_stays_in_the_remainder() {
+        let data = interleaved_stream();
+        let framing = HeaderBlock {
+            interleaved: Some(b'$'),
+            ..header("Body-Size")
+        };
+        for cut in [2, 7] {
+            let parts = split(&data[..data.len() - cut], &framing);
+            assert!(!parts.violated);
+            assert_eq!(parts.messages.len(), 11);
+        }
     }
 
     #[test]

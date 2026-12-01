@@ -4,13 +4,16 @@
 //! Seis codificações candidatas (tag de 1 byte ou base 128; comprimento curto/longo, de 1 byte ou de 2 bytes big
 //! endian). A candidata vale quando consome a região exatamente em 95% das mensagens e em pelo menos 3. Um valor é
 //! construído quando fecha como sequência de blocos em todas as mensagens em que a tag aparece, até a profundidade 8.
-//! Entre as candidatas que valem, ganha a que deixa menos bytes de folha sem explicação, depois a árvore mais funda,
-//! depois a ordem da lista (curto/longo primeiro).
+//! Entre as candidatas que valem, ganha a que consome mais mensagens; entre as que consomem o mesmo tanto, a que deixa
+//! menos bytes de folha sem explicação, depois a árvore mais funda, depois a ordem da lista (curto/longo primeiro).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_capture::SessionId;
-use camazotz_spec::{Endianness, IdentifierEncoding, LengthForm, NodeClass, SemanticClass, StringEncoding, TagForm};
+use camazotz_spec::{
+    Endianness, IdentifierEncoding, LengthForm, NodeClass, SemanticClass, StringEncoding, TagForm, base128_tag_width,
+};
 
 use crate::detect::{self, Candidate, FieldSamples, Sample};
 use crate::framing::confidence_from_count;
@@ -27,9 +30,6 @@ const MIN_HOLD_SHARE: f32 = 0.95;
 
 /// Mínimo de mensagens que a codificação precisa consumir.
 const MIN_HOLD_MESSAGES: usize = 3;
-
-/// Maior largura de uma tag em base 128.
-const MAX_BASE128_TAG: usize = 4;
 
 /// Maior largura do comprimento longo.
 const MAX_LONG_LENGTH: usize = 4;
@@ -104,19 +104,7 @@ struct Budget {
 fn read_tag(bytes: &[u8], at: usize, form: TagForm) -> Option<usize> {
     match form {
         TagForm::Fixed { width, .. } => (at + width <= bytes.len()).then_some(width),
-        TagForm::Base128 => {
-            let mut width = 0;
-            loop {
-                let byte = *bytes.get(at + width)?;
-                width += 1;
-                if byte < 0x80 {
-                    return Some(width);
-                }
-                if width == MAX_BASE128_TAG {
-                    return None;
-                }
-            }
-        }
+        TagForm::Base128 => base128_tag_width(bytes.get(at..)?),
     }
 }
 
@@ -522,66 +510,81 @@ pub(crate) fn unexplained(
         .sum()
 }
 
+/// Ordem entre codificações que valem, a menor ganha: mensagens consumidas, bytes sem explicação, profundidade.
+type Rank = (Reverse<usize>, usize, Reverse<usize>);
+
 /// A melhor codificação para as regiões, ou `None` (nenhuma vale, ou passou do teto de nós).
 pub(crate) fn best_fit(
     regions: &[(usize, &[u8])],
     sessions: &dyn Fn(usize) -> SessionId,
     message_len: &dyn Fn(usize) -> usize,
 ) -> Option<Fitted> {
-    let mut best: Option<(usize, usize, Fitted)> = None;
+    let mut best: Option<(Rank, Fitted)> = None;
     for encoding in candidates() {
         let Ok(found) = fit(regions, encoding) else { continue };
         let Some(found) = found else { continue };
         let lost = unexplained(&found, sessions, message_len);
-        let better = best.as_ref().is_none_or(|(current_lost, current_depth, _)| {
-            (lost, std::cmp::Reverse(found.depth)) < (*current_lost, std::cmp::Reverse(*current_depth))
-        });
-        if better {
-            best = Some((lost, found.depth, found));
+        let rank = (Reverse(found.members.len()), lost, Reverse(found.depth));
+        if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+            best = Some((rank, found));
         }
     }
-    best.map(|(_, _, found)| found)
+    best.map(|(_, found)| found)
+}
+
+/// Caminho do pedido que a folha da resposta repete, com as mensagens em que isso aconteceu.
+pub(crate) struct EchoCandidate {
+    pub path: Path,
+    pub hits: Vec<usize>,
+}
+
+/// Se as folhas de resposta bastam para afirmar um eco. Vale sobre a união dos tipos de pedido ligados à resposta: um
+/// tipo raro sozinho não chega ao mínimo e não pode vetar o eco dos demais.
+pub(crate) fn echo_sample_holds<'a>(answered: impl Iterator<Item = &'a Leaf>) -> bool {
+    let values: Vec<&[u8]> = answered
+        .filter(|leaf| leaf.occurrence == 0)
+        .map(|leaf| leaf.value.as_slice())
+        .collect();
+    values.len() >= MIN_ECHO_PAIRS && values.iter().collect::<BTreeSet<_>>().len() >= 2
 }
 
 /// Eco: a folha repete, na primeira ocorrência, o valor de uma folha do pedido pareado. `pairs` liga a mensagem de
-/// resposta à de pedido. Devolve o caminho do pedido e a confiança.
-pub(crate) fn find_echo(
+/// resposta à de pedido. Devolve todos os caminhos do pedido que batem, sem mínimo de amostra: quem chama exige
+/// `echo_sample_holds`.
+pub(crate) fn echo_candidates(
     response: &[Leaf],
     request: &BTreeMap<Path, Vec<Leaf>>,
     pairs: &BTreeMap<usize, usize>,
-) -> Option<(Path, f32, Vec<usize>)> {
+) -> Vec<EchoCandidate> {
     let first_of = |samples: &[Leaf], message: usize| -> Option<Vec<u8>> {
         samples
             .iter()
             .find(|leaf| leaf.message == message && leaf.occurrence == 0)
             .map(|leaf| leaf.value.clone())
     };
-    let answered: Vec<(usize, Vec<u8>)> = response
+    let answered: Vec<(usize, &[u8])> = response
         .iter()
         .filter(|leaf| leaf.occurrence == 0)
-        .map(|leaf| (leaf.message, leaf.value.clone()))
+        .map(|leaf| (leaf.message, leaf.value.as_slice()))
         .collect();
-    let distinct: BTreeSet<&Vec<u8>> = answered.iter().map(|(_, value)| value).collect();
-    if answered.len() < MIN_ECHO_PAIRS || distinct.len() < 2 {
-        return None;
-    }
-    request.iter().find_map(|(path, samples)| {
-        let mut hits = Vec::new();
-        for (message, value) in &answered {
-            let Some(asked) = pairs.get(message).and_then(|ask| first_of(samples, *ask)) else {
-                continue;
-            };
-            if &asked == value {
-                hits.push(*message);
-            }
-        }
-        let holds = hits.len() >= MIN_ECHO_PAIRS && hits.len() as f32 >= MIN_ECHO_SHARE * answered.len() as f32;
-        holds.then(|| {
-            let step = hits.len().div_ceil(8).max(1);
-            let evidence = hits.iter().copied().step_by(step).collect();
-            (path.clone(), confidence_from_count(hits.len()), evidence)
+    request
+        .iter()
+        .filter_map(|(path, samples)| {
+            let hits: Vec<usize> = answered
+                .iter()
+                .filter(|(message, value)| {
+                    let asked = pairs.get(message).and_then(|ask| first_of(samples, *ask));
+                    asked.is_some_and(|asked| asked == *value)
+                })
+                .map(|(message, _)| *message)
+                .collect();
+            let holds = !hits.is_empty() && hits.len() as f32 >= MIN_ECHO_SHARE * answered.len() as f32;
+            holds.then(|| EchoCandidate {
+                path: path.clone(),
+                hits,
+            })
         })
-    })
+        .collect()
 }
 
 #[cfg(test)]
@@ -620,6 +623,28 @@ mod tests {
             .enumerate()
             .map(|(index, bytes)| (index, bytes.as_slice()))
             .collect()
+    }
+
+    #[test]
+    fn given_an_encoding_that_closes_more_messages_when_choosing_then_it_beats_one_that_explains_more_bytes() {
+        // Em 97 de 100 mensagens a leitura "tag em base 128, comprimento de um byte" também fecha (a segunda tag
+        // engole o comprimento) e deixa menos folha sem explicação; só a tag de um byte fecha as 100.
+        let messages: Vec<Vec<u8>> = (0..100u8)
+            .map(|index| match index {
+                0..=96 => vec![0xa0, 0x02, 0x01, 0x07, 0x05, 0x00],
+                _ => vec![0xa0, 0x02, 0x02, index - 96, 0x05, 0x00],
+            })
+            .collect();
+        let chosen = best_fit(&regions(&messages), &|_| SessionId(0), &|_| 6).expect("holds");
+        assert_eq!((chosen.encoding, chosen.members.len()), (SHORT_LONG, 100));
+    }
+
+    #[test]
+    fn given_a_five_or_six_byte_tag_when_reading_base_128_then_only_five_bytes_are_accepted() {
+        let five = [0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        let six = [0x81, 0x81, 0x81, 0x81, 0x81, 0x01, 0x00];
+        assert_eq!(read_tag(&five, 0, TagForm::Base128), Some(5));
+        assert_eq!(read_tag(&six, 0, TagForm::Base128), None);
     }
 
     #[test]
@@ -751,7 +776,24 @@ mod tests {
         )]);
         let response: Vec<Leaf> = (0..6).map(|index| leaf(100 + index, index as u8)).collect();
         let pairs: BTreeMap<usize, usize> = (0..6).map(|index| (100 + index, index)).collect();
-        let (path, _, _) = find_echo(&response, &request, &pairs).expect("echo");
-        assert_eq!(path, vec![vec![0x30], vec![0x02]]);
+        let found = echo_candidates(&response, &request, &pairs);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, vec![vec![0x30], vec![0x02]]);
+        assert!(echo_sample_holds(response.iter()));
+    }
+
+    #[test]
+    fn given_fewer_pairs_than_the_minimum_when_looking_for_echo_then_the_path_is_still_a_candidate() {
+        let leaf = |message: usize| Leaf {
+            message,
+            occurrence: 0,
+            value: vec![9, 7],
+        };
+        let request: BTreeMap<Path, Vec<Leaf>> = BTreeMap::from([(vec![vec![0x30], vec![0x02]], vec![leaf(0)])]);
+        let response = vec![leaf(100)];
+        let pairs = BTreeMap::from([(100, 0)]);
+        assert_eq!(echo_candidates(&response, &request, &pairs).len(), 1);
+        assert!(!echo_sample_holds(response.iter()));
+        assert!(echo_candidates(&[], &request, &pairs).is_empty());
     }
 }

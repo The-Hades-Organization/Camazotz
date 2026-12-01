@@ -25,7 +25,9 @@ use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
-use crate::matcher::{classify_in, is_answered, signature_len};
+use crate::matcher::{
+    carries_second_level_block, classify_in, classify_reply, flagged_opcode, is_answered, signature_len,
+};
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
     NEAREST, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields, shared_tokens,
@@ -55,6 +57,8 @@ enum FrameRule {
     Delimited(Delimiters),
     /// Bloco de cabeçalhos e corpo de tamanho declarado, conforme `Spec::framing` (nome do cabeçalho de tamanho na spec).
     HeaderBlock,
+    /// Byte de status e dados de 7 bits, conforme `Spec::framing`.
+    StatusByte,
     /// Sem regra: o que chegou até agora é uma mensagem só.
     Unframed,
 }
@@ -280,11 +284,12 @@ impl Plan {
     /// Monta e confere o plano. Falha quando a especificação não valida ou a gravação não tem o que repetir.
     pub fn build(spec: Spec, recording: &Recording) -> Result<Self, SimError> {
         spec.validate()?;
-        let classified: Vec<Option<usize>> = recording
+        let mut classified: Vec<Option<usize>> = recording
             .messages()
             .iter()
             .map(|message| classify_in(&spec, message.direction, &message.bytes))
             .collect();
+        classify_unsigned_replies(&spec, recording.messages(), &mut classified);
 
         let mut samples: Vec<Vec<&[u8]>> = vec![Vec::new(); spec.messages.len()];
         for (message, kind) in recording.messages().iter().zip(&classified) {
@@ -296,7 +301,8 @@ impl Plan {
         let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
         let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
             Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
-            None => None,
+            Some(camazotz_spec::StreamFraming::InterleavedHeaderBlock { length_header, .. }) => length_header.clone(),
+            Some(camazotz_spec::StreamFraming::StatusByte(_)) | None => None,
         });
         let types: Vec<TypePlan> = spec
             .messages
@@ -323,6 +329,13 @@ impl Plan {
                     })
                 {
                     frame = FrameRule::HeaderBlock;
+                }
+                if message.direction == Direction::ClientToDevice
+                    && spec.framing.as_ref().is_some_and(|framing| {
+                        matches!(framing.to_device, Some(camazotz_spec::StreamFraming::StatusByte(_)))
+                    })
+                {
+                    frame = FrameRule::StatusByte;
                 }
                 let mode = match message.fidelity {
                     Some(fidelity) if fidelity.level == FidelityLevel::Replay => {
@@ -572,7 +585,7 @@ impl Plan {
         shift: Option<(usize, isize)>,
     ) -> Response {
         state.sent_unprompted += 1;
-        self.render_shifted(state, kind, bytes, None, shift)
+        self.render_shifted(state, kind, bytes, None, None, shift)
     }
 
     pub fn new_session(&self) -> SessionState {
@@ -703,7 +716,14 @@ impl Plan {
         // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
         let mut response = exchange.map(|exchange| {
             let write_failure = kind.and_then(|index| self.store_write(index, request));
-            let mut response = self.render(state, exchange.response_type, &exchange.response, Some(request));
+            let mut response = self.render_shifted(
+                state,
+                exchange.response_type,
+                &exchange.response,
+                Some(request),
+                Some(&exchange.request),
+                None,
+            );
             if write_failure.is_some() {
                 response.rewrite_reason = write_failure;
             }
@@ -828,19 +848,34 @@ impl Plan {
     /// parecida e, entre gravações equivalentes, o rodízio por sessão. Sem seletor, ou sem troca de mesmo valor, vale
     /// o critério de conteúdo e depois o estado da conversa sobre todas as trocas do tipo.
     fn find_exchange(&self, kind: usize, request: &[u8], state: Option<&str>, session: &mut SessionState) -> Found<'_> {
+        // Os bits de flag que a máscara do opcode deixa de fora mudam o que o dispositivo responde (a confirmação que só
+        // um nível de entrega pede): havendo gravação com o mesmo byte inteiro, só ela concorre.
+        let ty = &self.spec.messages[kind];
+        let flags = flagged_opcode(ty, request);
+        let mut of_kind: Vec<&Exchange> = self
+            .exchanges
+            .iter()
+            .filter(|exchange| exchange.request_type == kind)
+            .collect();
+        if of_kind
+            .iter()
+            .any(|exchange| flagged_opcode(ty, &exchange.request) == flags)
+        {
+            of_kind.retain(|exchange| flagged_opcode(ty, &exchange.request) == flags);
+        }
         let selected = self
             .selectors
             .values(kind, &self.spec.messages[kind], request)
             .and_then(|values| {
-                let group: Vec<&Exchange> = self
-                    .exchanges
+                let group: Vec<&Exchange> = of_kind
                     .iter()
-                    .filter(|exchange| exchange.request_type == kind && exchange.selector.as_ref() == Some(&values))
+                    .copied()
+                    .filter(|exchange| exchange.selector.as_ref() == Some(&values))
                     .collect();
                 (!group.is_empty()).then_some((values, group))
             });
         let Some((values, group)) = selected else {
-            let candidates = self.content_candidates(kind, request, self.exchanges.iter());
+            let candidates = self.content_candidates(kind, request, of_kind.iter().copied());
             let (exchange, dependent) = prefer_state(&candidates, state);
             if exchange.is_some() {
                 return Found {
@@ -851,12 +886,6 @@ impl Plan {
             }
             // Último recurso antes do replay: sem seletor (cada valor visto uma vez não o sustenta) e sem conteúdo
             // igual, a troca do tipo que mais divide tokens com o pedido, o que inclui o caminho do recurso.
-            let of_kind: Vec<&Exchange> = self
-                .exchanges
-                .iter()
-                .filter(|exchange| exchange.request_type == kind)
-                .collect();
-            let ty = &self.spec.messages[kind];
             let echoed = self.echoed_request_fields(&ty.id);
             let body_field = self
                 .spec
@@ -867,7 +896,7 @@ impl Plan {
             // Só o corpo e o que muda sozinho ficam de fora: um campo de cabeçalho diferente (endereço, parâmetro)
             // continua distinguindo o pedido, e o pedido segue sem resposta como antes.
             let comparable = |bytes: &[u8]| {
-                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed) {
+                if let Some(content) = self.tlv_request_content(kind, bytes, &echoed, &[]) {
                     return content;
                 }
                 let layout = ty.resolved(bytes)?;
@@ -896,6 +925,18 @@ impl Plan {
                 .map(|(_, exchange)| exchange)
                 .collect();
             if closest.is_empty() {
+                // Escrita com valor novo: a resposta gravada copia o bloco escrito, que por isso não distingue o
+                // pedido; o simulador o troca pelo do pedido atual.
+                let copying = self.copying_candidates(kind, request, &of_kind);
+                if !copying.is_empty() {
+                    let (pool, dependent) = state_pool(&copying, state);
+                    let turn = session.selector_turns.next(kind, &Vec::new(), pool.len());
+                    return Found {
+                        exchange: pool.get(turn).copied(),
+                        dependent,
+                        selection: Some(NEAREST),
+                    };
+                }
                 // Nenhuma troca com o cabeçalho igual: o pedido pode só diferir em valores que mudam sozinhos dentro
                 // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
                 // Só tipos de texto: os tokens da parecença são separadores de texto, e num pedido binário ou TLV
@@ -944,7 +985,13 @@ impl Plan {
     /// O pedido sem o que as respostas ecoam, para um tipo com estrutura TLV: os campos antes da estrutura (sem o que
     /// muda sozinho) e a árvore com as folhas ecoadas vazias. `None` quando o tipo não tem essa chave; `Some(None)`
     /// quando o pedido não fecha como a estrutura.
-    fn tlv_request_content(&self, kind: usize, bytes: &[u8], echoed: &[usize]) -> Option<Option<Vec<u8>>> {
+    fn tlv_request_content(
+        &self,
+        kind: usize,
+        bytes: &[u8],
+        echoed: &[usize],
+        blank: &[String],
+    ) -> Option<Option<Vec<u8>>> {
         let key = self.types[kind].request_key.as_ref()?;
         let content = || {
             let prefix = bytes.get(..key.offset())?;
@@ -952,10 +999,31 @@ impl Plan {
             head.fields.retain(|field| field.offset + field.width <= key.offset());
             let layout = head.resolved(prefix)?;
             let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
-            out.extend(key.neutral(bytes)?);
+            out.extend(key.neutral(bytes, blank)?);
             Some(out)
         };
         Some(content())
+    }
+
+    /// As trocas do tipo cuja resposta copiou um bloco do próprio pedido e cujo pedido, sem esse bloco, tem o
+    /// conteúdo de `request`.
+    fn copying_candidates<'a>(&self, kind: usize, request: &[u8], of_kind: &[&'a Exchange]) -> Vec<&'a Exchange> {
+        let echoed = self.echoed_request_fields(&self.spec.messages[kind].id);
+        of_kind
+            .iter()
+            .copied()
+            .filter(|exchange| {
+                let Some(plan) = &self.types[exchange.response_type].tlv else {
+                    return false;
+                };
+                let copied = plan.copied_blocks(&exchange.request, &exchange.response);
+                if copied.is_empty() {
+                    return false;
+                }
+                let content = |bytes: &[u8]| self.tlv_request_content(kind, bytes, &echoed, &copied).flatten();
+                content(request).is_some_and(|wanted| content(&exchange.request) == Some(wanted))
+            })
+            .collect()
     }
 
     /// Entre `pool`, as trocas do pedido de mesmo conteúdo: os bytes iguais ou, sem eles, os campos que não mudam
@@ -982,7 +1050,7 @@ impl Plan {
         };
         let tlv = self.types[kind].request_key.is_some();
         let wanted = if tlv {
-            self.tlv_request_content(kind, request, &echoed).flatten()
+            self.tlv_request_content(kind, request, &echoed, &[]).flatten()
         } else {
             ty.resolved(request).map(|layout| comparable(&layout, request))
         };
@@ -990,7 +1058,7 @@ impl Plan {
             exchange.request_type == kind
                 && wanted.as_ref().is_some_and(|wanted| {
                     if tlv {
-                        self.tlv_request_content(kind, &exchange.request, &echoed)
+                        self.tlv_request_content(kind, &exchange.request, &echoed, &[])
                             .flatten()
                             .as_ref()
                             == Some(wanted)
@@ -1096,7 +1164,15 @@ impl Plan {
             return Some(self.types[kind].rules.clone());
         }
         let layout = ty.resolved(recorded)?;
-        let request_layout = parent.zip(request).and_then(|(parent, bytes)| parent.resolved(bytes));
+        // O pedido só precisa se resolver até o último campo ecoado: a cauda dele não precisa caber.
+        let echoed = self.types[kind].rules.iter().filter_map(|rule| match rule {
+            Rule::Echo { source_field, .. } => Some(source_field + 1),
+            _ => None,
+        });
+        let count = echoed.max().unwrap_or(0);
+        let request_layout = parent
+            .zip(request)
+            .and_then(|(parent, bytes)| parent.resolved_until(bytes, count));
         // O tamanho gravado é lido da mensagem antes da troca de identidade: uma largura nova entra no tamanho emitido.
         let before = ty.resolved(original);
         relocate_measured(
@@ -1109,9 +1185,10 @@ impl Plan {
     }
 
     fn render(&self, state: &mut SessionState, kind: usize, recorded: &[u8], request: Option<&[u8]>) -> Response {
-        self.render_shifted(state, kind, recorded, request, None)
+        self.render_shifted(state, kind, recorded, request, None, None)
     }
 
+    /// `recorded_request`: o pedido gravado que `recorded` respondeu.
     /// `shift`: (fim do trecho, delta) quando `recorded` já traz o corpo reescrito com outra largura.
     fn render_shifted(
         &self,
@@ -1119,6 +1196,7 @@ impl Plan {
         kind: usize,
         recorded: &[u8],
         request: Option<&[u8]>,
+        recorded_request: Option<&[u8]>,
         shift: Option<(usize, isize)>,
     ) -> Response {
         // A identidade troca a mensagem gravada antes de tudo: corpo, eco, tamanho e checksum partem do valor novo.
@@ -1171,7 +1249,7 @@ impl Plan {
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
                         (None, Some(tlv)) => {
-                            let patched = tlv.apply(base, request, emitted)?;
+                            let patched = tlv.apply(base, request, recorded_request, emitted)?;
                             let rules = shift_rules(&rules, patched.boundary, patched.delta)?;
                             assemble(&rules, &self.spec.messages[kind], &patched.bytes, &context)
                         }
@@ -1342,6 +1420,15 @@ impl Plan {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
             FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
+            FrameRule::StatusByte => match self
+                .spec
+                .framing
+                .as_ref()
+                .and_then(|framing| framing.to_device.as_ref())
+            {
+                Some(StreamFraming::StatusByte(rules)) => crate::framing::status_byte_frame(buffer, rules),
+                _ => Frame::Unrecognized,
+            },
             FrameRule::Fixed(len) if buffer.len() >= len => Frame::Complete(len),
             FrameRule::Fixed(_) => Frame::Incomplete,
             FrameRule::SizePrefixed { place, delta } => {
@@ -1374,6 +1461,8 @@ impl Plan {
     fn request_length_header(&self) -> Option<&str> {
         match self.spec.framing.as_ref()?.to_device.as_ref()? {
             StreamFraming::HeaderBlock { length_header } => length_header.as_deref(),
+            StreamFraming::InterleavedHeaderBlock { length_header, .. } => length_header.as_deref(),
+            StreamFraming::StatusByte(_) => None,
         }
     }
 
@@ -1789,6 +1878,41 @@ fn correlation(
     })
 }
 
+/// Dá tipo às respostas sem assinatura: a mensagem do dispositivo que não casa com tipo nenhum, ou que casa com um que
+/// não responde a nenhum pedido pendente ou não traz o bloco de segundo nível dele (a tag externa comum, que virou
+/// opcode de um tipo só), vira o tipo sem assinatura que responde ao pedido pendente e confere pela estrutura.
+pub(crate) fn classify_unsigned_replies(spec: &Spec, messages: &[RecordedMessage], classified: &mut [Option<usize>]) {
+    let mut pending: Vec<usize> = Vec::new();
+    for (message, kind) in messages.iter().zip(classified) {
+        if message.direction == Direction::ClientToDevice {
+            if let Some(request) = *kind
+                && spec.messages[request].role == MessageRole::Request
+                && is_answered(&spec.messages[request], &message.bytes)
+            {
+                pending.push(request);
+            }
+            continue;
+        }
+        let answered_by = |ty: &MessageType, pending: &[usize]| {
+            pending
+                .iter()
+                .position(|&request| ty.answers(&spec.messages[request].id))
+        };
+        let fits = kind.is_some_and(|index| {
+            let ty = &spec.messages[index];
+            ty.initiative.is_some()
+                || answered_by(ty, &pending).is_some()
+                    && carries_second_level_block(spec, ty, &message.bytes) != Some(false)
+        });
+        if !fits && let Some(reply) = classify_reply(spec, &pending, &message.bytes) {
+            *kind = Some(reply);
+        }
+        if let Some(position) = kind.and_then(|index| answered_by(&spec.messages[index], &pending)) {
+            pending.remove(position);
+        }
+    }
+}
+
 /// Separa a gravação em pares pedido/resposta e nas mensagens que o dispositivo manda por iniciativa. Só os tipos
 /// marcados com `initiative` na especificação saem sozinhos; qualquer outra mensagem do dispositivo só existe como
 /// resposta. Só a primeira mensagem do dispositivo depois de um pedido conta como resposta, e um tipo de iniciativa
@@ -1891,7 +2015,10 @@ fn pair_up(
             }
             (Direction::ClientToDevice, MessageRole::Request) => {
                 requests += 1;
-                pending.push((index, kind));
+                // Pedido que a referência não responde não fica à espera: levaria a resposta de outro pedido.
+                if is_answered(ty, &message.bytes) {
+                    pending.push((index, kind));
+                }
             }
             _ => {}
         }

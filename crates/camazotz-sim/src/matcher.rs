@@ -1,6 +1,8 @@
 //! Casamento de uma mensagem com um tipo da especificação.
 
-use camazotz_spec::{Direction, Field, MessageType, SemanticClass, Spec, TYPE_KEY_HEADER_REACH};
+use camazotz_spec::{
+    Direction, Field, MessageRole, MessageType, SemanticClass, Spec, StructureShape, TYPE_KEY_HEADER_REACH, TlvTypeKey,
+};
 
 use crate::wire::{NumberFormat, Place};
 
@@ -28,7 +30,8 @@ fn stable_end(message: &MessageType) -> usize {
     let Some(first) = fields.first() else { return 0 };
     let mut end = first.offset;
     for field in fields {
-        if field.offset > end {
+        // O que vem depois de um campo medido por outro muda de posição junto com ele.
+        if field.offset > end || field.width_from.is_some() {
             break;
         }
         end = end.max(field.offset.saturating_add(field.width));
@@ -105,6 +108,71 @@ fn flag_bits_match(message: &MessageType, bytes: &[u8]) -> bool {
             && field.width == opcode.width
             && matches!(&field.semantics, SemanticClass::Enumeration { values } if values.contains(&raw))
     })
+}
+
+/// O byte inteiro do opcode (com os bits de flag) de um tipo cujo opcode é mascarado; `None` sem máscara ou em mensagem
+/// curta demais.
+pub fn flagged_opcode(message: &MessageType, bytes: &[u8]) -> Option<u64> {
+    let opcode = message.opcode.filter(|opcode| opcode.mask.is_some())?;
+    Place {
+        offset: opcode.offset,
+        width: opcode.width,
+        endianness: opcode.endianness,
+        format: NumberFormat::Binary,
+    }
+    .read(bytes)
+}
+
+/// O tipo de resposta sem assinatura que a estrutura de `bytes` aponta, entre os que respondem a um dos pedidos
+/// pendentes `asked`. Sem opcode, chave nem constante o tipo nunca casa sozinho (`matches`): só o pedido pendente e a
+/// estrutura o reconhecem. Quem declara blocos de segundo nível exige um deles na mensagem; quem não declara nenhum só
+/// vale quando nenhum bloco decide. O primeiro tipo vence o empate.
+pub fn classify_reply(spec: &Spec, asked: &[usize], bytes: &[u8]) -> Option<usize> {
+    let mut unstructured = None;
+    for (index, message) in spec.messages.iter().enumerate() {
+        let candidate = message.direction == Direction::DeviceToClient
+            && message.role == MessageRole::Response
+            && message.initiative.is_none()
+            && signature_len(message) == 0
+            && spec.tlv_key_of(index).is_none()
+            && asked.iter().any(|&request| message.answers(&spec.messages[request].id));
+        if !candidate {
+            continue;
+        }
+        match carries_second_level_block(spec, message, bytes) {
+            Some(true) => return Some(index),
+            Some(false) => {}
+            None => unstructured = unstructured.or(Some(index)),
+        }
+    }
+    unstructured
+}
+
+/// A mensagem carrega um dos blocos de segundo nível da estrutura TLV do tipo; `None` quando o tipo não declara nenhum.
+pub fn carries_second_level_block(spec: &Spec, message: &MessageType, bytes: &[u8]) -> Option<bool> {
+    let structure = spec
+        .structures
+        .iter()
+        .find(|structure| structure.message == message.id)?;
+    let StructureShape::Tlv { tag, length, nodes, .. } = &structure.shape else {
+        return None;
+    };
+    let region = bytes.get(message.fields.get(structure.field)?.offset..);
+    let mut blocks = nodes
+        .iter()
+        .filter(|node| node.constructed && node.path.matches('/').count() == 2)
+        .peekable();
+    blocks.peek()?;
+    Some(region.is_some_and(|region| {
+        blocks.any(|node| {
+            let key = TlvTypeKey {
+                message: message.id.clone(),
+                path: node.path.clone(),
+                value: None,
+            };
+            key.holds(*tag, *length, region)
+        })
+    }))
 }
 
 /// O pedido recebe resposta: sem `answered_opcodes` todo valor do tipo recebe; com a lista, só o byte inteiro do opcode
@@ -250,7 +318,19 @@ mod tests {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }
+    }
+
+    #[test]
+    fn a_constant_after_a_sized_field_does_not_decide_the_match() {
+        let mut text = constant(2, b"ab");
+        text.semantics = SemanticClass::Unknown;
+        text.width_from = Some(1);
+        let mut length = constant(1, &[2]);
+        length.semantics = SemanticClass::Unknown;
+        let ty = message("a", None, vec![constant(0, &[7]), length, text, constant(4, &[9])]);
+        assert!(matches(&ty, &[7, 4, b'a', b'b', b'c', b'd', 9]));
     }
 
     #[test]
@@ -274,6 +354,15 @@ mod tests {
         assert!(is_answered(&ty, &[0x32]));
         assert!(!is_answered(&ty, &[0x30]));
         assert!(!is_answered(&ty, &[]));
+    }
+
+    #[test]
+    fn the_flagged_opcode_keeps_the_bits_the_mask_leaves_out() {
+        let masked = message("a", Some(opcode(0, 1, Some(0xf0), 0x30)), Vec::new());
+        assert_eq!(flagged_opcode(&masked, &[0x32]), Some(0x32));
+        assert_eq!(flagged_opcode(&masked, &[]), None);
+        let exact = message("b", Some(opcode(0, 1, None, 0x30)), Vec::new());
+        assert_eq!(flagged_opcode(&exact, &[0x30]), None);
     }
 
     #[test]

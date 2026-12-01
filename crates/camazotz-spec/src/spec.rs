@@ -7,7 +7,7 @@ use crate::body::{JsonClass, MessageBody};
 use crate::data::{DataModel, DataRef, DataTarget};
 use crate::error::SpecError;
 use crate::fidelity::FidelityLevel;
-use crate::field::{ChecksumAlgorithm, Field, FieldRule};
+use crate::field::{ChecksumAlgorithm, Field, FieldRule, MAX_WIDTH_SOURCE_BYTES};
 use crate::framing::StreamFramings;
 use crate::message::{Direction, MessageRole, MessageType};
 use crate::overrides::{Override, OverrideAction};
@@ -216,6 +216,21 @@ fn invalid(reason: String) -> SpecError {
     SpecError::Invalid(reason)
 }
 
+/// `width_from` cita um campo anterior de largura fixa, lido como inteiro, e não convive com `delimiter`.
+fn validate_width_from(message: &MessageType, index: usize, source: usize) -> Result<(), SpecError> {
+    let (id, field) = (&message.id, &message.fields[index]);
+    let reason = if field.delimiter.is_some() {
+        "has both `delimiter` and `width_from`"
+    } else if source >= index {
+        "has a `width_from` that is not an earlier field"
+    } else if message.fields[source].is_variable() || message.fields[source].width > MAX_WIDTH_SOURCE_BYTES {
+        "has a `width_from` that is not a fixed field of at most 8 bytes"
+    } else {
+        return Ok(());
+    };
+    Err(invalid(format!("`{id}`: field `{}` {reason}", field.name)))
+}
+
 /// `responds_to_also` só existe numa resposta que já tem `responds_to`, e cita tipos de pedido que existem, do sentido
 /// oposto ao da resposta, sem repetir o principal nem a si mesma.
 fn validate_responds_to_also(message: &MessageType, all: &[MessageType]) -> Result<(), SpecError> {
@@ -306,7 +321,10 @@ fn validate_message(message: &MessageType, ids: &HashSet<&str>, all: &[MessageTy
     if let Some(segmentation) = &message.segmentation {
         segmentation.validate(id, &message.fields)?;
     }
-    for field in &message.fields {
+    for (index, field) in message.fields.iter().enumerate() {
+        if let Some(source) = field.width_from {
+            validate_width_from(message, index, source)?;
+        }
         let name = &field.name;
         if field.width == 0 {
             return Err(invalid(format!("field `{id}.{name}` has zero width")));

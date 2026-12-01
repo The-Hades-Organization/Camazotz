@@ -270,6 +270,22 @@ impl TlsDecryptor {
         }
     }
 
+    /// Fim da entrada: os bytes de sessões ainda em detecção não chegaram a formar um `ClientHello`, então saem como
+    /// texto não cifrado, e a sessão passa adiante dali em diante.
+    pub fn drain(&mut self) -> Vec<(u64, Direction, Vec<u8>)> {
+        let mut out = Vec::new();
+        for (session, slot) in &mut self.sessions {
+            let Slot::Detecting { buf, direction } = slot else {
+                continue;
+            };
+            if !buf.is_empty() {
+                out.push((*session, *direction, std::mem::take(buf)));
+                *slot = Slot::PassThrough;
+            }
+        }
+        out
+    }
+
     /// Fecha a leitura: sessões ainda abertas são contadas pelo que decifraram.
     pub fn finish(mut self) -> Summary {
         for slot in std::mem::take(&mut self.sessions).into_values() {

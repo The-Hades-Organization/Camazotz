@@ -197,14 +197,41 @@ fn select_recorded(
             let layout = idents.get(message.type_id.as_str())?;
             let mut bytes = message.bytes.clone();
             let filler = masking_filler(layout);
+            // Onde cada campo está nesta mensagem, medido antes de mascarar.
+            let resolved = layout.message.resolved(&message.bytes);
             for mark in spec.sensitive.iter().filter(|mark| mark.message == message.type_id) {
-                let Some(field) = layout.message.fields.iter().find(|field| field.name == mark.field) else {
+                // Mensagem marcada que não se resolve não é gravada.
+                let mut fields = layout.message.fields.iter().zip(&resolved.as_ref()?.fields);
+                let Some((reference, field)) = fields.find(|(reference, _)| reference.name == mark.field) else {
                     continue;
                 };
                 // Depois de um campo de largura variável o deslocamento de referência não aponta o valor real:
                 // mascarar ali apagaria outro campo ou deixaria o segredo, então a mensagem não é gravada.
-                if variable_width_before(layout, field.offset) {
+                if variable_width_before(layout, reference.offset) {
                     return None;
+                }
+                // A extensão do campo inteiro marcado só se conhece com delimitador, `width_from` ou sem regra de
+                // tamanho que o cubra; na dúvida, a mensagem não é gravada. A folha de uma estrutura se localiza
+                // lendo a própria estrutura.
+                if mark.path.is_none() && !reference.is_variable() && covered_by_size_rule(layout, reference) {
+                    return None;
+                }
+                if mark.path.is_some() {
+                    // Folha de uma estrutura: zera só o valor dela. Região que não se lê inteira não é gravada.
+                    let structure = spec.structures.iter().find(|found| {
+                        found.message == message.type_id
+                            && layout
+                                .message
+                                .fields
+                                .get(found.field)
+                                .is_some_and(|held| held.name == mark.field)
+                    })?;
+                    let region = bytes.get_mut(field.offset..)?;
+                    let leaf = mark.leaf_spans(structure, region).filter(|leaf| leaf.complete)?;
+                    for span in leaf.values {
+                        region[span].fill(filler);
+                    }
+                    continue;
                 }
                 let end = (field.offset + field.width).min(bytes.len());
                 if field.offset < end {
@@ -227,10 +254,36 @@ fn masking_filler(layout: &Layout<'_>) -> u8 {
     if key_separator == Some(0) || delimited { b'0' } else { 0 }
 }
 
-/// Algum campo antes de `offset` tem largura que muda de mensagem para mensagem (delimitado ou medido por outro).
+/// Algum campo antes de `offset` muda de largura (delimitado ou medido por outro): o deslocamento de referência não
+/// aponta o valor real.
 fn variable_width_before(layout: &Layout<'_>, offset: usize) -> bool {
-    layout.fields().iter().any(|step| {
-        step.field.offset < offset && (matches!(step.kind, Kind::Delimited(_)) || step.measured_by.is_some())
+    layout
+        .message
+        .fields
+        .iter()
+        .any(|field| field.offset < offset && (field.delimiter.is_some() || measured_by_size_rule(layout, field)))
+}
+
+/// Alguma regra de tamanho mede um trecho que contém o campo, e `MessageType::resolved` não recalcula a largura dele.
+fn covered_by_size_rule(layout: &Layout<'_>, field: &Field) -> bool {
+    layout.message.fields.iter().any(|size| {
+        let Some(FieldRule::Size(rule)) = size.rule else {
+            return false;
+        };
+        match rule.span {
+            SizeSpan::WholeMessage => field.offset != size.offset,
+            SizeSpan::AfterField => field.offset >= size.offset + size.width,
+            SizeSpan::NextField => field.offset == size.offset + size.width,
+        }
+    })
+}
+
+/// O campo logo depois de um campo de tamanho `next_field`. Vale a regra da especificação, não o
+/// `FieldStep::measured_by` do layout, que ignora o campo cuja largura de referência o faz parecer um número.
+fn measured_by_size_rule(layout: &Layout<'_>, field: &Field) -> bool {
+    layout.message.fields.iter().any(|size| {
+        size.offset + size.width == field.offset
+            && matches!(size.rule, Some(FieldRule::Size(rule)) if rule.span == SizeSpan::NextField)
     })
 }
 

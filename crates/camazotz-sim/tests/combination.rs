@@ -49,6 +49,7 @@ fn field(name: &str, offset: usize, width: usize, semantics: SemanticClass, rule
         evidence: Vec::new(),
         rule,
         delimiter: None,
+        width_from: None,
     }
 }
 
@@ -171,6 +172,7 @@ fn spec() -> Spec {
         message: "hello-response".to_owned(),
         field: "serial".to_owned(),
         kind: SensitiveKind::Serial,
+        path: None,
     }];
     let state = |id: &str, tags| State {
         id: id.to_owned(),

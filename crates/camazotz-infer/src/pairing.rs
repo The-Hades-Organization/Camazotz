@@ -153,8 +153,8 @@ fn window_candidates() -> Vec<Extract> {
 
 /// Os caminhos candidatos a id dentro de um bloco TLV: o primeiro passo é sempre 0 (o bloco de segundo nível, que
 /// carrega o tipo do pedido) e os demais ficam entre os primeiros filhos.
-fn node_candidates() -> Vec<Extract> {
-    let mut all: Vec<Vec<u8>> = vec![vec![0]];
+fn node_candidates(first_steps: std::ops::Range<u8>) -> Vec<Extract> {
+    let mut all: Vec<Vec<u8>> = first_steps.map(|child| vec![child]).collect();
     let mut found = Vec::new();
     for _ in 1..MAX_NODE_STEPS {
         all = all
@@ -268,6 +268,12 @@ fn pair_by_echo(
     (pairs, total_responses)
 }
 
+/// `wider` tem todos os pares de `narrow` e pelo menos um a mais.
+fn extends(wider: &[(usize, usize)], narrow: &[(usize, usize)]) -> bool {
+    let known: BTreeSet<&(usize, usize)> = wider.iter().collect();
+    wider.len() > narrow.len() && narrow.iter().all(|pair| known.contains(pair))
+}
+
 fn same_key(request: Option<&str>, response: Option<&str>) -> bool {
     match (request, response) {
         (Some(request), Some(response)) => request == response,
@@ -316,9 +322,21 @@ pub(crate) fn pair(
     }
     candidates.extend(window_candidates());
     // Depois das janelas: um eco que uma janela fixa já acha continua sendo dela (empate fica com a primeira).
-    candidates.extend(node_candidates());
-    if let Some(echo) = detect_echo(sessions, bytes, &candidates) {
-        let (pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
+    candidates.extend(node_candidates(0..1));
+    if let Some(mut echo) = detect_echo(sessions, bytes, &candidates) {
+        let (mut pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
+        // Uma janela fixa perde as respostas cujo cabeçalho tem outro tamanho, e o tipo delas fica quase sem par: aí um
+        // bloco depois do primeiro filho toma o lugar. Ele precisa manter todos os pares da janela e acrescentar outros,
+        // porque parear mais sozinho não prova que os dois leem o mesmo id. Sem janela nenhuma esses caminhos não
+        // entram, porque um eco que só parte dos tipos carrega trocaria o pareamento por ordem por um parcial.
+        if matches!(echo.extract, Extract::Window { .. })
+            && let Some(by_block) = detect_echo(sessions, bytes, &node_candidates(1..MAX_NODE_CHILD))
+        {
+            let (block_pairs, _) = pair_by_echo(sessions, bytes, keys, &by_block);
+            if extends(&block_pairs, &pairs) {
+                (echo, pairs) = (by_block, block_pairs);
+            }
+        }
         if !pairs.is_empty() {
             let matched_share = pairs.len() as f32 / responses.max(1) as f32;
             return Some(PairingResult {
@@ -367,4 +385,65 @@ pub(crate) fn pair(
         method: PairingMethod::Order,
         pairs: ordinal,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(tag: u8, value: &[u8]) -> Vec<u8> {
+        let size = u8::try_from(value.len()).expect("short block");
+        let mut out = vec![tag];
+        if size > 0x7f {
+            out.push(0x81);
+        }
+        out.push(size);
+        out.extend_from_slice(value);
+        out
+    }
+
+    /// `[versão, nome, operação [id, ...], dados]`: com 128 bytes de dados ou mais o comprimento externo ganha um byte
+    /// e tudo que vem depois anda uma posição.
+    fn message(operation: u8, id: u32, data: usize) -> Vec<u8> {
+        let mut inner = block(0x02, &id.to_be_bytes());
+        inner.extend(block(0x02, &[0]));
+        let mut outer = block(0x02, &[1]);
+        outer.extend(block(0x04, b"public"));
+        outer.extend(block(operation, &inner));
+        outer.extend(block(0x04, &vec![0x55; data]));
+        block(0x30, &outer)
+    }
+
+    #[test]
+    fn given_pairs_that_disagree_when_comparing_then_the_larger_set_does_not_extend_the_smaller() {
+        assert!(extends(&[(0, 1), (2, 3)], &[(0, 1)]));
+        assert!(!extends(&[(0, 1), (2, 3)], &[(4, 5)]));
+        assert!(!extends(&[(0, 1)], &[(0, 1)]));
+    }
+
+    #[test]
+    fn given_a_few_responses_with_a_longer_header_when_pairing_then_the_id_is_read_by_its_block() {
+        let messages: Vec<Vec<u8>> = (0..40u32)
+            .flat_map(|n| {
+                let id = 0x1100_0000 + n * 0x0001_0307;
+                let data = if n % 20 == 7 { 120 } else { 4 };
+                [message(0xa0, id, 4), message(0xa2, id, data)]
+            })
+            .collect();
+        let bytes: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
+        let session = SessionMessages {
+            requests: (0..bytes.len()).step_by(2).collect(),
+            responses: (1..bytes.len()).step_by(2).collect(),
+        };
+        let keys = vec![None; bytes.len()];
+
+        let result = pair(&[session], &bytes, &keys, None).expect("pairing");
+
+        assert!(
+            matches!(result.method, PairingMethod::NodeEcho { steps } if steps.as_slice() == [2, 0]),
+            "{:?}",
+            result.method
+        );
+        assert_eq!(result.pairs.len(), 40);
+    }
 }

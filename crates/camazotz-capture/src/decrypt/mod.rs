@@ -129,6 +129,16 @@ impl Decryptor {
         }
     }
 
+    /// Fim da entrada, antes do [`finish`](Self::finish): devolve (sessão, sentido, bytes) do que ficou retido sem
+    /// decisão. O plugin responde a cada bloco e não retém nada.
+    pub fn drain(&mut self) -> Vec<(u64, Direction, Vec<u8>)> {
+        match &mut self.0 {
+            #[cfg(feature = "tls")]
+            Backend::Tls(decryptor) => decryptor.drain(),
+            Backend::Plugin(_) => Vec::new(),
+        }
+    }
+
     /// Encerra a leitura e devolve as contagens.
     pub fn finish(self) -> Result<Summary, DecryptError> {
         match self.0 {

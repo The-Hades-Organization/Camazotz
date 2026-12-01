@@ -127,6 +127,7 @@ mod tests {
             evidence: vec![],
             rule: None,
             delimiter: Some(0),
+            width_from: None,
         }
     }
 

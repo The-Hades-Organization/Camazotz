@@ -36,6 +36,7 @@ fn spec(with_selectors: bool) -> Spec {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }],
     }];
     if with_selectors {

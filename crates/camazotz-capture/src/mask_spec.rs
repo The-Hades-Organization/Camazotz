@@ -2,7 +2,7 @@
 //! os valores constantes e as variantes trocados pelos mesmos fictícios que a captura recebe, e os valores originais
 //! viram regras de busca para mascarar a captura onde quer que apareçam.
 
-use camazotz_spec::{SemanticClass, SensitiveKind, Spec};
+use camazotz_spec::{NodeClass, SemanticClass, SensitiveKind, SensitiveMark, Spec, StructureShape};
 
 use crate::mask::Masker;
 use crate::mask_rules::MaskRules;
@@ -12,6 +12,7 @@ fn marked(spec: &Spec, rules: &MaskRules) -> Vec<(String, String, SensitiveKind)
     let mut marked: Vec<(String, String, SensitiveKind)> = spec
         .sensitive
         .iter()
+        .filter(|mark| mark.path.is_none())
         .map(|mark| (mark.message.clone(), mark.field.clone(), mark.kind))
         .collect();
     for reference in rules.fields() {
@@ -40,7 +41,99 @@ pub fn register_field_literals(spec: &Spec, rules: &MaskRules, masker: &mut Mask
             }
         }
     }
+    for mark in &spec.sensitive {
+        for value in leaf_values(spec, mark) {
+            if masker.add_literal(mark.kind, &value) {
+                added += 1;
+            }
+        }
+    }
     added
+}
+
+/// Os valores que a especificação guarda da folha marcada: os do nó e as ocorrências dentro das constantes e variantes
+/// do campo que contém a estrutura.
+fn leaf_values(spec: &Spec, mark: &SensitiveMark) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for message in spec.messages.iter().filter(|message| message.id == mark.message) {
+        for structure in spec.structures.iter().filter(|found| found.message == message.id) {
+            let (StructureShape::Tlv { nodes, .. }, Some(field)) =
+                (&structure.shape, message.fields.get(structure.field))
+            else {
+                continue;
+            };
+            if field.name != mark.field {
+                continue;
+            }
+            for node in nodes.iter().filter(|node| mark.path.as_ref() == Some(&node.path)) {
+                match &node.class {
+                    Some(NodeClass::Constant { value }) => found.push(value.clone()),
+                    Some(NodeClass::Enumeration { values }) => found.extend(values.iter().cloned()),
+                    _ => {}
+                }
+            }
+            for region in field_values(spec, &mark.message, &mark.field) {
+                for span in mark
+                    .leaf_spans(structure, region)
+                    .into_iter()
+                    .flat_map(|leaf| leaf.values)
+                {
+                    found.push(region[span].to_vec());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Troca por fictícios os valores das folhas marcadas, nos nós e nas constantes do campo, sem mexer nos cabeçalhos dos
+/// blocos. Devolve quantos valores foram trocados.
+fn mask_leaves(spec: &mut Spec, masker: &mut Masker) -> usize {
+    let mut changed = 0;
+    let mut mask = |value: &mut [u8], kind: SensitiveKind| {
+        let before = value.to_vec();
+        masker.mask_whole(value, kind);
+        changed += usize::from(*value != *before);
+    };
+    for mark in spec.sensitive.iter().filter(|mark| mark.path.is_some()) {
+        for message in spec.messages.iter_mut().filter(|message| message.id == mark.message) {
+            for structure in spec.structures.iter_mut().filter(|found| found.message == message.id) {
+                let Some(field) = message.fields.get_mut(structure.field) else {
+                    continue;
+                };
+                if field.name != mark.field {
+                    continue;
+                }
+                let regions: Vec<&mut Vec<u8>> = match &mut field.semantics {
+                    SemanticClass::Constant { value } => vec![value],
+                    SemanticClass::Variants { values } => values.iter_mut().collect(),
+                    _ => Vec::new(),
+                };
+                for region in regions {
+                    for span in mark
+                        .leaf_spans(structure, region)
+                        .into_iter()
+                        .flat_map(|leaf| leaf.values)
+                    {
+                        mask(&mut region[span], mark.kind);
+                    }
+                }
+                let StructureShape::Tlv { nodes, .. } = &mut structure.shape else {
+                    continue;
+                };
+                for node in nodes.iter_mut().filter(|node| mark.path.as_ref() == Some(&node.path)) {
+                    match &mut node.class {
+                        Some(NodeClass::Constant { value }) => mask(value, mark.kind),
+                        Some(NodeClass::Enumeration { values }) => {
+                            values.iter_mut().for_each(|value| mask(value, mark.kind));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    changed
 }
 
 fn field_values<'a>(spec: &'a Spec, message: &str, field: &str) -> Vec<&'a [u8]> {
@@ -61,7 +154,8 @@ fn field_values<'a>(spec: &'a Spec, message: &str, field: &str) -> Vec<&'a [u8]>
 /// valores guardados. Devolve quantos valores foram trocados.
 pub fn mask_spec(spec: &mut Spec, rules: &MaskRules, masker: &mut Masker) -> usize {
     let marks = marked(spec, rules);
-    let mut changed = 0;
+    // As folhas antes das constantes: os detectores abaixo passam sobre valores que já saíram mascarados.
+    let mut changed = mask_leaves(spec, masker);
     for message in &mut spec.messages {
         for field in &mut message.fields {
             let kind = marks
@@ -91,9 +185,7 @@ pub fn mask_spec(spec: &mut Spec, rules: &MaskRules, masker: &mut Masker) -> usi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use camazotz_spec::{
-        Confidence, Direction, Endianness, Field, MessageRole, MessageType, Protocol, SensitiveMark, Transport,
-    };
+    use camazotz_spec::{Confidence, Direction, Endianness, Field, MessageRole, MessageType, Protocol, Transport};
 
     fn field(name: &str, semantics: SemanticClass) -> Field {
         Field {
@@ -106,6 +198,7 @@ mod tests {
             evidence: Vec::new(),
             rule: None,
             delimiter: None,
+            width_from: None,
         }
     }
 
@@ -154,6 +247,7 @@ mod tests {
             message: "ident".to_string(),
             field: "serial".to_string(),
             kind: SensitiveKind::Serial,
+            path: None,
         });
         spec
     }

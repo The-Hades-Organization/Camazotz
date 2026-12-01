@@ -42,10 +42,13 @@ pub use error::SpecError;
 pub use fidelity::{FallbackReason, FidelityLevel, ResponseFidelity};
 pub use field::{
     ChecksumAlgorithm, ChecksumPosition, ChecksumRule, Confidence, CounterRule, CrcParams, EchoRule, Endianness, Field,
-    FieldRule, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding, TimestampFormat,
-    TimestampRule,
+    FieldRule, MAX_WIDTH_SOURCE_BYTES, SemanticClass, SessionIdRule, SessionOrigin, SizeRule, SizeSpan, StringEncoding,
+    TimestampFormat, TimestampRule,
 };
-pub use framing::{StreamFraming, StreamFramings};
+pub use framing::{
+    FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming, StreamFraming,
+    StreamFramings,
+};
 pub use json_scan::{
     JsonNode, JsonScan, MAX_DEPTH as JSON_MAX_DEPTH, MAX_NODES as JSON_MAX_NODES, item_path, key_path,
     scan as scan_json, scan_prefix as scan_json_prefix,
@@ -61,9 +64,9 @@ pub use sensitive::{SensitiveKind, SensitiveMark};
 pub use spec::{SCHEMA_VERSION, Spec};
 pub use states::{State, StateMachine, StateTag, Transition, TransitionTag};
 pub use structure::{
-    BlockSpan, IdentifierEncoding, LengthForm, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure, StructureNode,
-    StructureShape, TagForm, ValueLengthRange, normalized_path, parent_path, path_matches, path_steps, read_leaf,
-    walk_blocks,
+    BlockSpan, IdentifierEncoding, LengthForm, MAX_BASE128_TAG, MAX_STRUCTURE_DEPTH, NodeClass, Occurs, Structure,
+    StructureNode, StructureShape, TagForm, ValueLengthRange, base128_tag_width, normalized_path, parent_path,
+    path_matches, path_steps, read_leaf, walk_blocks,
 };
 pub use timing::{DurationStats, TimingModel, TypeTiming};
 pub use tlv_key::TlvTypeKey;

@@ -59,7 +59,7 @@ pub(crate) fn locate(spec: &Spec, kind: usize, bytes: &[u8], session: SessionId)
                     ));
                 }
             }
-        } else if message.fields[index].delimiter.is_none()
+        } else if !message.fields[index].is_variable()
             && field.width <= MAX_FIELD_WIDTH
             && matches!(
                 message.fields[index].semantics,

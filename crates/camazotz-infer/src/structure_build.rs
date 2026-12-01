@@ -1,15 +1,16 @@
 //! Monta a seção `structures` da especificação a partir dos detectores de estrutura: para cada tipo de mensagem sem
 //! corpo JSON, procura um trecho TLV a partir de algum início de campo e descreve a árvore por caminho.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camazotz_spec::{
-    Confidence, Endianness, Field, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError, Structure,
-    StructureNode, StructureShape, TagForm, ValueLengthRange,
+    Confidence, Endianness, Field, FieldRule, MessageRole, NodeClass, Occurs, Opcode, SemanticClass, Spec, SpecError,
+    Structure, StructureNode, StructureShape, TagForm, ValueLengthRange,
 };
 
 use crate::detect_records::Records;
-use crate::detect_tlv::{self, Fitted, Path};
+use crate::detect_tlv::{self, Encoding, Fitted, Path};
 use crate::flow::Flow;
 use crate::framing::confidence_from_count;
 use crate::message_types::TypeAnalysis;
@@ -61,7 +62,7 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
             .min()
             .unwrap_or(0);
         for (index, field) in message_type.fields.iter().enumerate().take(MAX_START_FIELD) {
-            if field.offset >= shortest || field.delimiter.is_some() {
+            if field.offset >= shortest || field.is_variable() {
                 continue;
             }
             let regions: Vec<(usize, &[u8])> = kind
@@ -85,6 +86,8 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
         }
     }
 
+    prefer_dominant_encoding(&mut found, types, &bytes);
+
     // Cada estrutura entra sozinha e só fica se a especificação continua válida (um eco de outro tipo pode apontar
     // para um campo que a fusão apaga); a que não passa deixa o tipo plano.
     // Pedidos primeiro: o eco de uma resposta se valida contra a estrutura do pedido, que precisa já estar na cópia.
@@ -104,6 +107,9 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
                 nodes: nodes_of(item, &echoes, &sessions, &message_len, kind.direction),
             },
         });
+        if kind.direction == camazotz_capture::Direction::ToDevice {
+            release_flat_echoes(&mut candidate, item, &found, types);
+        }
         let message_type = candidate
             .messages
             .iter_mut()
@@ -157,6 +163,44 @@ pub fn with_structures(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> 
     Ok(spec)
 }
 
+/// Um protocolo escreve os blocos de um jeito só. Um tipo cujas mensagens têm todas o comprimento na forma longa
+/// também fecha com a tag em base 128, que engole os bytes de comprimento e esconde os blocos de dentro (e o eco do
+/// id de correlação com eles). Quando uma codificação cobre mais da metade das mensagens estruturadas, o tipo que
+/// escolheu outra passa a usá-la, desde que ela feche ao menos as mesmas mensagens.
+fn prefer_dominant_encoding<'a>(found: &mut [Found], types: &TypeAnalysis, bytes: &dyn Fn(usize) -> &'a [u8]) {
+    let total: usize = found.iter().map(|item| item.fitted.members.len()).sum();
+    let covered = |encoding: Encoding| -> usize {
+        found
+            .iter()
+            .filter(|item| item.fitted.encoding == encoding)
+            .map(|item| item.fitted.members.len())
+            .sum()
+    };
+    let Some(dominant) = detect_tlv::candidates()
+        .into_iter()
+        .find(|encoding| covered(*encoding) * 2 > total)
+    else {
+        return;
+    };
+    for item in found.iter_mut().filter(|item| item.fitted.encoding != dominant) {
+        let regions: Vec<(usize, &[u8])> = types.types[item.type_index]
+            .messages
+            .iter()
+            .filter_map(|message| Some((*message, bytes(*message).get(item.start_offset..)?)))
+            .collect();
+        // O teto de nós estourado (`Err`) deixa o tipo com a leitura que ele já tinha.
+        let Ok(Some(refit)) = detect_tlv::fit(&regions, dominant) else {
+            continue;
+        };
+        if refit.members.len() < item.fitted.members.len() || !describes_a_structure(&refit) {
+            continue;
+        }
+        let reference = refit.members.first().map_or(0, |message| bytes(*message).len());
+        item.width = reference.saturating_sub(item.start_offset).max(1);
+        item.fitted = refit;
+    }
+}
+
 /// A leitura descreve uma estrutura de verdade: há bloco dentro de bloco com duas folhas recorrentes, ou ao menos
 /// `MIN_FLAT_LEAVES` folhas recorrentes numa sequência plana. Um cabeçalho de comprimento variável seguido de dois ou três campos também fecha como "TLV" por acaso.
 fn describes_a_structure(fitted: &Fitted) -> bool {
@@ -185,7 +229,26 @@ fn merge_fields(fields: &mut Vec<Field>, item: &Found) {
         evidence: item.fitted.members.iter().copied().step_by(step).collect(),
         rule: None,
         delimiter: None,
+        width_from: None,
     });
+}
+
+/// A árvore de um pedido funde os campos a partir do início dela, e a regra plana de eco de uma resposta que apontava
+/// para um deles perderia o alvo, o que reprovaria a árvore. A regra sai quando o campo que a carrega também vai para
+/// uma árvore, que o absorve.
+fn release_flat_echoes(spec: &mut Spec, request: &Found, all: &[Found], types: &TypeAnalysis) {
+    let request_id = &types.types[request.type_index].id;
+    for response in spec.messages.iter_mut().filter(|message| message.answers(request_id)) {
+        let Some(own) = all.iter().find(|other| types.types[other.type_index].id == response.id) else {
+            continue;
+        };
+        for field in response.fields.iter_mut().skip(own.start_field) {
+            if matches!(&field.rule, Some(FieldRule::Echo(echo)) if echo.request_field >= request.start_field) {
+                field.rule = None;
+                field.semantics = SemanticClass::Unknown;
+            }
+        }
+    }
 }
 
 /// O eco de cada folha da resposta: caminho (no texto da especificação) da folha do pedido que ela repete. Uma
@@ -211,33 +274,56 @@ fn echoes_of(item: &Found, all: &[Found], types: &TypeAnalysis) -> BTreeMap<Path
         return echoes;
     };
     for (path, samples) in &item.fitted.leaves {
-        let found: Option<Vec<(String, f32, Vec<usize>)>> = links
+        let groups: Vec<Vec<detect_tlv::Leaf>> = links
             .iter()
-            .map(|(request, pairs)| {
-                let answered: Vec<_> = samples
-                    .iter()
-                    .filter(|leaf| pairs.contains_key(&leaf.message))
-                    .cloned()
-                    .collect();
-                detect_tlv::find_echo(&answered, &request.fitted.leaves, pairs).map(
-                    |(request_path, confidence, evidence)| {
-                        (path_text(&request.fitted, &request_path), confidence, evidence)
-                    },
-                )
+            .map(|(_, pairs)| {
+                let answered = samples.iter().filter(|leaf| pairs.contains_key(&leaf.message));
+                answered.cloned().collect()
             })
             .collect();
-        let Some(found) = found else {
+        if !detect_tlv::echo_sample_holds(groups.iter().flatten()) {
             continue;
-        };
-        let Some(request_path) = common_path(found.iter().map(|(path, _, _)| path.as_str())) else {
-            continue;
-        };
-        let confidence = found.iter().map(|(_, confidence, _)| *confidence).fold(1.0, f32::min);
-        if let Some((_, _, evidence)) = found.into_iter().next() {
-            echoes.insert(path.clone(), (request_path, confidence, evidence));
+        }
+        let candidates: Vec<Vec<(String, Vec<usize>)>> = links
+            .iter()
+            .zip(&groups)
+            .map(|((request, pairs), answered)| {
+                detect_tlv::echo_candidates(answered, &request.fitted.leaves, pairs)
+                    .into_iter()
+                    .map(|found| (path_text(&request.fitted, &found.path), found.hits))
+                    .collect()
+            })
+            .collect();
+        if let Some(echo) = agreed_echo(&candidates) {
+            echoes.insert(path.clone(), echo);
         }
     }
     echoes
+}
+
+/// Um caminho que sirva a todos os grupos (um por tipo de pedido). O maior grupo propõe, por ser o que tem menos
+/// chance de bater por coincidência, e cada um dos outros entra com o primeiro candidato compatível. Um grupo sem
+/// candidato veta. A evidência é a do tipo de pedido principal, o primeiro.
+fn agreed_echo(candidates: &[Vec<(String, Vec<usize>)>]) -> Option<(String, f32, Vec<usize>)> {
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by_key(|group| Reverse(candidates[*group].first().map_or(0, |(_, hits)| hits.len())));
+    let (largest, others) = order.split_first()?;
+    candidates[*largest].iter().find_map(|proposed| {
+        let mut chosen = vec![(*largest, proposed)];
+        for group in others {
+            let compatible = candidates[*group].iter().find(|(path, _)| {
+                let paths = chosen.iter().map(|(_, (path, _))| path.as_str());
+                common_path(paths.chain([path.as_str()])).is_some()
+            })?;
+            chosen.push((*group, compatible));
+        }
+        let request_path = common_path(chosen.iter().map(|(_, (path, _))| path.as_str()))?;
+        let total = chosen.iter().map(|(_, (_, hits))| hits.len()).sum();
+        let (_, (_, hits)) = chosen.iter().find(|(group, _)| *group == 0)?;
+        let step = hits.len().div_ceil(8).max(1);
+        let evidence = hits.iter().copied().step_by(step).collect();
+        Some((request_path, confidence_from_count(total), evidence))
+    })
 }
 
 /// Um caminho só para vários: os passos iguais ficam e os intermediários que diferem viram `*`. `None` quando os
@@ -359,6 +445,7 @@ fn unknown_field(index: usize, offset: usize, width: usize, evidence: &[usize]) 
         evidence: evidence.to_vec(),
         rule: None,
         delimiter: None,
+        width_from: None,
     }
 }
 

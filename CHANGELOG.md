@@ -4,6 +4,51 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
+### Added
+
+- Status byte framing: `infer` detects streams where each message opens with a status byte and data bytes are 7-bit, including blocks with no size field, and the simulator frames them. New synthetic corpus `statusbyte`.
+- Header blocks without a body and with binary frames interleaved between them are framed. New synthetic corpus `headermix`.
+- Optional `width_from` field attribute, for a field whose width is given by an earlier size field. A 2-byte length followed by that many printable bytes is split into length, text and tail. See `docs/spec-format.md`.
+- Optional `path` of a sensitive mark, which points at one leaf of a TLV structure.
+- `decrypt_plugin.timeout_ms` in the manifest; `--decrypt-plugin-timeout-ms` overrides it.
+- New synthetic corpora `tlvshortid`, `tlvreplies`, `tlvsibling` and `tlvwrite` (two captures).
+
+The specification format changes are additive: specifications written by 0.3.0 still load. An older build refuses a specification that uses `status_byte` or `interleaved_header_block` framing, and ignores `width_from` and the `path` of a mark (it treats the mark as covering the whole field).
+
+### Fixed
+
+- TLV encoding: the detector picks the encoding that consumes the most messages instead of one that closes part of them by chance, and the base-128 tag width limit (5 bytes) is the same in the detector, the specification walker and the simulator.
+- A correlation id that is the first of sibling TLV integers is echoed: a type whose lengths all use the long form takes the encoding of the other types, and a TLV block replaces a fixed byte window when it keeps the window's pairs and adds more.
+- TLV write and bulk read requests with a new correlation id are answered. A rare write request is linked to the shared responses that echo its id (the 10% share floor for TLV links now applies only to responses paired by order), a response that omits an optional echoed leaf is still paired, and the simulator answers a write with the values sent in the current request.
+- The simulator answers every request type when all responses share the outer tag and only one response type had a signature.
+- For a request type with a masked opcode, the recorded response is chosen among exchanges with the same flag bits, and a request the reference never answers no longer takes the response of another request.
+- An id that follows a length-prefixed text (the `mqtt` publish acknowledgement) is inferred and echoed.
+- Status byte streams and header blocks with interleaved frames no longer get a wrong or missing framing that left the recording without request/response pairs.
+- Sensitive values in TLV leaves are detected, hidden in the report, left out of the generated `nom` crate, masked by `mask` and replaced by the simulator identity.
+- `diff` in listen mode over UDP compares the first datagram of each device.
+- With `--tls-keylog`, a flow that ends while still in TLS detection is no longer lost.
+- `emit nom --capture` zeroes a sensitive field with `width_from` or a delimiter, and the fields after a `width_from` one, where each message has them. A marked message is left out of the generated crate when the extent of a sensitive field is not known: its fields cannot be located, or the field is covered by a size rule and has neither `width_from` nor a delimiter.
+- Fidelity on the corpus: `mqtt` N1 76.0% to 98.1% (N2 84.4% to 90.5%).
+
+### Known limits
+
+The 0.3.0 limits not covered by the entries above still apply.
+
+- Field width from a size field: a variable-length size of up to 2 bytes does not fit the layout (the specification has no variable-length integer), and text prefixed by a 1-byte length is not inferred. The Wireshark dissector, Kaitai, `nom` and fuzz outputs treat a `width_from` field as fixed width, and `compare` does not report a change in `width_from`. Pairing by a repeated value links only responses sent by the device, and `fidelity` on `mqtt` warns that one echo rule has no request to check it against.
+- `mqtt`: 2 of 104 measured exchanges still differ (the simulator answers where the recording has no response).
+- TLV: inference sometimes marks a value as constructed when it is not (the simulator tolerates it); when several response types share the outer tag, only one of them gets it as opcode; only the first sibling of a repeated tag is echoed; a fixed byte window that disagrees with a block on any pair stays.
+- TLV bulk read: whether the bulk read request gets a response type depends on the capture. Over two captures of the same exchanges, one paired it and one did not, and without the pairing the simulator does not answer bulk reads.
+- TLV: a single response type with no second-level block that answers several request types under a common tag gets no opcode, and `fidelity` finds no request/response pair.
+- The parser written by `emit nom` accepts base-128 tags of any width.
+- Sensitive TLV leaves: the `emit fuzz` output still carries the constant or the enumeration values of a marked leaf, reading a specification does not validate the `path` of a mark, a leaf classified as string or volatile is not detected, and a leaf only takes a simulator identity value of the same width.
+- Status byte framing: the message type comes from the high four bits of the status, the channel in the low bits is not echoed, requests sent in one segment are paired as a group, and streams whose data is under half of the bytes are not detected. A binary protocol with high header bytes and mostly low data can be read as status bytes.
+- Interleaved header blocks: there is one response type with no request link, so the sequence header in a reply is the recorded one; interleaved frames are not sent at the recorded pace, and the simulator does not separate interleaved frames sent by the client.
+- Neither new framing is supported by `emit dissector` (the dissector declares no reassembly) or by `diff`, `accept` and `fidelity` against real targets, and `compare` does not report a change in `framing`.
+- `diff` in listen mode: `fidelity` does not score the first datagram over UDP.
+- The write-to-read check (N3) classifies a recorded response without the pending request.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

@@ -483,3 +483,12 @@ fn given_a_session_where_the_server_speaks_first_in_plain_text_when_decrypting_t
     let out = plain(decryptor.feed(2, SERVER, Content::Data(b"HELLO\r\n".to_vec())));
     assert_eq!(out, b"HELLO\r\n");
 }
+
+#[test]
+fn given_one_side_speaking_less_than_a_hello_when_drained_then_its_bytes_come_out() {
+    let mut decryptor = TlsDecryptor::new(keylog_13(&[1; 32], &[2; 32]));
+    let short = vec![0x16, 0x03, 0x01];
+    assert!(decryptor.feed(7, CLIENT, Content::Data(short.clone())).is_empty());
+    assert_eq!(decryptor.drain(), vec![(7, CLIENT, short)]);
+    assert!(decryptor.drain().is_empty());
+}

@@ -6,8 +6,9 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
-use camazotz_spec::{SensitiveKind, Spec};
+use camazotz_spec::{Field, SensitiveKind, SensitiveMark, Spec};
 use serde::Deserialize;
 
 /// Valores com menos bytes que isto só são trocados dentro do campo marcado: procurar um valor curto no resto da
@@ -179,10 +180,12 @@ enum MacShape {
 }
 
 /// Campo marcado de um tipo: índice do campo e classe.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Marked {
     field: usize,
     kind: SensitiveKind,
+    /// A marca, quando é de uma folha da estrutura do campo e não do campo todo.
+    leaf: Option<SensitiveMark>,
 }
 
 /// A troca pronta para aplicar: identidade, campos marcados por tipo e ocorrências literais.
@@ -232,11 +235,16 @@ impl IdentitySwap {
         {
             let mut spans: Vec<(usize, usize, Vec<u8>)> = marks
                 .iter()
-                .filter_map(|mark| {
-                    let field = layout.fields.get(mark.field)?;
-                    let current = message.get(field.offset..field.offset.checked_add(field.width)?)?;
-                    let new = self.new_value(mark.kind, current)?;
-                    (new != current).then_some((field.offset, field.width, new))
+                .flat_map(|mark| {
+                    let field = layout.fields.get(mark.field);
+                    let found = field.map_or_else(Vec::new, |field| self.spans(kind, mark, field, message));
+                    found.into_iter().filter_map(|span| {
+                        let current = &message[span.clone()];
+                        let new = self.new_value(mark.kind, current)?;
+                        // Folha não muda de largura: o comprimento dos blocos não é recodificado aqui.
+                        let fits = mark.leaf.is_none() || new.len() == current.len();
+                        (fits && new != current).then(|| (span.start, span.len(), new))
+                    })
                 })
                 .collect();
             // Do fim para o começo: uma troca de outra largura não desloca as que ainda faltam.
@@ -301,7 +309,7 @@ impl IdentitySwap {
     }
 
     /// Campos marcados da mensagem com o valor que cada um tem nela.
-    fn marked_values<'m>(&self, kind: usize, message: &'m [u8]) -> Vec<(Marked, &'m [u8])> {
+    fn marked_values<'a, 'm>(&'a self, kind: usize, message: &'m [u8]) -> Vec<(&'a Marked, &'m [u8])> {
         let Some(marks) = self.marked.get(kind).filter(|marks| !marks.is_empty()) else {
             return Vec::new();
         };
@@ -310,11 +318,36 @@ impl IdentitySwap {
         };
         marks
             .iter()
-            .filter_map(|mark| {
-                let field = layout.fields.get(mark.field)?;
-                let value = message.get(field.offset..field.offset.checked_add(field.width)?)?;
-                Some((*mark, value))
+            .flat_map(|mark| {
+                let field = layout.fields.get(mark.field);
+                let spans = field.map_or_else(Vec::new, |field| self.spans(kind, mark, field, message));
+                spans.into_iter().map(move |span| (mark, &message[span]))
             })
+            .collect()
+    }
+
+    /// Onde os valores marcados estão na mensagem: o campo todo, ou cada ocorrência da folha na estrutura dele.
+    fn spans(&self, kind: usize, mark: &Marked, field: &Field, message: &[u8]) -> Vec<Range<usize>> {
+        let Some(leaf) = &mark.leaf else {
+            let end = field
+                .offset
+                .checked_add(field.width)
+                .filter(|end| *end <= message.len());
+            return end.map(|end| field.offset..end).into_iter().collect();
+        };
+        let id = &self.spec.messages[kind].id;
+        let structure = self
+            .spec
+            .structures
+            .iter()
+            .find(|found| &found.message == id && found.field == mark.field);
+        let (Some(structure), Some(region)) = (structure, message.get(field.offset..)) else {
+            return Vec::new();
+        };
+        leaf.leaf_spans(structure, region)
+            .into_iter()
+            .flat_map(|found| found.values)
+            .map(|span| field.offset + span.start..field.offset + span.end)
             .collect()
     }
 
@@ -370,7 +403,7 @@ impl IdentitySwap {
                 let Some(new) = self.new_value(mark.kind, current) else {
                     continue;
                 };
-                let delimited = self.spec.messages[*kind].fields[mark.field].delimiter.is_some();
+                let delimited = mark.leaf.is_none() && self.spec.messages[*kind].fields[mark.field].delimiter.is_some();
                 if new.len() != current.len() && !delimited {
                     return Err(IdentityError::WidthMismatch {
                         kind: mark.kind,
@@ -413,7 +446,11 @@ fn marked_fields(spec: &Spec) -> Vec<Vec<Marked>> {
                 })
                 .filter_map(|mark| {
                     let field = message.fields.iter().position(|field| field.name == mark.field)?;
-                    Some(Marked { field, kind: mark.kind })
+                    Some(Marked {
+                        field,
+                        kind: mark.kind,
+                        leaf: mark.path.is_some().then(|| mark.clone()),
+                    })
                 })
                 .collect()
         })
