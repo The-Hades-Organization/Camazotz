@@ -22,9 +22,16 @@ pub fn framing(framing: &Framing) -> String {
             )
         }
         Framing::HeaderBlock(block) => {
-            let body = match &block.length_header {
-                Some(name) => format!("body sized by the `{}` header", String::from_utf8_lossy(name)),
-                None => "no body".to_string(),
+            let text = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
+            let body = match (&block.length_header, &block.transfer_header) {
+                (Some(length), Some(transfer)) => format!(
+                    "body sized by the `{}` header or chunked when `{}` says so",
+                    text(length),
+                    text(transfer)
+                ),
+                (Some(length), None) => format!("body sized by the `{}` header", text(length)),
+                (None, Some(transfer)) => format!("body chunked when the `{}` header says so", text(transfer)),
+                (None, None) => "no body".to_string(),
             };
             let frames = block
                 .interleaved

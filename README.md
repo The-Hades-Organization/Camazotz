@@ -12,7 +12,7 @@ Camazotz takes the traffic between a device and its legitimate client and produc
 
 The main goal is item 2: get as close as possible to a simulator written by hand by someone who knows the device.
 
-> **Status:** pre-1.0, current version 0.3.1. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
+> **Status:** pre-1.0, current version 0.3.2. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
 
 The name comes from Camazotz, the Maya bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Camazotz does the same with protocols.
 
@@ -80,6 +80,8 @@ camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --durati
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
 # Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
+# Same, checking the password proof inside each request: a wrong one gets the recorded refusal (see docs/fidelity.md)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --password-file password.txt
 
 # Same, at the measured rhythm (default), as fast as possible, or scaled; the seed repeats a run; scripted device messages
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml

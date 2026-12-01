@@ -21,6 +21,7 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | mixseg (synthetic) | Binary, 2-byte length prefix, a NUL-terminated name followed by fixed fields, two neighbouring numbers that grow alike, one response type over 256 bytes (block of readings) | 300 | [`mixseg/`](mixseg/NOTES.md) |
 | nesttlv (synthetic) | UDP, one datagram per message, nested tag-length-value blocks (short and long length forms, base 128 identifiers, a request id of 1 to 4 bytes echoed in the response) and a count-prefixed table of fixed-width records | 240 | [`nesttlv/`](nesttlv/NOTES.md) |
 | tlvkeyed (synthetic) | UDP, one datagram per message, three request types (get, get-next, set) under one outer tag that differ only by a depth-2 tag, one shared response tag | 240 | [`tlvkeyed/`](tlvkeyed/NOTES.md) |
+| tlvrandid (synthetic) | UDP, one datagram per message, get, set and bulk read under one outer tag with one shared response block, a random echoed id that has 4 bytes most of the time and 1 to 3 otherwise; five recordings from different seeds | 600 each | [`tlvrandid/`](tlvrandid/NOTES.md) |
 | tlvreplies (synthetic) | UDP, one datagram per message, four request types and four response types under one outer tag, told apart only by a depth-2 tag, echoed 4-byte id, responses partly out of order | 348 | [`tlvreplies/`](tlvreplies/NOTES.md) |
 | tlvshared (synthetic) | UDP, one datagram per message, four request types under one outer tag that differ only by a depth-2 tag, every response with one depth-2 tag and the echoed 4-byte id, responses partly out of order | 366 | [`tlvshared/`](tlvshared/NOTES.md) |
 | tlvshortid (synthetic) | UDP, one datagram per message, two read request types under one outer tag, 1-byte echoed id, 2.5% of the requests long enough to need the long length form | 400 | [`tlvshortid/`](tlvshortid/NOTES.md) |
@@ -28,8 +29,10 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | tlvwrite (synthetic) | UDP, one datagram per message, get, set and bulk read under one outer tag with one shared response block, a random echoed id of 1 to 4 bytes, sets and bulk reads rare, a set response that repeats the bindings sent; two recordings from different seeds | 800 each | [`tlvwrite/`](tlvwrite/NOTES.md) |
 | statusbyte (synthetic) | Binary, every message opens with a status byte (`0x80` or above) and carries 7-bit data, the data count depends on the status range, some messages are `0xF0` ... `0xF7` blocks with no length field, sometimes several commands in one segment | 144 | [`statusbyte/`](statusbyte/NOTES.md) |
 | headermix (synthetic) | Text with a start line and headers, requests that never have a body, binary frames (`$`, channel, 16-bit size) interleaved between the responses | 206 | [`headermix/`](headermix/NOTES.md) |
+| httpauth (synthetic) | Generic HTTP/1.1 service on one path: each request proves the password with a SHA-256 digest of nonce, date and password; a wrong one gets 401, 4 sessions | 128 | [`httpauth/`](httpauth/NOTES.md) |
+| httpchunked (synthetic) | Generic HTTP/1.1 service with several routes: responses sized by `Content-Length`, chunked (one and several chunks, a chunk extension, a trailer) and without a body, 2 sessions | 160 | [`httpchunked/`](httpchunked/NOTES.md) |
 
-Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
+Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`; `tlvrandid` adds `capture-b.pcap` to `capture-e.pcap` and their truth files), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
 Regenerate everything, or check the files on disk against the truth:
 
@@ -53,12 +56,15 @@ python3 corpus/scripts/generate.py --check
 `tlvsibling` has its own generator too: `python3 corpus/scripts/generate_tlvsibling.py` (and `--check`).
 `tlvwrite` has its own generator too: `python3 corpus/scripts/generate_tlvwrite.py` (and `--check`).
 `tlvreplies` has its own generator too: `python3 corpus/scripts/generate_tlvreplies.py` (and `--check`).
+`tlvrandid` has its own generator too: `python3 corpus/scripts/generate_tlvrandid.py` (and `--check`).
 `statusbyte` has its own generator too: `python3 corpus/scripts/generate_statusbyte.py` (and `--check`).
 `headermix` has its own generator too: `python3 corpus/scripts/generate_headermix.py` (and `--check`).
+`httpchunked` has its own generator too: `python3 corpus/scripts/generate_httpchunked.py` (and `--check`).
+`httpauth` has its own generator too: `python3 corpus/scripts/generate_httpauth.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `statusbyte`, `headermix`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `httpauth`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.
