@@ -12,7 +12,7 @@ Camazotz takes the traffic between a device and its legitimate client and produc
 
 The main goal is item 2: get as close as possible to a simulator written by hand by someone who knows the device.
 
-> **Status:** pre-1.0, current version 0.3.1. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
+> **Status:** pre-1.0, current version 0.3.2. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
 
 The name comes from Camazotz, the Maya bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Camazotz does the same with protocols.
 

@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-01
+
+### Added
+
+- `camazotz simulate --password-file <FILE>`: the simulator finds the password proof carried inside the recorded requests (SHA-1 or SHA-256, base64 or hex, over the password and up to two other values of the request) and answers a request whose proof does not check out with the recorded refusal (logged `proof_refused`), without writing to the device state. Without a recorded refusal that request gets no response, and the simulator does not start when no recorded request proves the password. See `docs/fidelity.md`, "Password proofs".
+- Optional `transfer_header` in the `header_block` and `interleaved_header_block` framing, for bodies sent with `Transfer-Encoding: chunked`.
+- New synthetic corpora `tlvrandid` (five captures), `httpchunked` and `httpauth`.
+
+The specification format change is additive: specifications written by 0.3.1 still load. An older build ignores `transfer_header` and so does not read a chunked body as one. In the Rust API, the `HeaderBlock` and `InterleavedHeaderBlock` variants of `StreamFraming` gain a field.
+
+### Fixed
+
+- TLV pairing and the echo of a random correlation id no longer depend on which values a capture holds: a TLV block after the first child replaces a fixed byte window when it pairs at least as many responses and as many distinct values, and is used when no other echo is found and it pairs at least 90% of the responses.
+- Header block framing reads `Transfer-Encoding: chunked` bodies, mixed with sized and empty ones in one stream, so the stream is no longer cut line by line and the simulator sends each recorded response whole.
+- `compare` reports a change in the width source of a field (`width_from`, as `field_width_source_changed`), in the `path`s of a field marked sensitive in both versions (`sensitive_path_changed`) and in the `framing` of a direction (`framing_changed`, which belongs to no message type). All three are breaking, so `--fail-on-change breaking` exits non-zero on them.
+
+### Known limits
+
+The 0.3.1 limits still apply, except these:
+
+- TLV bulk read pairing that depended on the capture is fixed.
+- A fixed byte window that disagrees with a TLV block on some pairs no longer always stays (see Fixed).
+- `compare` now reports changes in `width_from` and in `framing`.
+
+New in this version:
+
+- Password proofs: no HMAC, no other hash functions, no digests over three or more values or over values joined with separators. A refusal that shares the first line with accepted responses is not recognised. `fidelity`, `diff` and the emitted simulator do not take the password.
+- `compare` does not report a sensitive mark that appears or disappears from a field, a change in the `kind` of a mark, or a change of `delimiter`.
+- Chunked bodies: a response to `HEAD` that announces a chunked body and has none is not recognised, and an echoed value of a different length inside a chunked body does not rewrite the chunk size (not measured).
+- TLV: the number of response types inferred for `tlvrandid` still differs between its captures (3 or 4), although all of them echo the id.
+
 ## [0.3.1] - 2026-11-30
 
 ### Added

@@ -140,7 +140,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "camazotz-capture"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "camazotz-capture",
  "camazotz-emit",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-emit"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "camazotz-spec",
  "serde_json",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-infer"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "camazotz-capture",
  "camazotz-spec",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-review"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "camazotz-infer",
  "camazotz-spec",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-sim"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "camazotz-spec",
  "serde",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "camazotz-spec"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
