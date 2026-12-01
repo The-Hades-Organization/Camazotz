@@ -136,6 +136,8 @@ impl Extract {
 
 struct Echo {
     extract: Extract,
+    /// Valores distintos que voltaram.
+    distinct: usize,
     distinct_share: f32,
     /// Respostas comparadas na detecção.
     comparable: usize,
@@ -230,6 +232,7 @@ fn detect_echo(sessions: &[SessionMessages], bytes: &[&[u8]], candidates: &[Extr
         {
             best = Some(Echo {
                 extract: *extract,
+                distinct: distinct.len(),
                 distinct_share,
                 comparable,
             });
@@ -268,10 +271,21 @@ fn pair_by_echo(
     (pairs, total_responses)
 }
 
-/// `wider` tem todos os pares de `narrow` e pelo menos um a mais.
-fn extends(wider: &[(usize, usize)], narrow: &[(usize, usize)]) -> bool {
-    let known: BTreeSet<&(usize, usize)> = wider.iter().collect();
-    wider.len() > narrow.len() && narrow.iter().all(|pair| known.contains(pair))
+/// O melhor bloco depois do primeiro filho lê o id melhor que o eco já achado (`current`).
+///
+/// Uma janela fixa só acerta o id enquanto o que vem antes e o próprio id têm sempre o mesmo tamanho: com id de largura
+/// variável ela perde parte das respostas e, nas outras, casa pedaços de valores por coincidência, que mudam de uma
+/// captura para outra. Por isso o critério não depende de quais pares ela formou. O bloco toma o lugar quando pareia e
+/// distingue ao menos tanto quanto ela; parear mais sozinho não basta, porque um conteúdo repetido também pareia.
+///
+/// Sem eco nenhum, o bloco precisa parear quase todas as respostas: um eco que só parte dos tipos carrega trocaria o
+/// pareamento por ordem por um parcial.
+fn block_reads_better(block: (&Echo, usize), current: Option<(&Echo, usize)>, responses: usize) -> bool {
+    let (block, block_pairs) = block;
+    match current {
+        Some((current, pairs)) => block_pairs >= pairs && block.distinct >= current.distinct,
+        None => block_pairs as f32 >= MIN_ECHO_MATCH * responses as f32,
+    }
 }
 
 fn same_key(request: Option<&str>, response: Option<&str>) -> bool {
@@ -323,40 +337,44 @@ pub(crate) fn pair(
     candidates.extend(window_candidates());
     // Depois das janelas: um eco que uma janela fixa já acha continua sendo dela (empate fica com a primeira).
     candidates.extend(node_candidates(0..1));
-    if let Some(mut echo) = detect_echo(sessions, bytes, &candidates) {
-        let (mut pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
-        // Uma janela fixa perde as respostas cujo cabeçalho tem outro tamanho, e o tipo delas fica quase sem par: aí um
-        // bloco depois do primeiro filho toma o lugar. Ele precisa manter todos os pares da janela e acrescentar outros,
-        // porque parear mais sozinho não prova que os dois leem o mesmo id. Sem janela nenhuma esses caminhos não
-        // entram, porque um eco que só parte dos tipos carrega trocaria o pareamento por ordem por um parcial.
-        if matches!(echo.extract, Extract::Window { .. })
-            && let Some(by_block) = detect_echo(sessions, bytes, &node_candidates(1..MAX_NODE_CHILD))
-        {
-            let (block_pairs, _) = pair_by_echo(sessions, bytes, keys, &by_block);
-            if extends(&block_pairs, &pairs) {
-                (echo, pairs) = (by_block, block_pairs);
-            }
-        }
-        if !pairs.is_empty() {
-            let matched_share = pairs.len() as f32 / responses.max(1) as f32;
-            return Some(PairingResult {
-                confidence: matched_share * confidence_from_count(pairs.len()),
-                evidence: vec![
-                    format!(
-                        "{} of the request come back unchanged in the response ({:.0} distinct value(s) in {} response(s))",
-                        echo_description(&echo.extract),
-                        (echo.distinct_share * echo.comparable as f32).round(),
-                        echo.comparable
-                    ),
-                    format!(
-                        "{} of {responses} response(s) matched to a request by that value",
-                        pairs.len()
-                    ),
-                ],
-                method: echo_method(&echo.extract),
-                pairs,
-            });
-        }
+    let paired = |echo: Echo| {
+        let (pairs, responses) = pair_by_echo(sessions, bytes, keys, &echo);
+        (echo, pairs, responses)
+    };
+    let mut found = detect_echo(sessions, bytes, &candidates).map(paired);
+    // Token é cabeçalho de texto: não há bloco para ler.
+    if !matches!(&found, Some((echo, ..)) if matches!(echo.extract, Extract::Token(_)))
+        && let Some((block, block_pairs, responses)) =
+            detect_echo(sessions, bytes, &node_candidates(1..MAX_NODE_CHILD)).map(paired)
+        && block_reads_better(
+            (&block, block_pairs.len()),
+            found.as_ref().map(|(echo, pairs, _)| (echo, pairs.len())),
+            responses,
+        )
+    {
+        found = Some((block, block_pairs, responses));
+    }
+    if let Some((echo, pairs, responses)) = found
+        && !pairs.is_empty()
+    {
+        let matched_share = pairs.len() as f32 / responses.max(1) as f32;
+        return Some(PairingResult {
+            confidence: matched_share * confidence_from_count(pairs.len()),
+            evidence: vec![
+                format!(
+                    "{} of the request come back unchanged in the response ({} distinct value(s) in {} response(s))",
+                    echo_description(&echo.extract),
+                    echo.distinct,
+                    echo.comparable
+                ),
+                format!(
+                    "{} of {responses} response(s) matched to a request by that value",
+                    pairs.len()
+                ),
+            ],
+            method: echo_method(&echo.extract),
+            pairs,
+        });
     }
     let requests: usize = sessions.iter().map(|session| session.requests.len()).sum();
     let responses: usize = sessions.iter().map(|session| session.responses.len()).sum();
@@ -412,13 +430,6 @@ mod tests {
         outer.extend(block(operation, &inner));
         outer.extend(block(0x04, &vec![0x55; data]));
         block(0x30, &outer)
-    }
-
-    #[test]
-    fn given_pairs_that_disagree_when_comparing_then_the_larger_set_does_not_extend_the_smaller() {
-        assert!(extends(&[(0, 1), (2, 3)], &[(0, 1)]));
-        assert!(!extends(&[(0, 1), (2, 3)], &[(4, 5)]));
-        assert!(!extends(&[(0, 1)], &[(0, 1)]));
     }
 
     #[test]
