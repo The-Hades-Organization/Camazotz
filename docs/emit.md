@@ -29,6 +29,8 @@ See [v0.3.0/emit.md](v0.3.0/emit.md) for the table of what each output expresses
 
 ## Simulator crate
 
+The whole guide (options, several channels, hooks, `--build`, git dependency) is in [emit-simulator.md](emit-simulator.md).
+
 ```sh
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim \
     --name device-sim --camazotz-path /path/to/camazotz
@@ -40,6 +42,8 @@ cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 | `--spec FILE`, `--recording FILE` | What the executable has built in. The recording is stored as `recording.jsonl` |
 | `-o DIR`, `--name NAME` | Crate directory and crate name (default `device-simulator`) |
 | `--camazotz-path DIR` | Camazotz checkout the crate depends on; without it, the published version |
+| `--camazotz-git URL --camazotz-rev REV` | Camazotz at a git revision instead of a path |
+| `--build [--release]` | Compile the crate and copy the executable to `<out>/bin/<name>` |
 | `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
 | `--manifest FILE`, `--channel NAME` | The same, from a target manifest. The whole file is stored as `manifest.toml`. With several channels and no `--channel`, one executable serves them all ([below](#several-channels-in-one-executable)) |
 

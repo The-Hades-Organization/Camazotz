@@ -751,3 +751,44 @@ fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regen
         );
     }
 }
+
+#[test]
+fn emit_with_build_leaves_an_executable_in_bin_with_the_fidelity_of_simulate() {
+    let dir = workdir("build-flag");
+    let capture = repo_root().join("corpus/jsonline/capture.pcap");
+    let spec = dir.join("spec.json");
+    camazotz(&["infer", capture.to_str().unwrap(), "-o", spec.to_str().unwrap()]);
+    let crate_dir = dir.join("crate");
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-simulator-target");
+    let root = repo_root();
+    let output = Command::new(env!("CARGO_BIN_EXE_camazotz"))
+        .args(["emit", "simulator", "--spec"])
+        .arg(&spec)
+        .arg("--recording")
+        .arg(&capture)
+        .arg("-o")
+        .arg(&crate_dir)
+        .args(["--name", "device-built", "--camazotz-path"])
+        .arg(&root)
+        .arg("--build")
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .expect("run camazotz emit simulator --build");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let binary = crate_dir.join("bin/device-built");
+    assert!(binary.is_file(), "no executable in {}", binary.display());
+    // O alvo do ambiente foi respeitado: o crate não criou um `target/` próprio.
+    assert!(!crate_dir.join("target").exists());
+    assert!(target.join("debug/device-built").is_file());
+
+    assert!(help(Command::new(&binary)).contains("Options:"));
+    let recording = std::fs::read_to_string(crate_dir.join("recording.jsonl")).expect("the built-in recording");
+    let expected = converse(&recording, &simulate(&spec, &capture), Wire::Lines);
+    let mut command = Command::new(&binary);
+    command.args(RUN_FLAGS);
+    let generated = converse(&recording, &Running::start(command), Wire::Lines);
+    assert_eq!(generated.replies, expected.replies);
+    let levels = levels(&spec, &recording, &generated);
+    log_levels("build jsonline", &levels);
+}

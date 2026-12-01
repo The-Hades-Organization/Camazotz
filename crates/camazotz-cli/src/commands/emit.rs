@@ -18,6 +18,7 @@ use camazotz_sim::{CapturedMessage, measure_coverage};
 use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::{Args, Subcommand, ValueEnum};
 
+use crate::commands::emit_build::{BuildPlan, build};
 use crate::commands::simulate::load_spec;
 use crate::dataset::{Dataset, spec_direction};
 use crate::describe;
@@ -118,8 +119,22 @@ pub struct SimulatorArgs {
     pub name: String,
     /// Root of a local Camazotz checkout (the directory that holds `crates/`); the generated crate depends on it by
     /// path. Without it the crate asks for the published version.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", conflicts_with = "camazotz_git")]
     pub camazotz_path: Option<String>,
+    /// Git repository of Camazotz the generated crate depends on; needs `--camazotz-rev`. Exclusive with
+    /// `--camazotz-path`.
+    #[arg(long, value_name = "URL", requires = "camazotz_rev")]
+    pub camazotz_git: Option<String>,
+    /// Revision (commit, tag or branch) of `--camazotz-git`.
+    #[arg(long, value_name = "REV", requires = "camazotz_git")]
+    pub camazotz_rev: Option<String>,
+    /// Compile the generated crate with `cargo build` and copy the executable to `<output>/bin/<name>`. `CARGO_TARGET_DIR`
+    /// is honoured; without it the crate builds in its own `target/`.
+    #[arg(long)]
+    pub build: bool,
+    /// With `--build`, build in release mode.
+    #[arg(long, requires = "build")]
+    pub release: bool,
     #[command(flatten)]
     pub target: TargetArgs,
 }
@@ -331,10 +346,8 @@ fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
 
 /// Com um manifesto de vários canais e sem `--channel`, o executável serve todos; senão, um canal só.
 fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
-    let camazotz = match &args.camazotz_path {
-        Some(path) => CamazotzSource::Path(path.clone()),
-        None => CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned()),
-    };
+    let camazotz = camazotz_source(args)?;
+    let published_dependency = matches!(camazotz, CamazotzSource::Version(_));
     let manifest = match &args.target.manifest {
         Some(path) => Some((
             std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?,
@@ -373,7 +386,45 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
         }
     };
     let files = files.map_err(|err| CliError::usage(err.to_string()))?;
-    write_generated(&args.output, files)
+    write_generated(&args.output, files)?;
+    if args.build {
+        let plan = BuildPlan {
+            crate_dir: &args.output,
+            name: &args.name,
+            release: args.release,
+            published_dependency,
+        };
+        let executable = build(&plan)?;
+        println!("Built {}", executable.display());
+    }
+    Ok(())
+}
+
+/// De onde o crate gerado tira o Camazotz; o git vai para o `Cargo.toml` entre aspas, então não aceita o que o quebraria.
+fn camazotz_source(args: &SimulatorArgs) -> Result<CamazotzSource, CliError> {
+    match (&args.camazotz_path, &args.camazotz_git, &args.camazotz_rev) {
+        (Some(path), None, _) => Ok(CamazotzSource::Path(path.clone())),
+        (None, Some(url), Some(rev)) => {
+            for (flag, value) in [("--camazotz-git", url), ("--camazotz-rev", rev)] {
+                if value.is_empty()
+                    || value
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '\\')
+                {
+                    return Err(CliError::usage(format!(
+                        "{flag} {value:?}: it must not be empty nor hold spaces, quotes or backslashes"
+                    )));
+                }
+            }
+            Ok(CamazotzSource::Git {
+                url: url.clone(),
+                rev: rev.clone(),
+            })
+        }
+        (None, Some(_), None) => Err(CliError::usage("--camazotz-git needs --camazotz-rev")),
+        (Some(_), Some(_), _) => Err(CliError::usage("--camazotz-path and --camazotz-git are exclusive")),
+        (None, None, _) => Ok(CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned())),
+    }
 }
 
 /// Spec e gravação de cada canal do manifesto, na ordem dele.
