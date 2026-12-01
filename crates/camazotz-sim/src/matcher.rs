@@ -1,5 +1,7 @@
 //! Casamento de uma mensagem com um tipo da especificação.
 
+use std::collections::BTreeSet;
+
 use camazotz_spec::{
     Direction, Field, MessageRole, MessageType, SemanticClass, Spec, StructureShape, TYPE_KEY_HEADER_REACH, TlvTypeKey,
     first_body_element,
@@ -287,6 +289,38 @@ fn classify_among(
     by_opcode.map(|(index, _)| index)
 }
 
+/// Linha inicial e nomes de cabeçalho de uma mensagem em bloco de texto.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HeaderShape<'a> {
+    pub(crate) start_line: &'a [u8],
+    /// Em minúsculas: a caixa do nome não faz outro cabeçalho.
+    pub(crate) names: BTreeSet<Vec<u8>>,
+}
+
+/// A forma de `bytes` quando é uma linha inicial, linhas `Nome: valor` e uma linha vazia; `None` para o resto. O corpo
+/// depois da linha vazia não entra.
+pub(crate) fn header_shape(bytes: &[u8]) -> Option<HeaderShape<'_>> {
+    let mut lines = bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r\n"));
+    let printable = |text: &[u8]| text.iter().all(|byte| matches!(byte, b' '..=b'~'));
+    let start_line = lines.next()?.filter(|line| !line.is_empty() && printable(line))?;
+    let mut names = BTreeSet::new();
+    for line in lines {
+        let line = line?;
+        if line.is_empty() {
+            return Some(HeaderShape { start_line, names });
+        }
+        let colon = line.iter().position(|byte| *byte == b':')?;
+        let name = &line[..colon];
+        if name.is_empty() || !name.iter().all(u8::is_ascii_graphic) {
+            return None;
+        }
+        names.insert(name.to_ascii_lowercase());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use camazotz_spec::{Confidence, Endianness, MessageRole, Opcode, TypeKey};
@@ -490,6 +524,26 @@ mod tests {
             Some(0)
         );
         assert_eq!(classify(&types, Direction::ClientToDevice, b"\x01\x00/A\x00x"), None);
+    }
+
+    #[test]
+    fn the_header_shape_is_the_start_line_and_the_names_before_the_empty_line() {
+        let shape = header_shape(b"V 200 OK\r\nSeq: 1\r\nInfo:a=1\r\n\r\nBody: no").unwrap();
+        assert_eq!(shape.start_line, b"V 200 OK");
+        assert_eq!(shape.names, BTreeSet::from([b"seq".to_vec(), b"info".to_vec()]));
+    }
+
+    #[test]
+    fn only_a_complete_text_header_block_has_a_shape() {
+        for bytes in [
+            &b""[..],
+            b"V 200 OK\r\nSeq: 1\r\n",
+            b"V 200 OK\r\nno colon\r\n\r\n",
+            b"V 200 OK\r\n: empty name\r\n\r\n",
+            b"\x01\x02\r\n\r\n",
+        ] {
+            assert_eq!(header_shape(bytes), None, "{bytes:?}");
+        }
     }
 
     #[test]

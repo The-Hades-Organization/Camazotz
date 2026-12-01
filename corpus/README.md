@@ -34,8 +34,9 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | soapweb (synthetic) | HTTP, several operations per path told apart by the first element of the XML body, client headers that change in order and size; three captures from different seeds | 216 each | [`soapweb/`](soapweb/NOTES.md) |
 | streamctl (synthetic) | Text control protocol with an absolute target in the request line, method as the type, client headers that change in order and size, digest after a `401`; three captures from different seeds | 176-184 each | [`streamctl/`](streamctl/NOTES.md) |
 | interleaved (synthetic) | Text control protocol with three request types answered by `200` and one by `400`, over two simultaneous connections with interleaved messages; nothing in a response repeats its request | 96 | [`interleaved/`](interleaved/NOTES.md) |
+| playvariant (synthetic) | Text media control in the style of RTSP: the same `PLAY` request answered with the same status with and without a stream information header, 4 sessions; three captures from different seeds | 56-64 each | [`playvariant/`](playvariant/NOTES.md) |
 
-Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`; `tlvrandid` adds `capture-b.pcap` to `capture-e.pcap` and their truth files), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it). `soapweb` and `streamctl` add the `-b` and `-c` pairs.
+Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`; `tlvrandid` adds `capture-b.pcap` to `capture-e.pcap` and their truth files), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it). `soapweb`, `streamctl` and `playvariant` add the `-b` and `-c` pairs.
 
 Regenerate everything, or check the files on disk against the truth:
 
@@ -58,6 +59,7 @@ python3 corpus/scripts/generate.py --check
 `tlvshortid` has its own generator too: `python3 corpus/scripts/generate_tlvshortid.py` (and `--check`).
 `tlvsibling` has its own generator too: `python3 corpus/scripts/generate_tlvsibling.py` (and `--check`).
 `tlvwrite` has its own generator too: `python3 corpus/scripts/generate_tlvwrite.py` (and `--check`).
+`playvariant` has its own generator too: `python3 corpus/scripts/generate_playvariant.py` (and `--check`).
 `tlvreplies` has its own generator too: `python3 corpus/scripts/generate_tlvreplies.py` (and `--check`).
 `tlvrandid` has its own generator too: `python3 corpus/scripts/generate_tlvrandid.py` (and `--check`).
 `statusbyte` has its own generator too: `python3 corpus/scripts/generate_statusbyte.py` (and `--check`).

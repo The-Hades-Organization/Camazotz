@@ -26,7 +26,7 @@ use crate::framing::{Delimiters, header_block_frame};
 use crate::identity::{Identity, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{
-    carries_second_level_block, classify_in, classify_reply, flagged_opcode, is_answered, signature_len,
+    carries_second_level_block, classify_in, classify_reply, flagged_opcode, header_shape, is_answered, signature_len,
 };
 use crate::proof::Proof;
 use crate::recording::{RecordedMessage, Recording};
@@ -1869,14 +1869,17 @@ fn variable_length_markers(samples: &[&[u8]]) -> Option<Delimiters> {
 
 /// Entre as candidatas, a do mesmo estado da conversa, e se essa escolha decidiu entre respostas diferentes.
 fn prefer_state<'a>(candidates: &[&'a Exchange], state: Option<&str>) -> (Option<&'a Exchange>, bool) {
-    let preferred = state.and_then(|state| {
-        candidates
-            .iter()
-            .copied()
-            .find(|exchange| exchange.state.as_deref() == Some(state))
-    });
+    let same_state: Vec<&Exchange> = candidates
+        .iter()
+        .copied()
+        .filter(|exchange| state.is_some() && exchange.state.as_deref() == state)
+        .collect();
+    let preferred = fullest(same_state).first().copied();
     let dependent = preferred.is_some_and(|chosen| candidates.iter().any(|other| other.response != chosen.response));
-    (preferred.or_else(|| candidates.first().copied()), dependent)
+    (
+        preferred.or_else(|| fullest(candidates.to_vec()).first().copied()),
+        dependent,
+    )
 }
 
 /// As candidatas do mesmo estado da conversa (todas, quando nenhuma é do estado) e se o estado separou respostas
@@ -1892,12 +1895,42 @@ fn state_pool<'a>(candidates: &[&'a Exchange], state: Option<&str>) -> (Vec<&'a 
         })
         .unwrap_or_default();
     if same_state.is_empty() {
-        return (candidates.to_vec(), false);
+        return (fullest(candidates.to_vec()), false);
     }
     let dependent = candidates
         .iter()
         .any(|other| same_state.iter().any(|chosen| other.response != chosen.response));
-    (same_state, dependent)
+    (fullest(same_state), dependent)
+}
+
+/// Desempate entre candidatas que o conteúdo e o estado não separaram: sai a resposta cujos cabeçalhos são parte
+/// estrita dos de outra do mesmo tipo e com a mesma linha inicial (mesmo status). O cliente que depende do cabeçalho a
+/// mais não pode recebê-lo só às vezes. A ordem gravada das que ficam se mantém.
+fn fullest(pool: Vec<&Exchange>) -> Vec<&Exchange> {
+    if pool.len() < 2 {
+        return pool;
+    }
+    let shapes: Vec<_> = pool.iter().map(|exchange| header_shape(&exchange.response)).collect();
+    // Poucas formas distintas, muitas trocas: cada candidata é comparada só com as formas.
+    let distinct: BTreeSet<_> = pool
+        .iter()
+        .zip(&shapes)
+        .filter_map(|(exchange, shape)| Some((exchange.response_type, shape.as_ref()?)))
+        .collect();
+    pool.into_iter()
+        .zip(&shapes)
+        .filter(|(exchange, shape)| {
+            !shape.as_ref().is_some_and(|shape| {
+                distinct.iter().any(|(response_type, other)| {
+                    *response_type == exchange.response_type
+                        && other.start_line == shape.start_line
+                        && other.names.len() > shape.names.len()
+                        && shape.names.is_subset(&other.names)
+                })
+            })
+        })
+        .map(|(exchange, _)| exchange)
+        .collect()
 }
 
 /// Campo que a resposta ecoa do pedido e que não se repete entre os pedidos gravados (o id de transação): ele
@@ -2211,5 +2244,56 @@ mod tests {
         let with_marker: &[u8] = &[0xf0, 0xf7, 0x01, 0xf7];
         let (rule, _) = derive_frame(&[], &[STATUS, with_marker]);
         assert!(matches!(rule, FrameRule::Unframed));
+    }
+
+    fn answered(state: &str, response: &str) -> Exchange {
+        Exchange {
+            state: Some(state.to_owned()),
+            request_type: 0,
+            request: Vec::new(),
+            response_type: 1,
+            response: response.as_bytes().to_vec(),
+            selector: None,
+            refusal: false,
+        }
+    }
+
+    fn kept(exchanges: &[Exchange]) -> Vec<&[u8]> {
+        let pool = fullest(exchanges.iter().collect());
+        pool.iter().map(|exchange| exchange.response.as_slice()).collect()
+    }
+
+    const BARE: &str = "V 200 OK\r\nSeq: 1\r\n\r\n";
+    const FULL: &str = "V 200 OK\r\nSeq: 2\r\nInfo: a\r\n\r\n";
+
+    #[test]
+    fn given_a_header_superset_with_the_same_status_when_picking_then_only_the_fuller_replies_stay() {
+        let other = "V 200 OK\r\nSeq: 3\r\nInfo: b\r\n\r\n";
+        let exchanges = [answered("s1", BARE), answered("s1", FULL), answered("s1", other)];
+        assert_eq!(kept(&exchanges), [FULL.as_bytes(), other.as_bytes()]);
+    }
+
+    #[test]
+    fn given_another_status_or_headers_neither_contains_when_picking_then_every_reply_stays() {
+        let refused = "V 401 No\r\nSeq: 1\r\nInfo: a\r\n\r\n";
+        let sibling = "V 200 OK\r\nSeq: 1\r\nOther: a\r\n\r\n";
+        for second in [refused, "binary"] {
+            assert_eq!(kept(&[answered("s1", BARE), answered("s1", second)]).len(), 2);
+        }
+        assert_eq!(kept(&[answered("s1", FULL), answered("s1", sibling)]).len(), 2);
+    }
+
+    #[test]
+    fn given_the_fuller_reply_only_in_another_state_when_picking_then_the_state_still_decides() {
+        let exchanges = [answered("s1", BARE), answered("s2", FULL)];
+        let candidates: Vec<&Exchange> = exchanges.iter().collect();
+        let (chosen, dependent) = prefer_state(&candidates, Some("s1"));
+        assert_eq!(
+            chosen.map(|exchange| exchange.response.as_slice()),
+            Some(BARE.as_bytes())
+        );
+        assert!(dependent);
+        assert_eq!(state_pool(&candidates, Some("s1")).0.len(), 1);
+        assert_eq!(state_pool(&candidates, None).0.len(), 1);
     }
 }
