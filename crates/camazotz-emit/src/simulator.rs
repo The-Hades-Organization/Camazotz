@@ -24,6 +24,8 @@ pub struct SimulatorOptions {
     pub camazotz: CamazotzSource,
     /// Gravação em JSON lines (`{"direction": ..., "hex": ..., "delay_ms": ...}`); vira `recording.jsonl`.
     pub recording: String,
+    /// Manifesto do alvo (TOML), quando há; vira `manifest.toml`, embutido no executável.
+    pub manifest: Option<String>,
 }
 
 /// Arquivo do crate gerado.
@@ -71,26 +73,38 @@ pub fn generate_simulator(spec_json: &str, options: &SimulatorOptions) -> Result
         contents,
         write_once,
     };
-    Ok(vec![
+    let (manifest_source, manifest_file) = match &options.manifest {
+        Some(manifest) => (
+            "Some(include_str!(\"../manifest.toml\"))",
+            Some(file("manifest.toml", manifest.clone(), false)),
+        ),
+        None => ("None", None),
+    };
+    let main = MAIN
+        .replace("{{NAME}}", &options.name)
+        .replace("{{MANIFEST}}", manifest_source);
+    let mut files = vec![
         file("Cargo.toml", cargo_toml(options), false),
         file("spec.json", spec_json.to_owned(), false),
         file("recording.jsonl", options.recording.clone(), false),
-        file("src/main.rs", MAIN.replace("{{NAME}}", &options.name), false),
+        file("src/main.rs", main, false),
         file("src/handlers.rs", handlers.render_handlers(), false),
         file("src/hooks.rs", handlers.render_hooks(), true),
         file("README.md", readme(options, &handlers), false),
-    ])
+    ];
+    files.extend(manifest_file);
+    Ok(files)
 }
 
 fn cargo_toml(options: &SimulatorOptions) -> String {
-    let dependency = |crate_name: &str| match &options.camazotz {
+    let dependency = |crate_name: &str, features: &str| match &options.camazotz {
         CamazotzSource::Path(root) => {
             format!(
-                "{crate_name} = {{ path = \"{}/crates/{crate_name}\" }}",
+                "{crate_name} = {{ path = \"{}/crates/{crate_name}\"{features} }}",
                 root.trim_end_matches('/')
             )
         }
-        CamazotzSource::Version(version) => format!("{crate_name} = \"{version}\""),
+        CamazotzSource::Version(version) => format!("{crate_name} = {{ version = \"{version}\"{features} }}"),
     };
     format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
@@ -98,8 +112,9 @@ fn cargo_toml(options: &SimulatorOptions) -> String {
          {sim}\n{spec}\nclap = {{ version = \"4\", features = [\"derive\"] }}\n\
          tokio = {{ version = \"1\", features = [\"rt-multi-thread\", \"net\", \"signal\", \"macros\", \"time\"] }}\n",
         name = options.name,
-        sim = dependency("camazotz-sim"),
-        spec = dependency("camazotz-spec"),
+        // `cli` traz as opções do `camazotz simulate`; `tls`, o `--tls-keylog`, ligado por padrão na linha de comando.
+        sim = dependency("camazotz-sim", ", features = [\"cli\", \"tls\"]"),
+        spec = dependency("camazotz-spec", ""),
     )
 }
 
@@ -198,6 +213,17 @@ impl Handlers {
         Self { handlers, spontaneous }
     }
 
+    /// Cada tipo de resposta com o pedido cujo `_respond` o recebe. `before_respond` só sabe o tipo da resposta, então
+    /// o tipo compartilhado por vários pedidos fica com o primeiro: um braço repetido no `match` seria inalcançável.
+    fn respond_dispatch(&self) -> Vec<(&str, &Handler)> {
+        let mut taken = BTreeSet::new();
+        self.handlers
+            .iter()
+            .flat_map(|handler| handler.response_ids.iter().map(move |id| (id.as_str(), handler)))
+            .filter(|(id, _)| taken.insert(*id))
+            .collect()
+    }
+
     fn render_handlers(&self) -> String {
         let mut out = String::from(
             "//! Gerado pelo Camazotz a partir da especificação: NÃO edite (é reescrito a cada `emit simulator`).\n\
@@ -210,15 +236,29 @@ impl Handlers {
              \x20   /// A sessão abriu.\n    fn session_opened(&self, opened: SessionOpened) {}\n\n\
              \x20   /// A sessão fechou.\n    fn session_closed(&self, closed: SessionClosed<'_>) {}\n",
         );
+        let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
             if !handler.response_ids.is_empty() {
                 let _ = write!(
                     out,
                     "\n    /// Antes da resposta ao pedido `{}`; `call.draft_field(nome)` lê o que o simulador montou.\n\
-                     \x20   /// Campos do pedido: {}.\n\
-                     \x20   fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {{}}\n",
+                     \x20   /// Campos do pedido: {}.\n",
                     handler.request_id,
                     list(&handler.docs),
+                );
+                for (response_id, owner) in &dispatched {
+                    if owner.request_id != handler.request_id && handler.response_ids.iter().any(|id| id == response_id)
+                    {
+                        let _ = writeln!(
+                            out,
+                            "    /// A resposta `{response_id}` é compartilhada e passa só por `{}_respond`, não por aqui.",
+                            owner.ident
+                        );
+                    }
+                }
+                let _ = writeln!(
+                    out,
+                    "    fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {{}}",
                     handler.ident
                 );
             }
@@ -258,8 +298,15 @@ impl Handlers {
         }
         out.push_str("            _ => WriteDecision::Accept,\n        }\n    }\n\n");
         out.push_str("    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {\n        match call.message_type {\n");
-        for handler in self.handlers.iter().filter(|handler| !handler.response_ids.is_empty()) {
-            let patterns: Vec<String> = handler.response_ids.iter().map(|id| format!("{id:?}")).collect();
+        for handler in &self.handlers {
+            let patterns: Vec<String> = dispatched
+                .iter()
+                .filter(|(_, owner)| owner.request_id == handler.request_id)
+                .map(|(id, _)| format!("{id:?}"))
+                .collect();
+            if patterns.is_empty() {
+                continue;
+            }
             let _ = writeln!(
                 out,
                 "            {} => self.0.{}_respond(call, edit),",
@@ -314,19 +361,39 @@ fn list(items: &[String]) -> String {
 fn readme(options: &SimulatorOptions, handlers: &Handlers) -> String {
     let mut out = format!(
         "# {name}\n\nDevice simulator generated by Camazotz (`emit simulator`).\n\n```sh\ncargo run --release -- --listen 127.0.0.1:0\n```\n\n\
-         The specification (`spec.json`) and the recording (`recording.jsonl`) are built in; `--recording FILE` swaps the \
-         recording. The options are those of `camazotz simulate`.\n\n\
+         The specification (`spec.json`) and the recording (`recording.jsonl`) are built in{manifest}. `--spec` \
+         and `--recording` replace them; `--manifest` and `--channel` apply only together with `--recording FILE`. Every \
+         other option is the one of `camazotz simulate` (`--help` lists them). The hooks are matched by the message type \
+         ids of the built-in specification: with another `--spec`, a hook whose id is gone is not called.\n\n\
          ## Own behavior\n\nEdit `src/hooks.rs`: `emit simulator` never overwrites it. `src/handlers.rs` is regenerated on \
          every run and has one method per message type:\n\n",
-        name = options.name
+        name = options.name,
+        manifest = if options.manifest.is_some() {
+            ", and so is the target manifest (`manifest.toml`)"
+        } else {
+            ""
+        }
     );
+    let dispatched = handlers.respond_dispatch();
     for handler in &handlers.handlers {
-        if !handler.response_ids.is_empty() {
+        if dispatched
+            .iter()
+            .any(|(_, owner)| owner.request_id == handler.request_id)
+        {
             let _ = writeln!(
                 out,
                 "- `{}_respond`: reply to request `{}`",
                 handler.ident, handler.request_id
             );
+        }
+        for (response_id, owner) in &dispatched {
+            if owner.request_id != handler.request_id && handler.response_ids.iter().any(|id| id == response_id) {
+                let _ = writeln!(
+                    out,
+                    "- reply `{response_id}` to request `{}` goes through `{}_respond`",
+                    handler.request_id, owner.ident
+                );
+            }
         }
         if handler.writes {
             let _ = writeln!(out, "- `{}_write`: write `{}`", handler.ident, handler.request_id);
@@ -350,6 +417,41 @@ mod tests {
     }
 
     #[test]
+    fn a_response_shared_by_two_requests_gets_a_single_match_arm() {
+        let handler = |ident: &str| Handler {
+            ident: ident.to_owned(),
+            request_id: ident.to_owned(),
+            response_ids: vec!["shared".to_owned()],
+            writes: false,
+            docs: Vec::new(),
+        };
+        let handlers = Handlers {
+            handlers: vec![handler("first"), handler("second")],
+            spontaneous: Vec::new(),
+        };
+        let code = handlers.render_handlers();
+        assert_eq!(code.matches("\"shared\" =>").count(), 1, "{code}");
+        assert!(
+            code.contains("\"shared\" => self.0.first_respond(call, edit),"),
+            "{code}"
+        );
+        assert!(code.contains("fn second_respond"), "{code}");
+        assert!(code.contains("passa só por `first_respond`"), "{code}");
+        let options = SimulatorOptions {
+            name: "device".to_owned(),
+            camazotz: CamazotzSource::Version("0.4".to_owned()),
+            recording: String::new(),
+            manifest: None,
+        };
+        let readme = readme(&options, &handlers);
+        assert!(!readme.contains("`second_respond`"), "{readme}");
+        assert!(
+            readme.contains("to request `second` goes through `first_respond`"),
+            "{readme}"
+        );
+    }
+
+    #[test]
     fn only_the_hooks_file_is_write_once_and_a_bad_name_is_refused() {
         let spec = camazotz_spec::Spec::new(camazotz_spec::Protocol {
             name: "target-01".to_owned(),
@@ -364,6 +466,7 @@ mod tests {
             name: "device".to_owned(),
             camazotz: CamazotzSource::Path("/src/camazotz/".to_owned()),
             recording: String::new(),
+            manifest: None,
         };
         let files = generate_simulator(&spec, &options).unwrap();
         let once: Vec<&str> = files.iter().filter(|f| f.write_once).map(|f| f.path.as_str()).collect();
@@ -373,6 +476,12 @@ mod tests {
             manifest.contains("path = \"/src/camazotz/crates/camazotz-sim\""),
             "{manifest}"
         );
+        options.manifest = Some("id = \"target-01\"\n".to_owned());
+        let with_manifest = generate_simulator(&spec, &options).unwrap();
+        let contents = |path: &str| &with_manifest.iter().find(|f| f.path == path).unwrap().contents;
+        assert_eq!(contents("manifest.toml"), "id = \"target-01\"\n");
+        assert!(contents("src/main.rs").contains("Some(include_str!(\"../manifest.toml\"))"));
+        assert!(files.iter().all(|f| f.path != "manifest.toml"));
         options.name = "9x".to_owned();
         assert!(matches!(
             generate_simulator(&spec, &options),

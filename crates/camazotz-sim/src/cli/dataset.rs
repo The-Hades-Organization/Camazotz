@@ -103,6 +103,8 @@ pub struct Dataset {
     pub timeline_times_ns: Vec<Option<u64>>,
     /// Sessão de cada mensagem de `timeline`, na mesma ordem dela.
     pub timeline_sessions: Vec<u64>,
+    /// O `delay_ms` de cada linha de uma gravação em JSON lines, que não tem instantes; vazio nas outras fontes.
+    line_delays: Vec<Duration>,
     /// Ações marcadas com `camazotz mark`; vazio fora de gravações do `relay`.
     pub labels: Labels,
     /// Presente quando a leitura passou por um passo de decifração que produziu texto claro.
@@ -390,6 +392,12 @@ impl Dataset {
         let timeline_sessions = (0..recording.messages().len())
             .map(|index| recording.session_of(index))
             .collect();
+        let mut line_delays: Vec<Duration> = (0..recording.messages().len())
+            .map(|index| recording.delay_before(index))
+            .collect();
+        if line_delays.iter().all(Duration::is_zero) {
+            line_delays.clear();
+        }
         Ok(Self {
             flows: Vec::new(),
             analyses: Vec::new(),
@@ -401,6 +409,7 @@ impl Dataset {
             flow_times_ns: Vec::new(),
             timeline_times_ns: Vec::new(),
             timeline_sessions,
+            line_delays,
             labels: Labels::default(),
             decryption: None,
         })
@@ -439,6 +448,7 @@ impl Dataset {
             flow_times_ns,
             timeline_times_ns,
             timeline_sessions,
+            line_delays: Vec::new(),
             labels: Labels::default(),
             decryption: None,
         })
@@ -523,7 +533,12 @@ impl Dataset {
                 .with_sessions(self.timeline_sessions.clone())
                 .map_err(|err| CliError::failure(err.to_string()))?;
         }
-        match self.recorded_delays() {
+        let delays = if self.line_delays.is_empty() {
+            self.recorded_delays()
+        } else {
+            Some(self.line_delays.clone())
+        };
+        match delays {
             Some(delays) => recording
                 .with_delays(delays)
                 .map_err(|err| CliError::failure(err.to_string())),

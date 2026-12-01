@@ -1,6 +1,6 @@
-# Kaitai, nom and fuzzing outputs
+# Emit outputs
 
-Three `emit` subcommands turn a specification into a description other tools read. Each writes only what the
+`emit simulator` writes a [simulator crate](#simulator-crate). Three other `emit` subcommands turn a specification into a description other tools read. Each writes only what the
 specification can express; the rest becomes comments or documentation, and stderr says how many parts that was.
 
 | Command | Flags | Output |
@@ -26,3 +26,48 @@ checksums, record counts (`{"kind": "count", ...}`) and the lengths of nested bl
 private characters U+E000 and U+E001 and a `tlv` rule replaces by the encoded length, inner blocks first.
 
 See [v0.3.0/emit.md](v0.3.0/emit.md) for the table of what each output expresses.
+
+## Simulator crate
+
+```sh
+camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim \
+    --name device-sim --camazotz-path /path/to/camazotz
+cd device-sim && cargo run --release -- --listen 127.0.0.1:0
+```
+
+| Flag | Meaning |
+|---|---|
+| `--spec FILE`, `--recording FILE` | What the executable has built in. The recording is stored as `recording.jsonl` |
+| `-o DIR`, `--name NAME` | Crate directory and crate name (default `device-simulator`) |
+| `--camazotz-path DIR` | Camazotz checkout the crate depends on; without it, the published version |
+| `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
+| `--manifest FILE`, `--channel NAME` | The same, from a target manifest. The whole file is stored as `manifest.toml` |
+
+`src/hooks.rs` is written only when it does not exist ([hooks.md](hooks.md)). Everything else is generated on every run.
+A `manifest.toml` left by an earlier run stays in the directory, unused, when you regenerate without `--manifest`.
+
+Each line of `recording.jsonl` is one message, `{"direction": "client_to_device", "hex": "0a0b"}`, with optional
+`delay_ms` (time since the previous message) and `session` (the connection; written when the recording has more than
+one). `--recording` reads `delay_ms` from such a file too.
+
+### Options of the generated executable
+
+The executable takes every option of `camazotz simulate` ([README](../README.md); `--help` lists them) and runs the same
+code. The difference is the sources: `--spec` and `--recording` are optional and replace what is built in, and
+`--manifest` applies only together with `--recording FILE`. The hooks are matched by the message type ids of the
+specification used to generate the crate: with another `--spec`, a hook whose id is gone is not called.
+
+| Run with | Capture options (`--filter`, `--role`, `--manifest`, `--channel`, `--tls-keylog`, `--decrypt-plugin`, `--decrypt-plugin-timeout-ms`) |
+|---|---|
+| The built-in recording | Usage error (exit `2`): there is no capture to read. The built-in manifest is not consulted |
+| `--recording FILE` | They apply to the file, as in `simulate` |
+
+With `--recording FILE` and a built-in manifest:
+
+- the manifest applies unless `--manifest` replaces it, so `--role` is a usage error;
+- a manifest with several channels needs `--channel NAME`;
+- relative paths in it (`tls_keylog`, `decrypt_plugin`) are resolved from the current directory, not from where the
+  manifest was when you generated the crate.
+
+The flags given to `emit simulator` to read the recording are not remembered: pass them again with `--recording FILE`,
+unless they are in the manifest. One executable serves one channel.

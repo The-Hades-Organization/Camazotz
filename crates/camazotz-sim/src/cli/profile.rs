@@ -158,9 +158,11 @@ impl TargetArgs {
         let given = [
             ("--filter", !self.filter.is_empty()),
             ("--manifest", self.manifest.is_some()),
+            ("--channel", self.channel.is_some()),
             ("--role", self.role.is_some()),
             ("--tls-keylog", self.tls_keylog.is_some()),
             ("--decrypt-plugin", self.decrypt_plugin.is_some()),
+            ("--decrypt-plugin-timeout-ms", self.decrypt_plugin_timeout_ms.is_some()),
         ];
         match given.iter().find(|(_, present)| *present) {
             Some((flag, _)) => Err(CliError::usage(format!(

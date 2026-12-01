@@ -3,228 +3,47 @@
 mod handlers;
 mod hooks;
 
-use std::error::Error;
-use std::fs::File;
-use std::io::{self, Write};
-use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 
-use camazotz_sim::{
-    DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Identity, Options, Plan, Recording, SessionLog,
-    Simulator, StatePolicy, TimingMode,
-};
-use camazotz_spec::{Spec, Transport};
+use camazotz_sim::cli::{SimulateOptions, Source, Sources, run};
 use clap::Parser;
-use tokio::net::{TcpListener, UdpSocket};
 
 const SPEC: &str = include_str!("../spec.json");
 const RECORDING: &str = include_str!("../recording.jsonl");
+const MANIFEST: Option<&str> = {{MANIFEST}};
 
 /// Simulated device `{{NAME}}`: the specification and the recording it was inferred from are built in.
 #[derive(Debug, Parser)]
+// `--channel` também escolhe o canal do manifesto embutido, então não exige `--manifest`.
+#[command(mut_arg("channel", |arg| arg.requires(clap::builder::Resettable::Reset)))]
 struct Args {
-    /// Act as the device and listen on this address.
-    #[arg(long, value_name = "ADDR", group = "mode")]
-    listen: Option<SocketAddr>,
-    /// Act as the device and dial this address.
-    #[arg(long, value_name = "ADDR", group = "mode")]
-    connect: Option<SocketAddr>,
-    /// Conversation to replay instead of the built-in `recording.jsonl` (JSON lines).
+    /// Specification (JSON) to use instead of the built-in one.
+    #[arg(long, value_name = "FILE")]
+    spec: Option<PathBuf>,
+    /// Conversation to replay instead of the built-in one: a capture, a relay recording, or JSON lines of already
+    /// separated messages.
     #[arg(long, value_name = "FILE")]
     recording: Option<PathBuf>,
-    /// Session log (JSON lines). Without it the log goes to stdout.
-    #[arg(long, value_name = "FILE")]
-    log: Option<PathBuf>,
-    /// `lenient` answers by replay and logs the deviation; `strict` does not answer a request the state machine does
-    /// not expect.
-    #[arg(long, value_name = "POLICY", default_value = "lenient")]
-    state_policy: StatePolicy,
-    /// `recorded`, `none` or `scaled:F`.
-    #[arg(long, value_name = "MODE", default_value = "recorded")]
-    timing: TimingMode,
-    /// Seed of the timing jitter; the same seed repeats the same run.
-    #[arg(long, value_name = "N")]
-    seed: Option<u64>,
-    /// Scripted device-initiated messages (TOML, or JSON when the file ends in `.json`).
-    #[arg(long, value_name = "FILE")]
-    events: Option<PathBuf>,
-    /// Directory that keeps the device's data between runs (one JSON file per device).
-    #[arg(long, value_name = "DIR")]
-    state_dir: Option<PathBuf>,
-    /// Serial the device reports instead of the recorded one.
-    #[arg(long, value_name = "SERIAL")]
-    serial: Option<String>,
-    /// MAC address the device reports instead of the recorded one.
-    #[arg(long, value_name = "MAC")]
-    mac: Option<String>,
-    /// Seed of the fictitious identity used for whatever the identity does not give.
-    #[arg(long, value_name = "N", default_value_t = 0)]
-    identity_seed: u64,
-    /// Serve the identifiers seen in the capture as they are.
-    #[arg(long)]
-    allow_captured_identity: bool,
-    /// Simulate N devices in this process (server role: one port per instance, from the listen port up).
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
-    instances: Option<u16>,
+    #[command(flatten)]
+    options: SimulateOptions,
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> ExitCode {
     let args = Args::parse();
-    if args.listen.is_none() && args.connect.is_none() {
-        return Err("pass --listen <ADDR> or --connect <ADDR>".into());
-    }
-    let spec = Spec::from_json(SPEC)?;
-    let transport = spec.protocol.transport;
-    let text = match &args.recording {
-        Some(path) => std::fs::read_to_string(path)?,
-        None => RECORDING.to_owned(),
+    let sources = Sources {
+        spec: args.spec.map_or(Source::Embedded(SPEC), Source::File),
+        recording: args.recording.map_or(Source::Embedded(RECORDING), Source::File),
+        manifest: MANIFEST,
     };
-    let recording = args.timing.shape(Recording::from_json_lines(&text)?)?;
-    let mut plan = Plan::build(spec, &recording)?.with_state_policy(args.state_policy);
-    let writer: Box<dyn Write + Send> = match &args.log {
-        Some(path) => Box::new(File::create(path)?),
-        None => Box::new(io::stdout()),
-    };
-    let log = SessionLog::with_system_clock(writer);
-    let options = Options {
-        timing: args.timing,
-        seed: args.seed,
-        ..Options::default()
-    };
-    let events = match &args.events {
-        Some(path) => Some(EventScript::load(path)?),
-        None => None,
-    };
-    let behavior: Arc<dyn camazotz_sim::Hooks> = Arc::new(handlers::Dispatch::new(hooks::Behavior::default()));
-    let given = args.serial.is_some() || args.mac.is_some();
-    let allow = args.allow_captured_identity;
-    if let Some(count) = args.instances.map(usize::from) {
-        if count > 1 && given {
-            return Err("--serial and --mac name one device; leave them out to derive one identity per instance".into());
+    let behavior = Arc::new(handlers::Dispatch::new(hooks::Behavior::default()));
+    match run(&sources, &args.options, Some(behavior)).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            err.exit_code()
         }
-        let identities = (0..count)
-            .map(|index| {
-                if given {
-                    Ok(Identity::explicit(args.serial.as_deref(), args.mac.as_deref(), args.identity_seed, index)?)
-                } else {
-                    Ok(Identity::derived(args.identity_seed, index))
-                }
-            })
-            .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-        let config = FleetConfig {
-            identities,
-            allow_captured_identity: allow,
-            options,
-            events,
-        };
-        let dir = args.state_dir.clone();
-        let fleet = Fleet::with_setup(&plan, &log, config, |info, plan| {
-            let store = match &dir {
-                Some(dir) => DeviceStore::in_dir(dir, &format!("instance-{}", info.number))?,
-                None => DeviceStore::in_memory(),
-            };
-            plan.with_store(Arc::new(store))
-        })?
-        .with_hooks(behavior);
-        return run_fleet(&args, transport, &fleet).await;
-    }
-    if let Some(dir) = &args.state_dir {
-        plan = plan.with_store(Arc::new(DeviceStore::in_dir(dir, DEFAULT_DEVICE)?))?;
-    }
-    if given || !allow {
-        let identity = Identity::explicit(args.serial.as_deref(), args.mac.as_deref(), args.identity_seed, 0)?;
-        plan = plan.with_identity(&identity, allow)?;
-    }
-    let mut simulator = Simulator::new(plan, log, options).with_hooks(behavior);
-    if let Some(script) = &events {
-        simulator = simulator.with_events(script)?;
-    }
-    eprintln!("seed: {}", simulator.seed());
-    run_single(&args, transport, simulator).await
-}
-
-async fn run_single(args: &Args, transport: Transport, simulator: Simulator) -> Result<(), Box<dyn Error>> {
-    match (args.listen, args.connect, transport) {
-        (Some(address), _, Transport::Tcp) => {
-            let listener = TcpListener::bind(address).await?;
-            eprintln!("simulator listening on {} (tcp); Ctrl-C to stop", listener.local_addr()?);
-            Ok(simulator.serve_tcp(listener, ctrl_c()).await?)
-        }
-        (Some(address), _, Transport::Udp) => {
-            let socket = UdpSocket::bind(address).await?;
-            eprintln!("simulator listening on {} (udp); Ctrl-C to stop", socket.local_addr()?);
-            Ok(simulator.serve_udp(socket, ctrl_c()).await?)
-        }
-        (None, Some(address), Transport::Tcp) => Ok(simulator.run_tcp_client(address, ctrl_c(), None).await?),
-        (None, Some(address), Transport::Udp) => Ok(simulator.dial_udp(connected_udp(address).await?).await?),
-        (None, None, _) => Err("pass --listen <ADDR> or --connect <ADDR>".into()),
-    }
-}
-
-async fn run_fleet(args: &Args, transport: Transport, fleet: &Fleet) -> Result<(), Box<dyn Error>> {
-    match (args.listen, args.connect, transport) {
-        (Some(base), _, Transport::Tcp) => {
-            let mut listeners = Vec::with_capacity(fleet.len());
-            for address in instance_addresses(base, fleet.len())? {
-                let listener = TcpListener::bind(address).await?;
-                eprintln!("simulator listening on {} (tcp); Ctrl-C to stop", listener.local_addr()?);
-                listeners.push(listener);
-            }
-            Ok(fleet.serve_tcp(listeners, ctrl_c()).await?)
-        }
-        (Some(base), _, Transport::Udp) => {
-            let mut sockets = Vec::with_capacity(fleet.len());
-            for address in instance_addresses(base, fleet.len())? {
-                let socket = UdpSocket::bind(address).await?;
-                eprintln!("simulator listening on {} (udp); Ctrl-C to stop", socket.local_addr()?);
-                sockets.push(socket);
-            }
-            Ok(fleet.serve_udp(sockets, ctrl_c()).await?)
-        }
-        (None, Some(address), Transport::Tcp) => Ok(fleet.run_tcp_client(address, ctrl_c()).await?),
-        (None, Some(address), Transport::Udp) => {
-            let mut sockets = Vec::with_capacity(fleet.len());
-            for _ in 0..fleet.len() {
-                sockets.push(connected_udp(address).await?);
-            }
-            Ok(fleet.dial_udp(sockets).await?)
-        }
-        (None, None, _) => Err("pass --listen <ADDR> or --connect <ADDR>".into()),
-    }
-}
-
-/// O endereço de cada instância: a porta base mais o índice (porta 0 fica 0, o sistema escolhe cada uma).
-fn instance_addresses(base: SocketAddr, count: usize) -> Result<Vec<SocketAddr>, Box<dyn Error>> {
-    (0..count)
-        .map(|index| {
-            let port = if base.port() == 0 {
-                Some(0)
-            } else {
-                u16::try_from(index).ok().and_then(|offset| base.port().checked_add(offset))
-            };
-            let mut address = base;
-            address.set_port(port.ok_or_else(|| format!("{count} instances do not fit in the ports from {base} up"))?);
-            Ok(address)
-        })
-        .collect()
-}
-
-/// Socket UDP aberto em qualquer porta local e conectado ao servidor.
-async fn connected_udp(address: SocketAddr) -> Result<UdpSocket, Box<dyn Error>> {
-    let any: SocketAddr = if address.is_ipv4() {
-        ([0, 0, 0, 0], 0).into()
-    } else {
-        ([0u16; 8], 0).into()
-    };
-    let socket = UdpSocket::bind(any).await?;
-    socket.connect(address).await?;
-    Ok(socket)
-}
-
-async fn ctrl_c() {
-    if let Err(err) = tokio::signal::ctrl_c().await {
-        eprintln!("cannot wait for Ctrl-C ({err}); stopping");
     }
 }

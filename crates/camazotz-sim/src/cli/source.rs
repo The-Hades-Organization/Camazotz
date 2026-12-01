@@ -45,7 +45,7 @@ impl Source {
         }
     }
 
-    /// O arquivo passa pelo mesmo leitor dos demais comandos; o embutido preserva `delay_ms` e `session`.
+    /// O arquivo passa pelo mesmo leitor dos demais comandos; os dois caminhos preservam `delay_ms` e `session`.
     pub(super) fn recording(&self, profile: &Profile) -> Result<Recording, CliError> {
         match self {
             Self::File(path) => Dataset::load(path, profile)?.recording(),
@@ -53,5 +53,40 @@ impl Source {
                 Recording::from_json_lines(text).map_err(|err| CliError::context("built-in recording", err))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use camazotz_capture::{DeviceRole, Filter};
+
+    use super::*;
+
+    #[test]
+    fn given_a_json_lines_file_with_delays_when_loading_then_each_delay_is_kept() {
+        let path = std::env::temp_dir().join(format!("camazotz-source-delays-{}.jsonl", std::process::id()));
+        // O primeiro atraso não é zero: a conta a partir de instantes o perderia.
+        let text = "{\"direction\":\"device_to_client\",\"hex\":\"01\",\"delay_ms\":40}\n\
+                    {\"direction\":\"client_to_device\",\"hex\":\"02\"}\n\
+                    {\"direction\":\"device_to_client\",\"hex\":\"03\",\"delay_ms\":250}\n";
+        std::fs::write(&path, text).expect("grava a conversa");
+        let profile = Profile {
+            name: None,
+            role: DeviceRole::Server,
+            transport: None,
+            port: None,
+            filter: Filter::new(),
+            udp_idle: Duration::from_secs(60),
+            decryption: None,
+        };
+
+        let recording = Source::File(path.clone()).recording(&profile);
+        std::fs::remove_file(&path).ok(); // sobra em temp não muda o resultado do teste
+
+        let recording = recording.expect("JSON lines válido");
+        let delays: Vec<u128> = (0..3).map(|index| recording.delay_before(index).as_millis()).collect();
+        assert_eq!(delays, [40, 0, 250]);
     }
 }
