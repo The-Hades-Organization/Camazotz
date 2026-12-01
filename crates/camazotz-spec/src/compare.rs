@@ -13,11 +13,12 @@ use serde_json::{Value, json};
 
 use crate::body::{JsonClass, JsonField, MessageBody};
 use crate::field::{Field, FieldRule, SemanticClass};
+use crate::framing::StreamFraming;
 use crate::message::{Direction, MessageRole, MessageType, Opcode};
 use crate::protocol::Transport;
 use crate::spec::Spec;
 use crate::states::StateMachine;
-use crate::structure::{LengthForm, NodeClass, Structure, StructureNode, StructureShape, TagForm};
+use crate::structure::{LengthForm, NodeClass, Structure, StructureNode, StructureShape, TagForm, normalized_path};
 
 /// Semelhança mínima (índice de Jaccard dos trios deslocamento, largura e classe) para dois tipos sem opcode nem
 /// chave textual serem o mesmo tipo.
@@ -77,6 +78,9 @@ pub enum ChangeKind {
     EnumValuesRemoved,
     TransitionAdded,
     TransitionRemoved,
+    FieldWidthSourceChanged,
+    SensitivePathChanged,
+    FramingChanged,
 }
 
 impl ChangeKind {
@@ -98,6 +102,9 @@ impl ChangeKind {
             Self::EnumValuesRemoved => "enum_values_removed",
             Self::TransitionAdded => "transition_added",
             Self::TransitionRemoved => "transition_removed",
+            Self::FieldWidthSourceChanged => "field_width_source_changed",
+            Self::SensitivePathChanged => "sensitive_path_changed",
+            Self::FramingChanged => "framing_changed",
         }
     }
 }
@@ -162,7 +169,7 @@ impl Serialize for TypeRef {
 pub struct Change {
     #[serde(rename = "change")]
     pub kind: ChangeKind,
-    /// O tipo a que a mudança pertence; ausente nas mudanças de transição.
+    /// O tipo a que a mudança pertence; ausente nas mudanças de transição e de enquadramento.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub type_ref: Option<TypeRef>,
     /// O que vale na versão antiga e importa para a mudança (nulo quando a coisa só existe na nova).
@@ -171,7 +178,8 @@ pub struct Change {
     pub new: Value,
     pub breaking: bool,
     pub uncertain: bool,
-    /// Onde, dentro do tipo: `field at 4`, `node /30/06`. Vazio nas mudanças de tipo e de transição.
+    /// Onde, dentro do tipo: `field at 4`, `node /30/06`. Vazio nas mudanças de tipo; nas sem tipo, a aresta ou o
+    /// sentido.
     #[serde(skip)]
     pub place: String,
     /// O que mudou, em uma frase curta: `width 2 -> 4`.
@@ -258,6 +266,7 @@ pub fn compare(old: &Spec, new: &Spec) -> Result<Comparison, CompareError> {
         };
         context.diff(&matching, &mut changes);
     }
+    changes.extend(framing_changes(old, new));
     changes.extend(transition_changes(old, new, &matching));
     Ok(finish(changes))
 }
@@ -273,11 +282,17 @@ fn finish(mut changes: Vec<Change>) -> Comparison {
         .filter(|change| change.breaking)
         .map(|change| change.type_ref.clone())
         .collect();
-    // Transições por último; entre os tipos, os blocos com quebra primeiro; dentro do bloco, a quebra primeiro.
+    // Os tipos, depois o enquadramento, depois as transições; entre os tipos, os blocos com quebra primeiro; dentro do
+    // bloco, a quebra primeiro.
+    let section = |change: &Change| match (&change.type_ref, change.kind) {
+        (Some(_), _) => 0,
+        (None, ChangeKind::FramingChanged) => 1,
+        (None, _) => 2,
+    };
     changes.sort_by(|a, b| {
         let key = |change: &Change| {
             (
-                change.type_ref.is_none(),
+                section(change),
                 !blocks_with_breaking.contains(&change.type_ref),
                 change.type_ref.clone(),
                 !change.breaking,
@@ -294,6 +309,8 @@ fn finish(mut changes: Vec<Change>) -> Comparison {
             ChangeKind::TypeRemoved => summary.types_removed += 1,
             ChangeKind::TransitionAdded => summary.transitions_added += 1,
             ChangeKind::TransitionRemoved => summary.transitions_removed += 1,
+            // Do protocolo, não de um tipo: não entra em `types_changed`.
+            ChangeKind::FramingChanged => {}
             _ => {
                 changed_types.insert(change.type_ref.clone());
             }
@@ -515,6 +532,7 @@ impl TypeContext<'_> {
             changes.push(change.in_type(self.type_ref));
         });
         for (old_index, new_index) in pairs {
+            self.sensitive(old_index, new_index, changes);
             self.nested(old_index, new_index, changes);
         }
     }
@@ -540,6 +558,36 @@ impl TypeContext<'_> {
             place: String::new(),
             what: format!("answers {} -> {}", join_keys(&old_keys), join_keys(&new_keys)),
             order: (0, String::new()),
+        });
+    }
+
+    /// As marcas de um campo que casou passaram a apontar para outro lugar: quem mascara pela versão antiga deixa o
+    /// valor passar. Marca que aparece ou some por inteiro não é relatada.
+    fn sensitive(&self, old_index: usize, new_index: usize, changes: &mut Vec<Change>) {
+        let old_field = &self.old_type.fields[old_index];
+        let new_field = &self.new_type.fields[new_index];
+        let old_paths = marked_paths(self.old_spec, &self.old_type.id, &old_field.name);
+        let new_paths = marked_paths(self.new_spec, &self.new_type.id, &new_field.name);
+        if old_paths.is_empty() || new_paths.is_empty() || old_paths == new_paths {
+            return;
+        }
+        let list = |paths: &BTreeSet<Option<String>>| {
+            let names: Vec<&str> = paths
+                .iter()
+                .map(|path| path.as_deref().unwrap_or("whole field"))
+                .collect();
+            names.join(", ")
+        };
+        changes.push(Change {
+            kind: ChangeKind::SensitivePathChanged,
+            type_ref: Some(self.type_ref.clone()),
+            old: json!({ "offset": old_field.offset, "paths": old_paths }),
+            new: json!({ "offset": new_field.offset, "paths": new_paths }),
+            breaking: true,
+            uncertain: is_low_confidence(old_field) || is_low_confidence(new_field),
+            place: format!("field at {}", old_field.offset),
+            what: format!("sensitive path {} -> {}", list(&old_paths), list(&new_paths)),
+            order: (old_field.offset, ChangeKind::SensitivePathChanged.as_str().to_string()),
         });
     }
 
@@ -604,6 +652,15 @@ impl TypeContext<'_> {
             }
         }
     }
+}
+
+/// Os caminhos marcados como sensíveis num campo; `None` é a marca do campo todo.
+fn marked_paths(spec: &Spec, id: &str, field: &str) -> BTreeSet<Option<String>> {
+    spec.sensitive
+        .iter()
+        .filter(|mark| mark.message == id && mark.field == field)
+        .map(|mark| mark.path.as_deref().map(normalized_path))
+        .collect()
 }
 
 fn join_keys(keys: &BTreeSet<TypeRef>) -> String {
@@ -699,9 +756,31 @@ fn diff_fields(old: &[Field], new: &[Field], scope: &Scope, mut emit: impl FnMut
         }
     }
     for (old_index, new_index) in &pairs {
-        diff_field_pair(&old[*old_index], &new[*new_index], scope, &mut emit);
+        let source = width_source_change(old, new, (*old_index, *new_index), &pairs);
+        diff_field_pair(&old[*old_index], &new[*new_index], source, scope, &mut emit);
     }
     pairs
+}
+
+/// Deslocamentos, antes e depois, dos campos que dão a largura (`None`: largura que não vem de campo).
+type WidthSources = (Option<usize>, Option<usize>);
+
+/// `None` quando a largura continua vindo do mesmo lugar. A origem é comparada pelo campo casado, porque o índice dela
+/// muda quando um campo entra ou sai antes.
+fn width_source_change(
+    old: &[Field],
+    new: &[Field],
+    pair: (usize, usize),
+    pairs: &[(usize, usize)],
+) -> Option<WidthSources> {
+    let (old_source, new_source) = (old[pair.0].width_from, new[pair.1].width_from);
+    let same = match (old_source, new_source) {
+        (None, None) => true,
+        (Some(a), Some(b)) => pairs.contains(&(a, b)),
+        (Some(_), None) | (None, Some(_)) => false,
+    };
+    let offset = |fields: &[Field], source: Option<usize>| source.and_then(|i| fields.get(i)).map(|f| f.offset);
+    (!same).then(|| (offset(old, old_source), offset(new, new_source)))
 }
 
 fn field_json(scope: &Scope, field: &Field) -> Value {
@@ -737,7 +816,13 @@ fn is_low_confidence(field: &Field) -> bool {
     field.confidence.get() < UNCERTAIN_CONFIDENCE_BELOW
 }
 
-fn diff_field_pair(old: &Field, new: &Field, scope: &Scope, emit: &mut impl FnMut(Change)) {
+fn diff_field_pair(
+    old: &Field,
+    new: &Field,
+    width_sources: Option<WidthSources>,
+    scope: &Scope,
+    emit: &mut impl FnMut(Change),
+) {
     let uncertain = is_low_confidence(old) || is_low_confidence(new);
     let make =
         |kind: ChangeKind, breaking: bool, uncertain: bool, what: String, old_json: Value, new_json: Value| Change {
@@ -779,6 +864,17 @@ fn diff_field_pair(old: &Field, new: &Field, scope: &Scope, emit: &mut impl FnMu
             format!("endianness {:?} -> {:?}", old.endianness, new.endianness).to_lowercase(),
             json!({ "offset": old.offset, "endianness": old.endianness }),
             json!({ "offset": new.offset, "endianness": new.endianness }),
+        ));
+    }
+    if let Some((old_source, new_source)) = width_sources {
+        let name = |source: Option<usize>| source.map_or_else(|| "none".to_string(), |at| format!("field at {at}"));
+        emit(make(
+            ChangeKind::FieldWidthSourceChanged,
+            true,
+            uncertain,
+            format!("width source {} -> {}", name(old_source), name(new_source)),
+            json!({ "offset": old.offset, "width_source_offset": old_source }),
+            json!({ "offset": new.offset, "width_source_offset": new_source }),
         ));
     }
     let (old_class, new_class) = (class_name(&old.semantics), class_name(&new.semantics));
@@ -1207,6 +1303,68 @@ fn diff_body(
         what: "JSON body schema changed".to_string(),
         order: (old_field.offset, "body".to_string()),
     });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Enquadramento
+
+/// Uma mudança por sentido cujo enquadramento deixou de separar as mensagens do mesmo jeito: um cliente da versão
+/// antiga passa a cortar o fluxo no lugar errado.
+fn framing_changes(old: &Spec, new: &Spec) -> Vec<Change> {
+    let directions = |spec: &Spec| {
+        let framing = spec.framing.clone().unwrap_or_default();
+        [("to_device", framing.to_device), ("from_device", framing.from_device)]
+    };
+    directions(old)
+        .into_iter()
+        .zip(directions(new))
+        .enumerate()
+        .filter(|(_, ((_, a), (_, b)))| comparable_framing(a.as_ref()) != comparable_framing(b.as_ref()))
+        .map(|(position, ((direction, a), (_, b)))| {
+            let (old_name, new_name) = (framing_name(a.as_ref()), framing_name(b.as_ref()));
+            Change {
+                kind: ChangeKind::FramingChanged,
+                type_ref: None,
+                old: json!({ "direction": direction, "framing": a }),
+                new: json!({ "direction": direction, "framing": b }),
+                breaking: true,
+                uncertain: false,
+                place: direction.to_string(),
+                what: if old_name == new_name {
+                    format!("{old_name} parameters changed")
+                } else {
+                    format!("{old_name} -> {new_name}")
+                },
+                order: (position, String::new()),
+            }
+        })
+        .collect()
+}
+
+/// O nome do cabeçalho de tamanho vale sem diferenciar maiúsculas.
+fn comparable_framing(framing: Option<&StreamFraming>) -> Option<StreamFraming> {
+    let mut framing = framing.cloned();
+    match &mut framing {
+        Some(
+            StreamFraming::HeaderBlock { length_header, .. }
+            | StreamFraming::InterleavedHeaderBlock { length_header, .. },
+        ) => {
+            if let Some(name) = length_header {
+                name.make_ascii_lowercase();
+            }
+        }
+        Some(StreamFraming::StatusByte(_)) | None => {}
+    }
+    framing
+}
+
+fn framing_name(framing: Option<&StreamFraming>) -> &'static str {
+    match framing {
+        Some(StreamFraming::HeaderBlock { .. }) => "header_block",
+        Some(StreamFraming::InterleavedHeaderBlock { .. }) => "interleaved_header_block",
+        Some(StreamFraming::StatusByte(_)) => "status_byte",
+        None => "none",
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

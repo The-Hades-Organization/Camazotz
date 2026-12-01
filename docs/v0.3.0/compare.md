@@ -74,14 +74,21 @@ Types with an opcode or a text key match when the key is equal. Types with neith
 | `enum_values_removed` | yes | Values in `old` only |
 | `transition_added` | no | Edge in `new` only |
 | `transition_removed` | yes | Edge in `old` only |
+| `field_width_source_changed` | yes: a client reads the length from the wrong place | `width_from` appears, disappears or names a field that does not match the old source. The index alone changing (a field added before it) is no change |
+| `sensitive_path_changed` | yes: a mask built for the old version lets the value through | A field marked sensitive in both versions has another set of marked `path`s (no `path` is the whole field) |
+| `framing_changed` | yes: a client cuts the stream in the wrong place | The `framing` of a direction (`to_device`, `from_device`) appears, disappears or changes kind or parameter. `length_header` is compared ignoring case |
 
 A change touching a field whose confidence is below 0.5 in either version, or an enumeration change on values seen in fewer than 3 messages, is marked **uncertain**: it is reported, flagged, and not counted as breaking. Two captures of one version always differ in what they happened to record; this flag keeps that from looking like a protocol change.
+
+A sensitive mark that appears or disappears from a field altogether is not reported, nor is a change of its `kind`.
+`framing` has no confidence, so its change is never uncertain.
 
 Nested structures ([nested.md](nested.md)) are compared node by node by `path` with the same field changes. Selectors, timing, data links and segmentation notes are not compared.
 
 ## Output
 
-Text, one block per type key; blocks with a breaking change come first, then the others, each in type order:
+Text, one block per type key; blocks with a breaking change come first, then the others, each in type order. A `framing`
+block and a `transitions` block follow:
 
 ```
 compare: 2 type(s) changed, 1 added, 1 removed; 3 breaking, 1 uncertain
@@ -94,6 +101,8 @@ client_to_device request op=0x05  added
 device_to_client response op=0x83
   field at 3: enumeration values added 0x07, 0x08
   field at 9: enumeration values removed 0x01  [uncertain]
+framing
+  to_device: header_block -> status_byte  [breaking]
 transitions
   client_to_device request op=0x01 -> client_to_device request op=0x05  added
 ```
@@ -113,7 +122,9 @@ JSON (`--json`):
 }
 ```
 
-- `changes` is ordered as the text output. `old`/`new` hold the fields relevant to the change (for a type change, the type key, direction and role; for a transition, `previous` and `next`).
+- `changes` is ordered as the text output. `old`/`new` hold the fields relevant to the change (for a type change, the type key, direction and role; for a transition, `previous` and `next`; for `framing_changed`, `direction` and `framing`, which is `null` when absent;
+  for `field_width_source_changed`, `offset` and `width_source_offset`; for `sensitive_path_changed`, `offset` and
+  `paths`, where `null` stands for the whole field). `framing_changed` has no `type`.
 - `format` and `version` let a reader refuse a future incompatible layout; new keys are added without bumping `version`.
 - The comparison is symmetric up to naming: swapping `--old` and `--new` turns `added` into `removed` and leaves the rest (a test asserts it).
 

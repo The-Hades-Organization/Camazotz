@@ -1,5 +1,6 @@
 use super::*;
 use crate::field::{Confidence, Endianness, SemanticClass};
+use crate::framing::StreamFramings;
 use crate::message::{Direction, MessageRole, MessageType, Opcode};
 use crate::protocol::{DeviceRole, Protocol, Transport};
 use crate::states::{State, StateMachine, Transition};
@@ -514,4 +515,104 @@ fn given_a_changed_second_level_value_when_compared_then_the_request_type_is_bre
     let old = tlv_keyed("a", "/30/a0", Some("01"));
     let new = tlv_keyed("a", "/30/a0", Some("02"));
     assert!(compare(&old, &new).unwrap().summary.breaking > 0);
+}
+
+/// Um campo de tamanho em `source` e um texto de largura tirada dele, depois de dois campos de tamanho possíveis.
+fn width_from_request(source: usize) -> Vec<MessageType> {
+    let mut text = unknown(4, 3);
+    text.width_from = Some(source);
+    one_request(vec![unknown(0, 2), unknown(2, 2), text])
+}
+
+#[test]
+fn given_a_width_taken_from_another_field_when_compared_then_the_width_source_changed() {
+    let changes = changes_of(width_from_request(0), width_from_request(1));
+    assert_eq!(kinds(&changes), [ChangeKind::FieldWidthSourceChanged]);
+    assert!(changes[0].breaking);
+    assert_eq!(changes[0].old, json!({ "offset": 4, "width_source_offset": 0 }));
+    assert_eq!(changes[0].new, json!({ "offset": 4, "width_source_offset": 2 }));
+    assert_eq!(changes[0].what, "width source field at 0 -> field at 2");
+}
+
+#[test]
+fn given_the_same_width_source_at_another_index_when_compared_then_no_width_source_change() {
+    let old = width_from_request(0);
+    let mut new = width_from_request(0);
+    // Um campo a mais antes da origem desloca o índice dela, não o campo.
+    new[0].fields.insert(0, unknown(10, 1));
+    new[0].fields[3].width_from = Some(1);
+    assert_eq!(kinds(&changes_of(old, new)), [ChangeKind::FieldAdded]);
+    assert!(changes_of(width_from_request(0), width_from_request(0)).is_empty());
+}
+
+fn marked(paths: &[Option<&str>]) -> Spec {
+    let mut spec = spec_of(one_request(vec![unknown(0, 8)]));
+    let field = spec.messages[0].fields[0].name.clone();
+    for path in paths {
+        spec.sensitive.push(crate::sensitive::SensitiveMark {
+            message: "a".to_string(),
+            field: field.clone(),
+            kind: crate::sensitive::SensitiveKind::Credential,
+            path: path.map(str::to_string),
+        });
+    }
+    spec
+}
+
+#[test]
+fn given_a_sensitive_mark_on_another_path_when_compared_then_the_sensitive_path_changed() {
+    let comparison = compare(&marked(&[Some("/30/a0")]), &marked(&[Some("/30/a1")])).unwrap();
+    assert_eq!(kinds(&comparison.changes), [ChangeKind::SensitivePathChanged]);
+    assert!(comparison.changes[0].breaking);
+    assert_eq!(comparison.changes[0].old, json!({ "offset": 0, "paths": ["/30/a0"] }));
+    assert_eq!(comparison.changes[0].new, json!({ "offset": 0, "paths": ["/30/a1"] }));
+    let widened = compare(&marked(&[Some("/30/a0")]), &marked(&[None])).unwrap();
+    assert_eq!(widened.changes[0].what, "sensitive path /30/a0 -> whole field");
+}
+
+#[test]
+fn given_the_same_sensitive_paths_in_another_order_when_compared_then_nothing_changes() {
+    let old = marked(&[Some("/30/a0"), Some("/30/a1[]")]);
+    let new = marked(&[Some("/30/a1"), Some("/30/a0")]);
+    assert!(compare(&old, &new).unwrap().changes.is_empty());
+}
+
+fn framed(to_device: Option<StreamFraming>) -> Spec {
+    let mut spec = spec_of(one_request(vec![unknown(0, 4)]));
+    spec.framing = Some(StreamFramings {
+        to_device,
+        from_device: None,
+    });
+    spec
+}
+
+fn header_block(name: &str) -> Option<StreamFraming> {
+    // Pela forma do arquivo, para o teste não depender dos outros parâmetros da variante.
+    Some(serde_json::from_value(json!({ "kind": "header_block", "length_header": name })).unwrap())
+}
+
+#[test]
+fn given_another_stream_framing_when_compared_then_framing_changed_and_no_type_counted() {
+    let status = Some(StreamFraming::StatusByte(Default::default()));
+    let comparison = compare(&framed(header_block("Content-Length")), &framed(status)).unwrap();
+    assert_eq!(kinds(&comparison.changes), [ChangeKind::FramingChanged]);
+    assert!(comparison.changes[0].breaking);
+    assert_eq!(comparison.changes[0].what, "header_block -> status_byte");
+    assert_eq!(comparison.summary.types_changed, 0);
+    assert_eq!(comparison.summary.breaking, 1);
+    let removed = compare(&framed(header_block("Content-Length")), &framed(None)).unwrap();
+    assert_eq!(
+        removed.changes[0].new,
+        json!({ "direction": "to_device", "framing": null })
+    );
+}
+
+#[test]
+fn given_the_same_framing_when_compared_then_nothing_changes() {
+    let old = framed(header_block("Content-Length"));
+    let new = framed(header_block("content-length"));
+    assert!(compare(&old, &new).unwrap().changes.is_empty());
+    // Objeto vazio e ausência dizem o mesmo.
+    let none = spec_of(one_request(vec![unknown(0, 4)]));
+    assert!(compare(&framed(None), &none).unwrap().changes.is_empty());
 }
