@@ -568,9 +568,8 @@ mod tests {
         assert!(code.contains("_ => self.0.first_respond(call, edit),"), "{code}");
     }
 
-    #[test]
-    fn only_the_hooks_file_is_write_once_and_a_bad_name_is_refused() {
-        let spec = camazotz_spec::Spec::new(camazotz_spec::Protocol {
+    fn empty_spec() -> String {
+        Spec::new(camazotz_spec::Protocol {
             name: "target-01".to_owned(),
             transport: camazotz_spec::Transport::Tcp,
             device_role: camazotz_spec::DeviceRole::Server,
@@ -578,7 +577,56 @@ mod tests {
             decryption: None,
         })
         .to_json()
-        .unwrap();
+        .unwrap()
+    }
+
+    fn channels_options(names: &[&str]) -> ChannelsSimulatorOptions {
+        ChannelsSimulatorOptions {
+            name: "device".to_owned(),
+            camazotz: CamazotzSource::Version("0.0.0".to_owned()),
+            manifest: "id = \"target-01\"\n".to_owned(),
+            channels: names
+                .iter()
+                .map(|&name| SimulatorChannel {
+                    name: name.to_owned(),
+                    spec: empty_spec(),
+                    recording: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn given_two_channels_when_generating_then_each_gets_its_sources_and_its_own_hooks() {
+        let files = generate_channels_simulator(&channels_options(&["bus", "mod"])).unwrap();
+        let once: Vec<&str> = files.iter().filter(|f| f.write_once).map(|f| f.path.as_str()).collect();
+        // `mod` é palavra reservada: o módulo ganha sufixo, os arquivos do canal mantêm o nome.
+        assert_eq!(once, ["src/hooks/bus.rs", "src/hooks/mod_channel.rs"]);
+        let contents = |path: &str| &files.iter().find(|f| f.path == path).unwrap().contents;
+        for path in ["channels/mod/spec.json", "channels/mod/recording.jsonl", "src/handlers/mod_channel.rs"] {
+            contents(path);
+        }
+        assert!(contents("src/hooks/bus.rs").contains("use crate::handlers::bus::Handlers;"));
+        let main = contents("src/main.rs");
+        assert!(main.contains("pub mod mod_channel;"), "{main}");
+        assert!(main.contains("include_str!(\"../channels/mod/spec.json\")"), "{main}");
+    }
+
+    #[test]
+    fn given_an_unusable_channel_name_when_generating_then_it_is_refused() {
+        assert!(matches!(
+            generate_channels_simulator(&channels_options(&["../x"])),
+            Err(SimulatorError::ChannelName(_))
+        ));
+        assert!(matches!(
+            generate_channels_simulator(&channels_options(&["a-b", "a_b"])),
+            Err(SimulatorError::ChannelModule(..))
+        ));
+    }
+
+    #[test]
+    fn only_the_hooks_file_is_write_once_and_a_bad_name_is_refused() {
+        let spec = empty_spec();
         let mut options = SimulatorOptions {
             name: "device".to_owned(),
             camazotz: CamazotzSource::Path("/src/camazotz/".to_owned()),
