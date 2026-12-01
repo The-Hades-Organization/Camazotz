@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use camazotz_spec::{BodyKey, DeviceRole, Direction, MessageRole, MessageType, Protocol, Spec, Transport, TypeKey};
 use serde_json::Value;
 
 /// Porta do dispositivo no corpus `twover`.
@@ -394,4 +395,68 @@ fn given_specs_equal_but_for_a_second_level_key_when_comparing_then_breaking_fai
     assert_eq!(same, 0);
     let (code, document) = compare_json(&old, &new, &["--fail-on-change", "breaking"]);
     assert_ne!(code, 0, "{document}");
+}
+
+/// Especificação com um pedido por operação no mesmo caminho, separado pelo elemento do corpo.
+fn operations_spec(dir: &Path, name: &str, elements: &[&str]) -> PathBuf {
+    let mut spec = Spec::new(Protocol {
+        name: "demo".to_owned(),
+        transport: Transport::Tcp,
+        device_role: DeviceRole::Server,
+        port: None,
+        decryption: None,
+    });
+    for element in elements {
+        let id = format!("to_device.key_/svc#{element}");
+        spec.messages.push(MessageType {
+            id: id.clone(),
+            opcode: None,
+            type_key: Some(TypeKey {
+                index: 1,
+                separator: b' ',
+                value: "/svc".to_owned(),
+            }),
+            direction: Direction::ClientToDevice,
+            role: MessageRole::Request,
+            responds_to: None,
+            responds_to_also: Vec::new(),
+            answered_opcodes: Vec::new(),
+            fidelity: None,
+            initiative: None,
+            segmentation: None,
+            fields: Vec::new(),
+        });
+        spec.body_keys.push(BodyKey {
+            message: id,
+            element: (*element).to_owned(),
+        });
+    }
+    let path = dir.join(format!("{name}.json"));
+    std::fs::write(&path, spec.to_json().expect("serialize the specification")).expect("write the specification");
+    path
+}
+
+#[test]
+fn given_an_operation_removed_from_a_shared_path_when_failing_on_breaking_then_it_fails() {
+    let dir = workdir("body-element");
+    let old = operations_spec(&dir, "old", &["A", "B", "C"]);
+    let new = operations_spec(&dir, "new", &["A", "B", "D"]);
+    let (code, document) = compare_json(&old, &new, &["--fail-on-change", "breaking"]);
+    assert_ne!(code, 0);
+    let listed: Vec<(&str, &str)> = changes(&document)
+        .iter()
+        .map(|change| {
+            (
+                change["change"].as_str().expect("change kind"),
+                change["type"].as_str().expect("type"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("type_removed", "client_to_device request key=/svc+body=C"),
+            ("type_added", "client_to_device request key=/svc+body=D"),
+        ]
+    );
 }
