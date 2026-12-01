@@ -41,6 +41,7 @@ fn given_headers_and_sized_bodies_when_detecting_then_the_length_header_comes_fr
         decision.framing,
         Framing::HeaderBlock(HeaderBlock {
             length_header: Some(LENGTH_HEADER.to_vec()),
+            transfer_header: None,
             interleaved: None,
         }),
         "{decision:?}"
@@ -80,6 +81,7 @@ fn given_headers_without_any_sized_body_when_detecting_then_no_length_header_is_
     let decision = detect_stream_framing(&[&data]);
     let bodiless = HeaderBlock {
         length_header: None,
+        transfer_header: None,
         interleaved: None,
     };
     assert_eq!(decision.framing, Framing::HeaderBlock(bodiless), "{decision:?}");

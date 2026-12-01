@@ -1,7 +1,7 @@
 //! Enquadramento por marcadores de início e de fim, para protocolos em que o tamanho não dá a posição do fim (campo
 //! de tamanho em posição que muda com a largura do cabeçalho) ou nem existe.
 
-use camazotz_spec::{FIRST_STATUS_BYTE, StatusFraming};
+use camazotz_spec::{ChunkedBody, FIRST_STATUS_BYTE, StatusFraming, chunked_body, is_chunked_value};
 
 use crate::plan::Frame;
 
@@ -78,9 +78,10 @@ const MAX_MESSAGE_BYTES: usize = 1 << 20;
 const MAX_LENGTH_DIGITS: usize = 9;
 
 /// Fim da mensagem no início de `buffer` para texto com bloco de cabeçalhos: linha inicial, cabeçalhos terminados por
-/// CRLF, linha vazia e corpo com o tamanho decimal do cabeçalho `length_header` (sem diferenciar maiúsculas). Sem esse
-/// cabeçalho na mensagem o corpo é vazio; sem nome de cabeçalho de tamanho a mensagem termina na linha vazia.
-pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> Frame {
+/// CRLF, linha vazia e corpo. O corpo vem em pedaços se o cabeçalho `transfer_header` termina em `chunked`; senão tem o
+/// tamanho decimal do cabeçalho `length_header`; sem nenhum dos dois na mensagem é vazio. Os nomes são comparados sem
+/// diferenciar maiúsculas.
+pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>, transfer_header: Option<&str>) -> Frame {
     // Byte alto não abre linha inicial: sem isso um fluxo binário esperaria por uma linha vazia que não vem.
     if buffer.first().is_some_and(|byte| *byte >= FIRST_STATUS_BYTE) {
         return Frame::Unrecognized;
@@ -94,14 +95,24 @@ pub(crate) fn header_block_frame(buffer: &[u8], length_header: Option<&str>) -> 
         };
     };
     let head = &buffer[..end];
-    let body = match length_header {
+    let declared = match length_header {
         Some(name) => match declared_length(head, name) {
             Ok(length) => length.unwrap_or(0),
             Err(()) => return Frame::Unrecognized,
         },
         None => 0,
     };
-    let total = end + HEAD_END.len() + body;
+    let head_bytes = end + HEAD_END.len();
+    let body = if transfer_header.is_some_and(|name| header_values(head, name).any(is_chunked_value)) {
+        match chunked_body(&buffer[head_bytes..], MAX_MESSAGE_BYTES - head_bytes) {
+            ChunkedBody::Incomplete => return Frame::Incomplete,
+            ChunkedBody::Invalid => return Frame::Unrecognized,
+            ChunkedBody::Complete(length) => length,
+        }
+    } else {
+        declared
+    };
+    let total = head_bytes + body;
     if total > MAX_MESSAGE_BYTES {
         return Frame::Unrecognized;
     }
@@ -143,19 +154,22 @@ pub(crate) fn status_byte_frame(buffer: &[u8], framing: &StatusFraming) -> Frame
     }
 }
 
+/// Os valores de cada linha do cabeçalho `name` no bloco, sem espaços nas pontas.
+fn header_values<'a>(head: &'a [u8], name: &'a str) -> impl Iterator<Item = &'a [u8]> {
+    head.split(|byte| *byte == b'\n').skip(1).filter_map(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let colon = line.iter().position(|byte| *byte == b':')?;
+        line[..colon]
+            .eq_ignore_ascii_case(name.as_bytes())
+            .then(|| line[colon + 1..].trim_ascii())
+    })
+}
+
 /// O valor decimal do cabeçalho `name` no bloco (a última ocorrência, como na inferência); `Ok(None)` se ele não
 /// aparece, `Err` se o valor não é só dígitos decimais.
 fn declared_length(head: &[u8], name: &str) -> Result<Option<usize>, ()> {
     let mut declared = None;
-    for line in head.split(|byte| *byte == b'\n').skip(1) {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let Some(colon) = line.iter().position(|byte| *byte == b':') else {
-            continue;
-        };
-        if !line[..colon].eq_ignore_ascii_case(name.as_bytes()) {
-            continue;
-        }
-        let value = line[colon + 1..].trim_ascii();
+    for value in header_values(head, name) {
         if value.is_empty() || value.len() > MAX_LENGTH_DIGITS || !value.iter().all(u8::is_ascii_digit) {
             return Err(());
         }
@@ -269,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_status_byte_is_not_the_start_of_a_header_block() {
-        assert_eq!(header_block_frame(&[0x90, 1, 2], None), Frame::Unrecognized);
+        assert_eq!(header_block_frame(&[0x90, 1, 2], None, None), Frame::Unrecognized);
     }
 
     const HEADERS: &[u8] = b"READ /a HTX/1.0\r\nSeq: 1\r\nBody-Length: 4\r\n\r\nabcd";
@@ -278,7 +292,7 @@ mod tests {
     fn a_header_block_frames_the_declared_body() {
         let both = [HEADERS, HEADERS].concat();
         assert_eq!(
-            header_block_frame(&both, Some("body-length")),
+            header_block_frame(&both, Some("body-length"), None),
             Frame::Complete(HEADERS.len())
         );
     }
@@ -286,11 +300,11 @@ mod tests {
     #[test]
     fn a_short_body_is_incomplete() {
         assert_eq!(
-            header_block_frame(&HEADERS[..HEADERS.len() - 1], Some("Body-Length")),
+            header_block_frame(&HEADERS[..HEADERS.len() - 1], Some("Body-Length"), None),
             Frame::Incomplete
         );
         assert_eq!(
-            header_block_frame(b"READ /a HTX/1.0\r\nSeq: 1\r\n", Some("Body-Length")),
+            header_block_frame(b"READ /a HTX/1.0\r\nSeq: 1\r\n", Some("Body-Length"), None),
             Frame::Incomplete
         );
     }
@@ -299,22 +313,28 @@ mod tests {
     fn a_message_without_the_length_header_has_no_body() {
         let bare = b"PING /p HTX/1.0\r\nSeq: 2\r\n\r\nREAD";
         assert_eq!(
-            header_block_frame(bare, Some("Body-Length")),
+            header_block_frame(bare, Some("Body-Length"), None),
             Frame::Complete(bare.len() - 4)
         );
-        assert_eq!(header_block_frame(bare, None), Frame::Complete(bare.len() - 4));
+        assert_eq!(header_block_frame(bare, None, None), Frame::Complete(bare.len() - 4));
     }
 
     #[test]
     fn a_length_that_is_not_a_number_is_not_a_frame() {
         let broken = b"READ /a HTX/1.0\r\nBody-Length: x\r\n\r\n";
-        assert_eq!(header_block_frame(broken, Some("Body-Length")), Frame::Unrecognized);
+        assert_eq!(
+            header_block_frame(broken, Some("Body-Length"), None),
+            Frame::Unrecognized
+        );
     }
 
     #[test]
     fn a_huge_declared_size_is_not_waited_for() {
         let request = b"PUT /x X/1\r\nBody-Length: 999999999\r\n\r\nab";
-        assert_eq!(header_block_frame(request, Some("Body-Length")), Frame::Unrecognized);
+        assert_eq!(
+            header_block_frame(request, Some("Body-Length"), None),
+            Frame::Unrecognized
+        );
     }
 
     #[test]
@@ -322,7 +342,7 @@ mod tests {
         for value in ["+5", "-1", "0000000000005", "5x"] {
             let request = format!("PUT /x X/1\r\nBody-Length: {value}\r\n\r\nabcde");
             assert_eq!(
-                header_block_frame(request.as_bytes(), Some("Body-Length")),
+                header_block_frame(request.as_bytes(), Some("Body-Length"), None),
                 Frame::Unrecognized,
                 "{value}"
             );
@@ -333,8 +353,32 @@ mod tests {
     fn the_last_repeated_length_header_wins() {
         let request = b"PUT /x X/1\r\nBody-Length: 9\r\nBody-Length: 2\r\n\r\nab";
         assert_eq!(
-            header_block_frame(request, Some("Body-Length")),
+            header_block_frame(request, Some("Body-Length"), None),
             Frame::Complete(request.len())
+        );
+    }
+
+    const CHUNKED: &[u8] = b"X/1 200 OK\r\nBody-Coding: chunked\r\n\r\n3\r\nabc\r\n0\r\nCheck: 1\r\n\r\n";
+
+    #[test]
+    fn a_chunked_body_is_framed_up_to_the_last_empty_line() {
+        let both = [CHUNKED, CHUNKED].concat();
+        assert_eq!(
+            header_block_frame(&both, Some("Body-Length"), Some("body-coding")),
+            Frame::Complete(CHUNKED.len())
+        );
+        assert_eq!(
+            header_block_frame(&CHUNKED[..CHUNKED.len() - 2], None, Some("Body-Coding")),
+            Frame::Incomplete
+        );
+    }
+
+    #[test]
+    fn a_broken_chunk_is_not_a_frame() {
+        let broken = b"X/1 200 OK\r\nBody-Coding: chunked\r\n\r\nzz\r\n";
+        assert_eq!(
+            header_block_frame(broken, None, Some("Body-Coding")),
+            Frame::Unrecognized
         );
     }
 }

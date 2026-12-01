@@ -1,10 +1,11 @@
 //! Detector de mensagens em texto com bloco de cabeçalhos: uma linha inicial, linhas `Nome: valor` terminadas por CRLF,
-//! uma linha vazia e um corpo. O tamanho do corpo vem de um cabeçalho de valor decimal; sem esse cabeçalho o corpo é
-//! vazio. O nome do cabeçalho de tamanho sai dos dados, nunca do código.
+//! uma linha vazia e um corpo. O corpo vem em pedaços, quando um cabeçalho termina em `chunked`, ou tem o tamanho de um
+//! cabeçalho de valor decimal; sem nenhum dos dois é vazio. Os nomes dos dois cabeçalhos saem dos dados, nunca do
+//! código.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camazotz_spec::{Spec, SpecError, StreamFraming, StreamFramings};
+use camazotz_spec::{ChunkedBody, Spec, SpecError, StreamFraming, StreamFramings, chunked_body, is_chunked_value};
 
 use crate::framing::{
     Decision, Framing, HeaderBlock, MAX_MESSAGE_BYTES, MAX_REMAINDER_SHARE, MIN_MESSAGES, Split, confidence_from_count,
@@ -20,6 +21,9 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 
 /// Quantos nomes de cabeçalho numérico se testam como cabeçalho de tamanho.
 const MAX_CANDIDATES: usize = 32;
+
+/// Quantos nomes de cabeçalho com valor `chunked` se testam como cabeçalho de transferência.
+const MAX_TRANSFER_CANDIDATES: usize = 4;
 
 /// Maior número de dígitos de um tamanho: nove cabem em `usize` e passam de `MAX_MESSAGE_BYTES`.
 const MAX_LENGTH_DIGITS: usize = 9;
@@ -39,8 +43,8 @@ enum Head {
     Incomplete,
     /// O que está ali não é um bloco de cabeçalhos válido, ou o tamanho declarado é impossível.
     Invalid,
-    /// Bloco fechado: `total` é o tamanho da mensagem inteira, corpo incluído.
-    Complete { total: usize },
+    /// Mensagem fechada: `total` é o tamanho dela inteira, corpo incluído.
+    Complete { total: usize, chunked: bool },
 }
 
 /// Nome e valor de uma linha de cabeçalho; `None` se a linha não tem a forma `Nome: valor`.
@@ -88,7 +92,7 @@ fn crlf_lines(block: &[u8]) -> Option<Vec<&[u8]>> {
 ///
 /// Só aceita texto legível, com cada linha depois da primeira no formato `Nome: valor`: é o que impede um tamanho
 /// errado de passar, porque a mensagem seguinte começaria no meio do corpo e não teria esse formato.
-fn read_head(data: &[u8], start: usize, length_header: Option<&[u8]>) -> Head {
+fn read_head(data: &[u8], start: usize, header: &HeaderBlock) -> Head {
     let window = &data[start..data.len().min(start + MAX_HEAD_BYTES + HEAD_END.len())];
     let Some(at) = window.windows(HEAD_END.len()).position(|bytes| bytes == HEAD_END) else {
         return if data.len() - start > MAX_HEAD_BYTES {
@@ -107,6 +111,7 @@ fn read_head(data: &[u8], start: usize, length_header: Option<&[u8]>) -> Head {
         return Head::Invalid;
     };
     let mut declared = None;
+    let mut chunked = false;
     for (index, line) in lines.into_iter().enumerate() {
         if index == 0 {
             // Linha inicial vazia ou começada por espaço não abre mensagem: é o resto de um corpo mal medido.
@@ -118,18 +123,37 @@ fn read_head(data: &[u8], start: usize, length_header: Option<&[u8]>) -> Head {
         let Some((name, value)) = header_line(line) else {
             return Head::Invalid;
         };
-        if length_header.is_some_and(|wanted| name.eq_ignore_ascii_case(wanted)) {
+        let named = |wanted: &Option<Vec<u8>>| {
+            wanted
+                .as_deref()
+                .is_some_and(|wanted| name.eq_ignore_ascii_case(wanted))
+        };
+        if named(&header.transfer_header) {
+            chunked |= is_chunked_value(value);
+        }
+        if named(&header.length_header) {
             match decimal(value) {
                 Some(length) => declared = Some(length),
                 None => return Head::Invalid,
             }
         }
     }
-    let total = at + HEAD_END.len() + declared.unwrap_or(0);
+    let head = at + HEAD_END.len();
+    // Com corpo em pedaços o tamanho declarado não vale (RFC 9112, seção 6.3).
+    let body = if chunked {
+        match chunked_body(&data[start + head..], MAX_MESSAGE_BYTES - head) {
+            ChunkedBody::Incomplete => return Head::Incomplete,
+            ChunkedBody::Invalid => return Head::Invalid,
+            ChunkedBody::Complete(length) => length,
+        }
+    } else {
+        declared.unwrap_or(0)
+    };
+    let total = head + body;
     if total > MAX_MESSAGE_BYTES {
         return Head::Invalid;
     }
-    Head::Complete { total }
+    Head::Complete { total, chunked }
 }
 
 /// Lê o quadro intercalado no início de `data`.
@@ -139,31 +163,38 @@ fn read_frame(data: &[u8]) -> Head {
     };
     Head::Complete {
         total: FRAME_HEAD_BYTES + usize::from(u16::from_be_bytes([high, low])),
+        chunked: false,
     }
 }
 
 /// Aplica o bloco de cabeçalhos ao fluxo, a partir do byte 0.
 pub(crate) fn split(data: &[u8], header: &HeaderBlock) -> Split {
-    let length_header = header.length_header.as_deref();
+    walk(data, header).0
+}
+
+/// Como [`split`], contando também as mensagens com corpo em pedaços.
+fn walk(data: &[u8], header: &HeaderBlock) -> (Split, usize) {
+    let mut chunked_messages = 0;
     let mut messages = Vec::new();
     let mut position = 0;
     while position < data.len() {
         let head = if header.interleaved == Some(data[position]) {
             read_frame(&data[position..])
         } else {
-            read_head(data, position, length_header)
+            read_head(data, position, header)
         };
         match head {
             Head::Incomplete => break,
-            Head::Invalid => return Split::finish(messages, position, data.len(), true),
-            Head::Complete { total } if position + total > data.len() => break,
-            Head::Complete { total } => {
+            Head::Invalid => return (Split::finish(messages, position, data.len(), true), chunked_messages),
+            Head::Complete { total, .. } if position + total > data.len() => break,
+            Head::Complete { total, chunked } => {
+                chunked_messages += usize::from(chunked);
                 messages.push(position..position + total);
                 position += total;
             }
         }
     }
-    Split::finish(messages, position, data.len(), false)
+    (Split::finish(messages, position, data.len(), false), chunked_messages)
 }
 
 /// Nomes de cabeçalho cujo valor é sempre decimal, do mais frequente ao menos: candidatos a cabeçalho de tamanho.
@@ -194,6 +225,33 @@ fn candidates(streams: &[&[u8]]) -> Vec<Vec<u8>> {
     numeric.into_iter().take(MAX_CANDIDATES).map(|(name, _)| name).collect()
 }
 
+/// Nomes de cabeçalho que alguma vez terminam em `chunked`, do mais frequente ao menos: candidatos a cabeçalho de
+/// transferência.
+fn transfer_candidates(streams: &[&[u8]]) -> Vec<Vec<u8>> {
+    // A chave ignora a caixa; o nome guardado é a primeira grafia vista.
+    let mut seen: BTreeMap<Vec<u8>, (Vec<u8>, usize)> = BTreeMap::new();
+    for stream in streams {
+        for line in stream.split(|byte| *byte == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let Some((name, value)) = header_line(line) else {
+                continue;
+            };
+            if is_chunked_value(value) {
+                seen.entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| (name.to_vec(), 0))
+                    .1 += 1;
+            }
+        }
+    }
+    let mut named: Vec<(Vec<u8>, usize)> = seen.into_values().collect();
+    named.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    named
+        .into_iter()
+        .take(MAX_TRANSFER_CANDIDATES)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Resultado de aplicar um cabeçalho de tamanho candidato aos fluxos.
 struct Fit {
     header: HeaderBlock,
@@ -203,6 +261,8 @@ struct Fit {
     /// Blocos sem nenhuma linha de cabeçalho.
     bare_heads: usize,
     with_body: usize,
+    /// Mensagens com corpo em pedaços, contadas também em `with_body`.
+    chunked: usize,
     remainder_bytes: usize,
     partial_streams: usize,
     /// Primeiras palavras distintas das linhas iniciais: cortes errados dão uma palavra nova a cada mensagem.
@@ -216,12 +276,14 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
         frames: 0,
         bare_heads: 0,
         with_body: 0,
+        chunked: 0,
         remainder_bytes: 0,
         partial_streams: 0,
         start_words: BTreeSet::new(),
     };
     for stream in streams {
-        let parts = split(stream, &fit.header);
+        let (parts, chunked) = walk(stream, &fit.header);
+        fit.chunked += chunked;
         if parts.violated {
             return None;
         }
@@ -258,44 +320,44 @@ fn fit(streams: &[&[u8]], header: HeaderBlock) -> Option<Fit> {
 
 /// Bytes que podem abrir um quadro intercalado: o que está onde a leitura só de blocos deixa de valer. Letras, dígitos
 /// e espaço abrem linha inicial ou corpo mal medido, não quadro.
-fn markers(streams: &[&[u8]], length_header: Option<&[u8]>) -> BTreeSet<u8> {
-    let header = HeaderBlock {
-        length_header: length_header.map(<[u8]>::to_vec),
-        interleaved: None,
-    };
+fn markers(streams: &[&[u8]], header: &HeaderBlock) -> BTreeSet<u8> {
     streams
         .iter()
         .filter_map(|stream| {
-            let parts = split(stream, &header);
+            let parts = split(stream, header);
             stream.get(parts.remainder.start).copied()
         })
         .filter(|byte| !byte.is_ascii_alphanumeric() && !byte.is_ascii_whitespace() && *byte != 0)
         .collect()
 }
 
-/// As leituras de um cabeçalho de tamanho (ou nenhum) que explicam os fluxos, com e sem quadros intercalados.
-fn readings(streams: &[&[u8]], length_header: Option<Vec<u8>>, total: usize) -> Vec<Fit> {
-    let interleaved = markers(streams, length_header.as_deref()).into_iter().map(Some);
+/// As leituras de um par de cabeçalhos (cada um opcional) que explicam os fluxos, com e sem quadros intercalados.
+fn readings(streams: &[&[u8]], names: &HeaderBlock, total: usize) -> Vec<Fit> {
+    let interleaved = markers(streams, names).into_iter().map(Some);
     std::iter::once(None)
         .chain(interleaved)
         .filter_map(|interleaved| {
             fit(
                 streams,
                 HeaderBlock {
-                    length_header: length_header.clone(),
                     interleaved,
+                    ..names.clone()
                 },
             )
         })
         .filter(|fit| {
             let heads = fit.messages - fit.frames;
             let sized = match fit.header.length_header {
-                // Cortes errados dão uma primeira palavra nova a cada mensagem.
-                Some(_) => fit.with_body >= MIN_BODIES && fit.start_words.len() * 2 <= heads,
+                // O tamanho precisa medir algum corpo, e os cortes errados dão uma primeira palavra nova a cada
+                // mensagem.
+                Some(_) => {
+                    fit.with_body > fit.chunked && fit.with_body >= MIN_BODIES && fit.start_words.len() * 2 <= heads
+                }
                 // Sem tamanho não há corte a errar, mas linhas soltas separadas por linha vazia não são mensagens.
                 None => fit.bare_heads == 0,
             };
             sized
+                && (fit.header.transfer_header.is_none() || fit.chunked > 0)
                 && heads >= MIN_MESSAGES
                 && (fit.header.interleaved.is_none() || fit.frames >= MIN_FRAMES)
                 && fit.remainder_bytes as f32 <= MAX_REMAINDER_SHARE * total as f32
@@ -306,19 +368,36 @@ fn readings(streams: &[&[u8]], length_header: Option<Vec<u8>>, total: usize) -> 
 /// Propõe um bloco de cabeçalhos, ou `None` sem evidência suficiente.
 pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     let total: usize = streams.iter().map(|stream| stream.len()).sum();
+    let transfers: Vec<Option<Vec<u8>>> = transfer_candidates(streams)
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::once(None))
+        .collect();
+    let read = |length_header: Option<Vec<u8>>| {
+        transfers.iter().flat_map(move |transfer_header| {
+            let names = HeaderBlock {
+                length_header: length_header.clone(),
+                transfer_header: transfer_header.clone(),
+                interleaved: None,
+            };
+            readings(streams, &names, total)
+        })
+    };
     let mut valid: Vec<Fit> = candidates(streams)
         .into_iter()
-        .flat_map(|name| readings(streams, Some(name), total))
+        .flat_map(|name| read(Some(name)))
         .collect();
     if valid.is_empty() {
-        valid = readings(streams, None, total);
+        valid = read(None).collect();
     }
-    // Fecha melhor quem deixa menos bytes soltos; depois quem explica mais corpos.
+    // Fecha melhor quem deixa menos bytes soltos; depois quem explica mais corpos em pedaços e mais corpos.
     valid.sort_by(|a, b| {
         a.remainder_bytes
             .cmp(&b.remainder_bytes)
+            .then_with(|| b.chunked.cmp(&a.chunked))
             .then_with(|| b.with_body.cmp(&a.with_body))
             .then_with(|| a.header.length_header.cmp(&b.header.length_header))
+            .then_with(|| a.header.transfer_header.cmp(&b.header.transfer_header))
     });
     let fit = valid.first()?;
     let name = fit
@@ -333,11 +412,22 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
         Some(name) => format!(
             "body size read from the `{name}` header: {} message(s) with a body whose declared size reaches the next \
              header block exactly, {} without the header (empty body)",
-            fit.with_body,
+            fit.with_body - fit.chunked,
             fit.messages - fit.frames - fit.with_body
+        ),
+        None if fit.chunked > 0 => format!(
+            "no size header: {} message(s) without a chunked body end at the empty line",
+            fit.messages - fit.frames - fit.chunked
         ),
         None => "no message has a body: every block ends at its empty line".to_string(),
     });
+    if let Some(transfer) = &fit.header.transfer_header {
+        evidence.push(format!(
+            "{} message(s) with a chunked body, announced by the `{}` header and read up to the last chunk",
+            fit.chunked,
+            String::from_utf8_lossy(transfer)
+        ));
+    }
     if let Some(marker) = fit.header.interleaved {
         evidence.push(format!(
             "{} binary frame(s) interleaved between blocks: marker 0x{marker:02x}, 1-byte channel, 16-bit size",
@@ -358,7 +448,11 @@ pub(crate) fn detect(streams: &[&[u8]]) -> Option<Decision> {
     }
     let equivalents = valid[1..]
         .iter()
-        .filter(|other| other.messages == fit.messages && other.with_body == fit.with_body)
+        .filter(|other| {
+            other.messages == fit.messages
+                && other.with_body == fit.with_body
+                && other.header.transfer_header == fit.header.transfer_header
+        })
         .count();
     if let Some(name) = name.filter(|_| equivalents > 0) {
         evidence.push(format!(
@@ -395,13 +489,19 @@ pub fn with_framing(
 fn declared(framing: &Framing) -> Option<StreamFraming> {
     match framing {
         Framing::HeaderBlock(block) => {
-            let length_header = block
-                .length_header
-                .as_ref()
-                .map(|name| String::from_utf8_lossy(name).into_owned());
+            let text = |name: &Option<Vec<u8>>| name.as_ref().map(|name| String::from_utf8_lossy(name).into_owned());
+            let length_header = text(&block.length_header);
+            let transfer_header = text(&block.transfer_header);
             Some(match block.interleaved {
-                Some(marker) => StreamFraming::InterleavedHeaderBlock { length_header, marker },
-                None => StreamFraming::HeaderBlock { length_header },
+                Some(marker) => StreamFraming::InterleavedHeaderBlock {
+                    length_header,
+                    transfer_header,
+                    marker,
+                },
+                None => StreamFraming::HeaderBlock {
+                    length_header,
+                    transfer_header,
+                },
             })
         }
         Framing::StatusByte(status) => Some(StreamFraming::StatusByte(status.clone())),
@@ -436,6 +536,7 @@ mod tests {
     fn header(name: &str) -> HeaderBlock {
         HeaderBlock {
             length_header: Some(name.as_bytes().to_vec()),
+            transfer_header: None,
             interleaved: None,
         }
     }
@@ -519,6 +620,7 @@ mod tests {
         let decision = detect(&[&data]).expect("a bodiless header block is detected");
         let bodiless = HeaderBlock {
             length_header: None,
+            transfer_header: None,
             interleaved: None,
         };
         assert_eq!(decision.framing, Framing::HeaderBlock(bodiless));
@@ -581,5 +683,85 @@ mod tests {
     fn given_lines_without_blank_line_when_detecting_then_nothing_is_proposed() {
         let data = "READ /a\r\nSize: 3\r\n".repeat(10);
         assert!(detect(&[data.as_bytes()]).is_none());
+    }
+
+    const TRANSFER: &str = "Body-Coding";
+
+    fn chunked_message(chunks: &[&str], trailer: &str) -> Vec<u8> {
+        let mut text = "X/1 200 OK\r\nSeq: 7\r\nbody-coding: Chunked\r\n\r\n".to_string();
+        for chunk in chunks {
+            text.push_str(&format!("{:x}\r\n{chunk}\r\n", chunk.len()));
+        }
+        text.push_str(&format!("0\r\n{trailer}\r\n"));
+        text.into_bytes()
+    }
+
+    /// Respostas com tamanho, em pedaços (um, vários e com cabeçalho final) e sem corpo, no mesmo fluxo.
+    fn mixed_stream() -> Vec<u8> {
+        let mut data = Vec::new();
+        for round in 0..4 {
+            data.extend(message("X/1 200 OK", Some("Body-Size"), &"s".repeat(4 + round)));
+            data.extend(chunked_message(&["line one\r\nline two\r\n\r\n"], ""));
+            data.extend(chunked_message(
+                &["abc", "Seq: x\n", "0123456789abcdef"],
+                "Check: 9\r\n",
+            ));
+            data.extend(message("X/1 204 No Content", None, ""));
+        }
+        data
+    }
+
+    fn mixed_header() -> HeaderBlock {
+        HeaderBlock {
+            transfer_header: Some(b"body-coding".to_vec()),
+            ..header("Body-Size")
+        }
+    }
+
+    #[test]
+    fn given_sized_chunked_and_empty_bodies_when_detecting_then_both_header_names_come_from_the_data() {
+        let data = mixed_stream();
+        let decision = detect(&[&data]).expect("a header block is detected");
+        assert_eq!(decision.framing, Framing::HeaderBlock(mixed_header()));
+        let parts = split(&data, &mixed_header());
+        assert_eq!(parts.messages.len(), 16);
+        assert!(parts.remainder.is_empty() && !parts.violated);
+    }
+
+    #[test]
+    fn given_only_chunked_bodies_when_detecting_then_no_length_header_is_declared() {
+        let data = chunked_message(&["abc"], "").repeat(6);
+        let decision = detect(&[&data]).expect("a header block is detected");
+        let expected = HeaderBlock {
+            length_header: None,
+            ..mixed_header()
+        };
+        assert_eq!(decision.framing, Framing::HeaderBlock(expected));
+    }
+
+    #[test]
+    fn given_a_chunk_cut_by_the_capture_when_splitting_then_the_message_stays_in_the_remainder() {
+        let mut data = mixed_stream();
+        let whole = data.len();
+        data.extend(chunked_message(&["abcdefgh"], ""));
+        for cut in [3, 8, data.len() - whole - 20] {
+            let parts = split(&data[..data.len() - cut], &mixed_header());
+            assert!(!parts.violated);
+            assert_eq!(parts.messages.len(), 16);
+            assert_eq!(parts.remainder.start, whole);
+        }
+    }
+
+    #[test]
+    fn given_the_declared_transfer_header_when_splitting_then_it_wins_over_the_length() {
+        let data = format!("X/1 200 OK\r\nBody-Size: 999\r\n{TRANSFER}: gzip, chunked\r\n\r\n0\r\n\r\n");
+        let parts = split(data.as_bytes(), &mixed_header());
+        assert_eq!(parts.messages, vec![0..data.len()]);
+    }
+
+    #[test]
+    fn given_a_broken_chunk_size_when_splitting_then_the_stream_is_violated() {
+        let data = format!("X/1 200 OK\r\n{TRANSFER}: chunked\r\n\r\nzz\r\n");
+        assert!(split(data.as_bytes(), &mixed_header()).violated);
     }
 }

@@ -299,11 +299,8 @@ impl Plan {
         }
 
         let request_header_block = spec.framing.as_ref().is_some_and(|framing| framing.to_device.is_some());
-        let request_length_header = spec.framing.as_ref().and_then(|framing| match &framing.to_device {
-            Some(camazotz_spec::StreamFraming::HeaderBlock { length_header }) => length_header.clone(),
-            Some(camazotz_spec::StreamFraming::InterleavedHeaderBlock { length_header, .. }) => length_header.clone(),
-            Some(camazotz_spec::StreamFraming::StatusByte(_)) | None => None,
-        });
+        let (request_length_header, request_transfer_header) =
+            header_names(spec.framing.as_ref().and_then(|framing| framing.to_device.as_ref()));
         let types: Vec<TypePlan> = spec
             .messages
             .iter()
@@ -324,7 +321,7 @@ impl Plan {
                     && message.direction == Direction::ClientToDevice
                     && !samples.is_empty()
                     && samples.iter().all(|sample| {
-                        crate::framing::header_block_frame(sample, request_length_header.as_deref())
+                        header_block_frame(sample, request_length_header, request_transfer_header)
                             == Frame::Complete(sample.len())
                     })
                 {
@@ -1419,7 +1416,15 @@ impl Plan {
         match rule {
             FrameRule::Unframed => Frame::Complete(buffer.len()),
             FrameRule::Delimited(delimiters) => delimiters.frame(buffer),
-            FrameRule::HeaderBlock => header_block_frame(buffer, self.request_length_header()),
+            FrameRule::HeaderBlock => {
+                let (length_header, transfer_header) = header_names(
+                    self.spec
+                        .framing
+                        .as_ref()
+                        .and_then(|framing| framing.to_device.as_ref()),
+                );
+                header_block_frame(buffer, length_header, transfer_header)
+            }
             FrameRule::StatusByte => match self
                 .spec
                 .framing
@@ -1454,15 +1459,6 @@ impl Plan {
                     _ => Frame::Unrecognized,
                 }
             }
-        }
-    }
-
-    /// Nome do cabeçalho de tamanho dos pedidos, quando a spec declara o enquadramento por bloco de cabeçalhos.
-    fn request_length_header(&self) -> Option<&str> {
-        match self.spec.framing.as_ref()?.to_device.as_ref()? {
-            StreamFraming::HeaderBlock { length_header } => length_header.as_deref(),
-            StreamFraming::InterleavedHeaderBlock { length_header, .. } => length_header.as_deref(),
-            StreamFraming::StatusByte(_) => None,
         }
     }
 
@@ -2046,6 +2042,24 @@ fn recorded_states(spec: &Spec, classified: &[Option<usize>]) -> Vec<Option<Stri
             Some(from.to_owned())
         })
         .collect()
+}
+
+/// Nomes dos cabeçalhos de tamanho e de transferência, quando o enquadramento do sentido é por bloco de cabeçalhos.
+fn header_names(framing: Option<&StreamFraming>) -> (Option<&str>, Option<&str>) {
+    match framing {
+        Some(
+            StreamFraming::HeaderBlock {
+                length_header,
+                transfer_header,
+            }
+            | StreamFraming::InterleavedHeaderBlock {
+                length_header,
+                transfer_header,
+                ..
+            },
+        ) => (length_header.as_deref(), transfer_header.as_deref()),
+        Some(StreamFraming::StatusByte(_)) | None => (None, None),
+    }
 }
 
 #[cfg(test)]
