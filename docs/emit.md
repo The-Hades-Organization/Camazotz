@@ -53,7 +53,9 @@ one). `--recording` reads `delay_ms` from such a file too.
 ### Options of the generated executable
 
 The executable takes every option of `camazotz simulate` ([README](../README.md); `--help` lists them) and runs the same
-code. The difference is the sources: `--spec`, `--recording` and `--manifest` are optional and replace what is built in.
+code. The difference is the sources: `--spec` and `--recording` are optional and replace what is built in, and
+`--manifest` applies only together with `--recording FILE`. The hooks are matched by the message type ids of the
+specification used to generate the crate: with another `--spec`, a hook whose id is gone is not called.
 
 | Run with | Capture options (`--filter`, `--role`, `--manifest`, `--channel`, `--tls-keylog`, `--decrypt-plugin`, `--decrypt-plugin-timeout-ms`) |
 |---|---|

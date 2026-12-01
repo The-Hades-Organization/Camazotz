@@ -1,11 +1,14 @@
 //! `emit simulator` de ponta a ponta: infere o corpus, gera o crate, compila e roda com um gancho do usuário.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+use camazotz_sim::{Reply, score_peer_replies};
+use camazotz_spec::Spec;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -129,36 +132,130 @@ fn simulate(spec: &Path, capture: &Path) -> Running {
     Running::start(command)
 }
 
-/// Níveis medidos entre um `camazotz simulate` de referência e o candidato. Cada medida usa processos novos, porque
-/// escritas mudam o estado do dispositivo.
-fn levels_against_simulate(spec: &Path, capture: &Path, candidate: Running) -> serde_json::Value {
-    let reference = simulate(spec, capture);
-    let output = Command::new(env!("CARGO_BIN_EXE_camazotz"))
-        .arg("fidelity")
-        .arg("--spec")
-        .arg(spec)
-        .arg(capture)
-        .args(["--a", &reference.address, "--b", &candidate.address, "--json"])
-        .output()
-        .expect("run camazotz fidelity");
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|err| panic!("{err}: {}", String::from_utf8_lossy(&output.stderr)));
-    without_samples(report)
+/// Como uma mensagem do dispositivo termina no fio, por corpus: sem isso a leitura dependeria do instante em que os
+/// bytes chegam, e uma mensagem espontânea tomaria o lugar de uma resposta.
+#[derive(Clone, Copy)]
+enum Wire {
+    /// TCP, uma mensagem por linha.
+    Lines,
+    /// TCP, tamanho em dois bytes no offset 4.
+    LengthAtFour,
+    /// UDP, uma mensagem por datagrama.
+    Datagrams,
 }
 
-/// As amostras de divergência levam valores do relógio de cada execução; o resto do relatório é determinístico.
-fn without_samples(value: serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(key, _)| key != "divergences")
-                .map(|(key, value)| (key, without_samples(value)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.into_iter().map(without_samples).collect()),
-        other => other,
+/// Quanto esperar por uma mensagem gravada antes de dá-la como não enviada.
+const SILENCE: Duration = Duration::from_secs(2);
+
+enum Link {
+    Stream(BufReader<TcpStream>),
+    Datagram(UdpSocket),
+}
+
+impl Link {
+    fn connect(address: &str, wire: Wire) -> Self {
+        if matches!(wire, Wire::Datagrams) {
+            let socket = UdpSocket::bind("127.0.0.1:0").expect("bind a local socket");
+            socket.connect(address).expect("address the simulator");
+            socket.set_read_timeout(Some(SILENCE)).expect("set the read timeout");
+            return Self::Datagram(socket);
+        }
+        let stream = TcpStream::connect(address).expect("connect to the simulator");
+        stream.set_read_timeout(Some(SILENCE)).expect("set the read timeout");
+        Self::Stream(BufReader::new(stream))
     }
+
+    fn send(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stream(reader) => reader.get_mut().write_all(bytes).expect("send a recorded request"),
+            Self::Datagram(socket) => {
+                socket.send(bytes).expect("send a recorded request");
+            }
+        }
+    }
+
+    fn receive(&mut self, wire: Wire) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Datagram(socket) => {
+                let mut buffer = vec![0; 65_536];
+                let length = socket.recv(&mut buffer)?;
+                buffer.truncate(length);
+                Ok(buffer)
+            }
+            Self::Stream(reader) if matches!(wire, Wire::LengthAtFour) => {
+                let mut message = vec![0; 6];
+                reader.read_exact(&mut message)?;
+                let length = usize::from(u16::from_be_bytes([message[4], message[5]]));
+                message.resize(6 + length, 0);
+                reader.read_exact(&mut message[6..])?;
+                Ok(message)
+            }
+            Self::Stream(reader) => {
+                let mut message = Vec::new();
+                reader.read_until(b'\n', &mut message)?;
+                if message.ends_with(b"\n") {
+                    Ok(message)
+                } else {
+                    Err(std::io::ErrorKind::UnexpectedEof.into())
+                }
+            }
+        }
+    }
+}
+
+/// A conversa gravada, alinhada por mensagem do dispositivo: o último pedido antes dela e a resposta, gravada ou vinda
+/// do simulador.
+struct Conversation {
+    requests: Vec<Vec<u8>>,
+    replies: Vec<Reply>,
+}
+
+fn from_hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hexadecimal bytes"))
+        .collect()
+}
+
+/// Reproduz a gravação embutida no crate: manda cada mensagem do cliente e, no lugar de cada mensagem do dispositivo,
+/// lê uma do simulador (`None`: devolve a própria gravação, sem simulador).
+fn replay(recording: &str, mut link: Option<(Link, Wire)>) -> Conversation {
+    let mut conversation = Conversation {
+        requests: Vec::new(),
+        replies: Vec::new(),
+    };
+    let mut request = Vec::new();
+    for line in recording.lines().filter(|line| !line.trim().is_empty()) {
+        let entry: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+        let bytes = from_hex(entry["hex"].as_str().expect("the message bytes"));
+        match entry["direction"].as_str().expect("the message direction") {
+            "client_to_device" => {
+                if let Some((link, _)) = &mut link {
+                    link.send(&bytes);
+                }
+                request = bytes;
+            }
+            "device_to_client" => {
+                let reply = match &mut link {
+                    None => Reply::Message(bytes),
+                    Some((link, wire)) => match link.receive(*wire) {
+                        Ok(message) => Reply::Message(message),
+                        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Reply::Silent,
+                        Err(err) => panic!("read from the simulator: {err}"),
+                    },
+                };
+                conversation.requests.push(request.clone());
+                conversation.replies.push(reply);
+            }
+            other => panic!("unknown direction {other:?}"),
+        }
+    }
+    conversation
+}
+
+/// Um processo novo por reprodução, porque escritas mudam o estado do dispositivo.
+fn converse(recording: &str, running: &Running, wire: Wire) -> Conversation {
+    replay(recording, Some((Link::connect(&running.address, wire), wire)))
 }
 
 /// Os blocos de opção do `--help` (um por flag), sem os das fontes, que no executável gerado são opcionais.
@@ -189,9 +286,13 @@ fn help(mut command: Command) -> String {
 
 #[test]
 fn generated_crates_match_simulate_in_options_and_fidelity() {
-    let mut measured = String::new();
     // TCP texto, TCP binário e UDP; um crate por vez.
-    for corpus in ["jsonline", "modbus", "mgmtudp"] {
+    let corpora = [
+        ("jsonline", Wire::Lines),
+        ("modbus", Wire::LengthAtFour),
+        ("mgmtudp", Wire::Datagrams),
+    ];
+    for (corpus, wire) in corpora {
         let dir = workdir(&format!("parity-{corpus}"));
         let capture = repo_root().join(format!("corpus/{corpus}/capture.pcap"));
         let spec = dir.join("spec.json");
@@ -209,18 +310,20 @@ fn generated_crates_match_simulate_in_options_and_fidelity() {
         let others = |blocks: Vec<String>| blocks.into_iter().filter(|b| !is_source(b)).collect::<Vec<_>>();
         assert_eq!(others(generated), others(expected));
 
-        let expected = levels_against_simulate(&spec, &capture, simulate(&spec, &capture));
+        let recording = std::fs::read_to_string(crate_dir.join("recording.jsonl")).expect("the built-in recording");
+        let expected = converse(&recording, &simulate(&spec, &capture), wire);
         let mut command = Command::new(&binary);
         command.args(RUN_FLAGS);
-        let generated = levels_against_simulate(&spec, &capture, Running::start(command));
-        assert_eq!(generated, expected, "{corpus}");
-        measured.push_str(&format!("{corpus}: {generated}\n"));
+        let generated = converse(&recording, &Running::start(command), wire);
+        assert_eq!(generated.replies, expected.replies, "{corpus}");
+
+        let spec = Spec::from_json(&std::fs::read_to_string(&spec).unwrap()).expect("a specification");
+        let recorded = replay(&recording, None);
+        let report = score_peer_replies(&spec, &recorded.requests, &recorded.replies, &generated.replies, false);
+        let levels = serde_json::to_value(&report.total).expect("serializable levels");
+        // Escrita direta no stderr não é capturada pelo libtest: os números ficam no log da execução.
+        writeln!(std::io::stderr(), "emit simulator fidelity {corpus}: {levels}").expect("write the measured levels");
     }
-    std::fs::write(
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-simulator-fidelity.txt"),
-        measured,
-    )
-    .expect("write the measured levels");
 }
 
 #[test]
