@@ -210,7 +210,8 @@ pub struct Reply {
     /// `None` quando não há resposta gravada para o pedido: o simulador não inventa uma, e o log registra
     /// `unknown_request`.
     pub response: Option<Response>,
-    /// Posição na máquina de estados; `None` sem máquina ou quando o pedido não casou com tipo nenhum.
+    /// Posição na máquina de estados; `None` sem máquina, quando o pedido não casou com tipo nenhum ou quando a prova
+    /// de senha falhou.
     pub trace: Option<StateTrace>,
 }
 
@@ -710,11 +711,20 @@ impl Plan {
                 trace: None,
             };
         }
+        let proof_failed = self.proof_fails(request);
         let aligned = self.align_padding(request);
         let request = aligned.as_ref();
         let kind = classify_in(&self.spec, Direction::ClientToDevice, request)
             .filter(|&index| self.spec.messages[index].role == MessageRole::Request);
         let request_type = kind.map(|index| self.spec.messages[index].id.clone());
+        // A prova vem antes de qualquer efeito: o pedido recusado não chega à máquina, ao id de sessão nem aos dados.
+        if let Some(index) = kind.filter(|_| proof_failed) {
+            return Reply {
+                request_type,
+                response: self.refuse(state, index, request),
+                trace: None,
+            };
+        }
         // Sessão que terminou e pedido que abre outra: o cursor recomeça antes de o estado ser lido.
         if let (Some(index), Some(machine), Some(cursor)) = (kind, self.spec.states.as_ref(), state.cursor.as_mut()) {
             cursor.restart_if_ended(machine, &self.spec.messages[index].id);
@@ -758,10 +768,7 @@ impl Plan {
         }
         // Armazenamento: a escrita atualiza antes de a resposta ser montada; a leitura consulta na montagem.
         let mut response = exchange.map(|exchange| {
-            // Pedido recusado não escreve nada no dispositivo.
-            let write_failure = kind
-                .filter(|_| selection != Some(PROOF_REFUSED))
-                .and_then(|index| self.store_write(index, request));
+            let write_failure = kind.and_then(|index| self.store_write(index, request));
             let mut response = self.render_shifted(
                 state,
                 exchange.response_type,
@@ -795,6 +802,37 @@ impl Plan {
             response,
             trace,
         }
+    }
+
+    /// O pedido traz o campo da prova de senha e ela não confere.
+    pub(crate) fn proof_fails(&self, request: &[u8]) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| proof.verdict(&self.align_padding(request)) == Some(false))
+    }
+
+    /// A recusa gravada para um pedido de prova errada, sem andar a sessão: ela é montada numa cópia, de que só volta
+    /// a contagem de mensagens enviadas.
+    fn refuse(&self, state: &mut SessionState, kind: usize, request: &[u8]) -> Option<Response> {
+        if !is_answered(&self.spec.messages[kind], request) {
+            return None;
+        }
+        let Some(exchange) = self.refusal_for(kind) else {
+            state.unknown_requests += 1;
+            return None;
+        };
+        let mut scratch = state.clone();
+        let mut response = self.render_shifted(
+            &mut scratch,
+            exchange.response_type,
+            &exchange.response,
+            Some(request),
+            Some(&exchange.request),
+            None,
+        );
+        state.emitted = scratch.emitted;
+        response.selection = Some(PROOF_REFUSED);
+        Some(response)
     }
 
     /// Oferece o tipo do pedido à máquina: anda quando a transição existe, registra o desvio quando não. Em `strict`
@@ -909,16 +947,9 @@ impl Plan {
         {
             of_kind.retain(|exchange| flagged_opcode(ty, &exchange.request) == flags);
         }
-        match self.proof.as_ref().and_then(|proof| proof.verdict(request)) {
-            Some(true) => of_kind.retain(|exchange| !exchange.refusal),
-            Some(false) => {
-                return Found {
-                    exchange: self.refusal_for(kind),
-                    dependent: false,
-                    selection: Some(PROOF_REFUSED),
-                };
-            }
-            None => {}
+        // Prova errada nem chega aqui (`refuse`).
+        if self.proof.as_ref().and_then(|proof| proof.verdict(request)) == Some(true) {
+            of_kind.retain(|exchange| !exchange.refusal);
         }
         let selected = self
             .selectors

@@ -677,7 +677,8 @@ impl Simulator {
             return Ok(outcome);
         }
         let reply = self.plan.respond(state, message);
-        if reply.request_type.is_some() {
+        // Pedido de prova errada não libera as mensagens espontâneas.
+        if reply.request_type.is_some() && !self.plan.proof_fails(message) {
             self.plan.note_request(state, Instant::now().into_std());
         }
         // Pedido recusado pela política `strict` não é "sem gravação": o log o registra como recusa.
@@ -710,7 +711,7 @@ impl Simulator {
         let Some(request_type) = self
             .plan
             .request_type_of(message)
-            .filter(|id| self.plan.writes_data(id))
+            .filter(|id| self.plan.writes_data(id) && !self.plan.proof_fails(message))
         else {
             return Ok(None);
         };
