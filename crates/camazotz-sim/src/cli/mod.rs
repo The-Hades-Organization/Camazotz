@@ -32,9 +32,13 @@
 //! o manifesto embutido não é consultado, e `--filter`, `--manifest`, `--channel`, `--role`, `--tls-keylog`,
 //! `--decrypt-plugin` e `--decrypt-plugin-timeout-ms` são erro de uso.
 
+//!
+//! Um executável com vários canais embutidos chama [`run_channels`], que roda cada canal por esse mesmo caminho.
+
 #![deny(missing_docs)]
 
 mod args;
+mod channels;
 pub mod dataset;
 pub mod decryption;
 pub mod error;
@@ -46,5 +50,6 @@ mod serve;
 mod source;
 
 pub use args::{SimulateArgs, SimulateOptions, SourceArgs};
+pub use channels::{BuiltInChannel, run_channels};
 pub use run::run;
 pub use source::{Source, Sources, load_spec};

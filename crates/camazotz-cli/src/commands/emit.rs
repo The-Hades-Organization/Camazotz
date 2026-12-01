@@ -1,16 +1,19 @@
 //! `camazotz emit`: relatório em Markdown, diagrama de estados, dissector Lua, simulador, gramática de fuzz, descrição
 //! Kaitai e crate de parser `nom` da especificação.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, Emitted,
-    EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions, GeneratedFile, KaitaiError,
-    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorOptions, generate_fuzz,
-    generate_kaitai, generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
+    CamazotzSource, ChannelsSimulatorOptions, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength,
+    DissectorOptions, Emitted, EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions,
+    GeneratedFile, KaitaiError, KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorChannel,
+    SimulatorOptions, generate_channels_simulator, generate_fuzz, generate_kaitai, generate_nom, generate_simulator,
+    render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
+use camazotz_sim::cli::manifest::Manifest;
 use camazotz_sim::{CapturedMessage, measure_coverage};
 use camazotz_spec::{DeviceRole, Direction as SpecDirection, Spec};
 use clap::{Args, Subcommand, ValueEnum};
@@ -98,14 +101,16 @@ pub struct FuzzArgs {
 
 #[derive(Debug, Args)]
 pub struct SimulatorArgs {
-    /// Specification (JSON) produced by `infer`.
-    #[arg(long, value_name = "FILE")]
-    pub spec: PathBuf,
+    /// Specification (JSON) produced by `infer`. With a manifest of several channels and no `--channel`, repeat it as
+    /// `<channel>=FILE`, one per channel.
+    #[arg(long, value_name = "[CHANNEL=]FILE", required = true)]
+    pub spec: Vec<PathBuf>,
     /// Conversation to replay (a capture, a relay recording, or JSON lines); it is stored in the crate as
-    /// `recording.jsonl`.
-    #[arg(long, value_name = "FILE")]
-    pub recording: PathBuf,
-    /// Directory of the generated crate. Created if missing; an existing `src/hooks.rs` is kept.
+    /// `recording.jsonl`. Repeated as `<channel>=FILE` in the same case as `--spec`; the same capture may serve
+    /// several channels.
+    #[arg(long, value_name = "[CHANNEL=]FILE", required = true)]
+    pub recording: Vec<PathBuf>,
+    /// Directory of the generated crate. Created if missing; existing hooks files are kept.
     #[arg(short, long, value_name = "DIR")]
     pub output: PathBuf,
     /// Crate name (letters, digits, `-` and `_`).
@@ -324,19 +329,118 @@ fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
     write_generated(&args.output, emitted.files)
 }
 
+/// Com um manifesto de vários canais e sem `--channel`, o executável serve todos; senão, um canal só.
 fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
-    let spec_text = std::fs::read_to_string(&args.spec).map_err(|err| CliError::context(args.spec.display(), err))?;
-    let spec = load_spec(&args.spec)?;
+    let camazotz = match &args.camazotz_path {
+        Some(path) => CamazotzSource::Path(path.clone()),
+        None => CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned()),
+    };
+    let manifest = match &args.target.manifest {
+        Some(path) => Some((
+            std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?,
+            Manifest::from_path(path).map_err(|err| CliError::failure(err.to_string()))?,
+        )),
+        None => None,
+    };
+    let files = match manifest {
+        Some((text, parsed)) if args.target.channel.is_none() && parsed.channels.len() > 1 => {
+            let options = ChannelsSimulatorOptions {
+                name: args.name.clone(),
+                camazotz,
+                manifest: text,
+                channels: simulator_channels(args, &parsed)?,
+            };
+            generate_channels_simulator(&options)
+        }
+        manifest => {
+            let (spec_path, recording_path) = match (args.spec.as_slice(), args.recording.as_slice()) {
+                ([spec], [recording]) => (spec, recording),
+                _ => {
+                    return Err(CliError::usage(
+                        "one channel takes one --spec and one --recording; several need a --manifest of several \
+                         channels and no --channel",
+                    ));
+                }
+            };
+            let (spec, recording) = embedded(spec_path, recording_path, &args.target)?;
+            let options = SimulatorOptions {
+                name: args.name.clone(),
+                camazotz,
+                recording,
+                manifest: manifest.map(|(text, _)| text),
+            };
+            generate_simulator(&spec, &options)
+        }
+    };
+    let files = files.map_err(|err| CliError::usage(err.to_string()))?;
+    write_generated(&args.output, files)
+}
+
+/// Spec e gravação de cada canal do manifesto, na ordem dele.
+fn simulator_channels(args: &SimulatorArgs, manifest: &Manifest) -> Result<Vec<SimulatorChannel>, CliError> {
+    if !args.target.filter.is_empty() {
+        // O filtro explícito substitui o do canal, e os canais passariam a ler os mesmos pacotes.
+        return Err(CliError::usage(
+            "--filter replaces each channel's port filter: use it with --channel",
+        ));
+    }
+    let names: Vec<&str> = manifest.channels.iter().map(|channel| channel.name.as_str()).collect();
+    let mut specs = by_channel("--spec", &args.spec, &names)?;
+    let mut recordings = by_channel("--recording", &args.recording, &names)?;
+    names
+        .iter()
+        .map(|&name| {
+            let missing = |flag: &str| CliError::usage(format!("channel `{name}` needs {flag} {name}=FILE"));
+            let spec = specs.remove(name).ok_or_else(|| missing("--spec"))?;
+            let recording = recordings.remove(name).ok_or_else(|| missing("--recording"))?;
+            let mut target = args.target.clone();
+            target.channel = Some(name.to_owned());
+            let (spec, recording) = embedded(&spec, &recording, &target)?;
+            Ok(SimulatorChannel {
+                name: name.to_owned(),
+                spec,
+                recording,
+            })
+        })
+        .collect()
+}
+
+/// Os valores `<canal>=<arquivo>` de uma flag.
+fn by_channel(flag: &str, values: &[PathBuf], names: &[&str]) -> Result<HashMap<String, PathBuf>, CliError> {
+    let mut files = HashMap::new();
+    for value in values {
+        let (name, file) = value
+            .to_str()
+            .and_then(|text| text.split_once('='))
+            .filter(|(name, _)| names.contains(name))
+            .ok_or_else(|| {
+                CliError::usage(format!(
+                    "{flag} {}: the manifest has several channels, write {flag} <channel>=FILE (channels: {})",
+                    value.display(),
+                    names.join(", ")
+                ))
+            })?;
+        if files.insert(name.to_owned(), PathBuf::from(file)).is_some() {
+            return Err(CliError::usage(format!("{flag} is given twice for channel `{name}`")));
+        }
+    }
+    Ok(files)
+}
+
+/// O texto da spec e a gravação em JSON lines, como o crate os embute.
+fn embedded(
+    spec_path: &PathBuf,
+    recording_path: &std::path::Path,
+    target: &TargetArgs,
+) -> Result<(String, String), CliError> {
+    let spec_text = std::fs::read_to_string(spec_path).map_err(|err| CliError::context(spec_path.display(), err))?;
+    let spec = load_spec(spec_path)?;
     let role = match spec.protocol.device_role {
         DeviceRole::Server => CaptureRole::Server,
         DeviceRole::Client => CaptureRole::Client,
     };
-    let profile = args.target.resolve(role)?;
-    let manifest = match &args.target.manifest {
-        Some(path) => Some(std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?),
-        None => None,
-    };
-    let recording = Dataset::load(&args.recording, &profile)?.recording()?;
+    let profile = target.resolve(role)?;
+    let recording = Dataset::load(recording_path, &profile)?.recording()?;
     let mut lines = String::new();
     let several_sessions =
         (0..recording.messages().len()).any(|index| recording.session_of(index) != recording.session_of(0));
@@ -353,29 +457,7 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
         lines.push_str(&line.to_string());
         lines.push('\n');
     }
-    let options = SimulatorOptions {
-        name: args.name.clone(),
-        camazotz: match &args.camazotz_path {
-            Some(path) => CamazotzSource::Path(path.clone()),
-            None => CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned()),
-        },
-        recording: lines,
-        manifest,
-    };
-    let files = generate_simulator(&spec_text, &options).map_err(|err| CliError::usage(err.to_string()))?;
-    for file in files {
-        let path = args.output.join(&file.path);
-        if file.write_once && path.exists() {
-            println!("Kept {} (yours)", path.display());
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| CliError::context(parent.display(), err))?;
-        }
-        std::fs::write(&path, file.contents).map_err(|err| CliError::context(path.display(), err))?;
-        println!("Wrote {}", path.display());
-    }
-    Ok(())
+    Ok((spec_text, lines))
 }
 
 fn diagram(args: &DiagramArgs) -> Result<(), CliError> {

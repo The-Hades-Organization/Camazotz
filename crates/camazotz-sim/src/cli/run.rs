@@ -9,7 +9,7 @@ use camazotz_spec::Spec;
 use super::args::SimulateOptions;
 use super::error::CliError;
 use super::identities::{Identities, identities};
-use super::serve::{run_fleet, run_single};
+use super::serve::{Served, run_fleet, run_single};
 use super::source::{Source, Sources};
 use crate::{
     DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Hooks, Options, Plan, SessionLog, SimError, Simulator,
@@ -23,6 +23,16 @@ use crate::{
 /// Com `--instances`, o mesmo `hooks` atende todas as instâncias e cada uma numera as próprias sessões a partir de 1:
 /// o número de sessão sozinho não identifica o dispositivo.
 pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dyn Hooks>>) -> Result<(), CliError> {
+    run_labeled(sources, args, hooks, None).await
+}
+
+/// Como [`run`]; `served` diz de que canal se trata e quando parar, num executável de vários.
+pub(super) async fn run_labeled(
+    sources: &Sources,
+    args: &SimulateOptions,
+    hooks: Option<Arc<dyn Hooks>>,
+    served: Option<Served>,
+) -> Result<(), CliError> {
     if args.listen.is_none() && args.connect.is_none() {
         return Err(CliError::usage("pass --listen <ADDR> or --connect <ADDR>"));
     }
@@ -101,12 +111,26 @@ pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dy
         None => None,
     };
     match identities {
-        Identities::Recorded => run_single(args, transport, single(plan, log, options, events.as_ref(), hooks)?).await,
+        Identities::Recorded => {
+            run_single(
+                args,
+                transport,
+                single(plan, log, options, events.as_ref(), hooks)?,
+                served,
+            )
+            .await
+        }
         Identities::One(identity) => {
             let plan = plan
                 .with_identity(&identity, allow)
                 .map_err(|err| CliError::failure(err.to_string()))?;
-            run_single(args, transport, single(plan, log, options, events.as_ref(), hooks)?).await
+            run_single(
+                args,
+                transport,
+                single(plan, log, options, events.as_ref(), hooks)?,
+                served,
+            )
+            .await
         }
         Identities::Many(identities) => {
             let config = FleetConfig {
@@ -129,7 +153,7 @@ pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dy
                     eprintln!("seed: {} (instance {})", simulator.seed(), index + 1);
                 }
             }
-            run_fleet(args, transport, &fleet).await
+            run_fleet(args, transport, &fleet, served).await
         }
     }
 }
