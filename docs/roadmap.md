@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -104,6 +104,17 @@ Fix release, still offline. It closes limits listed for v0.3.0 and frames two ki
 | Fields | TLV: choice of the encoding, echo of a correlation id among sibling integers, sensitive marks on leaves |
 | Simulator | Responses that share the outer tag, request flag bits, TLV write and bulk read requests with a new id |
 | Capture | Decryption plugin timeout in the manifest, short flows at the end of a TLS capture, first datagram in `diff` over UDP |
+
+## v0.3.2: pairing, chunked bodies and password proofs, delivered 2026-12-01
+
+Fix release, still offline.
+
+| Area | Change |
+|---|---|
+| Fields | TLV pairing and echo of a random correlation id that no longer depend on the capture, with the new corpus `tlvrandid` |
+| Framing | Header blocks with chunked bodies, with the new corpus `httpchunked` |
+| Simulator | Recorded refusal for a wrong password proof (`simulate --password-file`), with the new corpus `httpauth` |
+| Review | `compare` reports changes of width source, sensitive path and framing |
 
 ## v0.4.0: active modes and other buses
 

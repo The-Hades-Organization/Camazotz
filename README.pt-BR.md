@@ -12,7 +12,7 @@ O Camazotz recebe o tráfego entre um dispositivo e o cliente legítimo dele e e
 
 O objetivo principal é o item 2: chegar o mais perto possível de um simulador escrito à mão por quem conhece o dispositivo.
 
-> **Estado:** pré-1.0, versão atual 0.3.1. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
+> **Estado:** pré-1.0, versão atual 0.3.2. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
 
 O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um espaço que não vê pelo eco que volta; o Camazotz faz o mesmo com protocolos.
 
@@ -59,6 +59,8 @@ camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --durati
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
 # Igual, recusando pedidos que a máquina de estados da conversa não permite naquele ponto (padrão: lenient, responde por replay e registra o desvio)
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
+# O mesmo, conferindo a prova de senha de cada pedido: a errada recebe a recusa gravada (ver docs/fidelity.md)
+camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --password-file password.txt
 
 # Igual, no ritmo medido (padrão), o mais rápido possível ou em escala; a semente repete uma execução; mensagens do dispositivo por script
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml

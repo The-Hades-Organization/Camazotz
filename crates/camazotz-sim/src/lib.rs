@@ -38,6 +38,7 @@ mod json_body;
 mod log;
 mod matcher;
 mod plan;
+mod proof;
 mod recording;
 mod schedule;
 mod selector;
