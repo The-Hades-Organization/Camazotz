@@ -5,13 +5,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use camazotz_capture::{Capture, DeviceRole, Options};
-use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Flow, analyze, infer_types};
+use camazotz_infer::{DEFAULT_MAX_FLOW_BYTES, Flow, TypeAnalysis, analyze, infer_types};
 use camazotz_spec::MessageRole;
 
 const RUNS: [&str; 3] = ["capture.pcap", "capture-b.pcap", "capture-c.pcap"];
 
-/// Os tipos do sentido pedido: (índice do token, separador, valor).
-fn keys(corpus: &str, run: &str, role: MessageRole) -> BTreeSet<(usize, u8, String)> {
+fn analyse(corpus: &str, run: &str) -> TypeAnalysis {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(corpus)
@@ -28,6 +27,11 @@ fn keys(corpus: &str, run: &str, role: MessageRole) -> BTreeSet<(usize, u8, Stri
         analysis.unassigned
     );
     analysis
+}
+
+/// Os tipos do sentido pedido: (índice do token, separador, valor).
+fn keys(corpus: &str, run: &str, role: MessageRole) -> BTreeSet<(usize, u8, String)> {
+    analyse(corpus, run)
         .types
         .iter()
         .filter(|kind| kind.role == role)
@@ -40,10 +44,7 @@ fn keys(corpus: &str, run: &str, role: MessageRole) -> BTreeSet<(usize, u8, Stri
 }
 
 fn expected(index: usize, values: &[&str]) -> BTreeSet<(usize, u8, String)> {
-    values
-        .iter()
-        .map(|value| (index, b' ', (*value).to_owned()))
-        .collect()
+    values.iter().map(|value| (index, b' ', (*value).to_owned())).collect()
 }
 
 #[test]
@@ -60,6 +61,31 @@ fn given_varying_client_headers_when_inferring_then_the_method_is_the_key_in_eve
             expected(1, &["200", "401"]),
             "{run}"
         );
+    }
+}
+
+#[test]
+fn given_several_actions_per_path_when_inferring_then_each_action_is_a_type_in_every_capture() {
+    let actions = [
+        "/svc/device#GetClock",
+        "/svc/device#GetDeviceInfo",
+        "/svc/device#GetServices",
+        "/svc/event#PullMessages",
+        "/svc/event#Subscribe",
+        "/svc/media#GetProfiles",
+        "/svc/media#GetStreamAddress",
+        "/svc/motion#GetStatus",
+        "/svc/motion#Stop",
+    ];
+    let expected: BTreeSet<String> = actions.iter().map(|action| format!("to_device.key_{action}")).collect();
+    for run in RUNS {
+        let ids: BTreeSet<String> = analyse("soapweb", run)
+            .types
+            .into_iter()
+            .filter(|kind| kind.role == MessageRole::Request)
+            .map(|kind| kind.id)
+            .collect();
+        assert_eq!(ids, expected, "{run}");
     }
 }
 

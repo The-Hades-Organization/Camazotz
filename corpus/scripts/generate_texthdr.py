@@ -56,13 +56,14 @@ def message(start_line, headers, body=""):
     return msg
 
 
-def envelope(content):
-    return f'<?xml version="1.0"?><e:Envelope xmlns:e="urn:example:envelope"><e:Body>{content}</e:Body></e:Envelope>'
+def envelope(content, header=""):
+    head = f"<e:Header>{header}</e:Header>" if header else ""
+    return f'<?xml version="1.0"?><e:Envelope xmlns:e="urn:example:envelope">{head}<e:Body>{content}</e:Body></e:Envelope>'
 
 
 def web_exchange(rng, path, action):
     token = f"<e:Token>{hexa(rng, rng.choice((16, 32)))}</e:Token>" if rng.random() < 0.5 else ""
-    body = envelope(f'{token}<x:{action} xmlns:x="urn:example{path}"/>')
+    body = envelope(f'<x:{action} xmlns:x="urn:example{path}"/>', token)
     headers = [("Host", "device-1"), ("Content-Type", "application/soap+xml"), ("User-Agent", rng.choice(AGENTS))]
     rng.shuffle(headers)
     headers.append(("Content-Length", str(len(body))))

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use camazotz_capture::{Direction, SessionId};
-use camazotz_spec::{MessageRole, MessageType, TypeKey};
+use camazotz_spec::{MessageRole, MessageType, TypeKey, first_body_element};
 
 use crate::analyze::FlowAnalysis;
 use crate::cluster::{Clustering, cluster};
@@ -25,6 +25,9 @@ const MIN_LINK_SHARE: f32 = 0.5;
 /// dividem a tag externa quando só a ordem os liga: abaixo disso são pares espúrios, não um método. Com id ecoado cada
 /// par está provado e o piso não vale (a escrita é poucos por cento de cada tipo de resposta).
 const MIN_TLV_LINK_SHARE: f32 = 0.1;
+
+/// Parcela mínima de um sentido em linhas de pedido de alvo absoluto para o método ser a chave.
+const MIN_METHOD_SHARE: f32 = 0.9;
 
 /// Mínimo de respostas para tratar o par de tags comum como um tipo compartilhado.
 const MIN_SHARED_RESPONSES: usize = 4;
@@ -413,6 +416,8 @@ struct KeyView<'a> {
     bytes: &'a [u8],
     /// A vista acaba no meio da linha: só o espaço separa os mesmos tokens aqui e na mensagem inteira.
     cut_inside_line: bool,
+    /// O método, numa linha de pedido de alvo absoluto.
+    method: Option<&'a str>,
 }
 
 /// `Nome/1.0`: a versão que abre uma linha de estado ou fecha uma linha de pedido.
@@ -442,6 +447,7 @@ fn key_view(message: &[u8]) -> KeyView<'_> {
     let whole = KeyView {
         bytes: message,
         cut_inside_line: false,
+        method: None,
     };
     let Some(end) = message.windows(2).position(|pair| pair == b"\r\n") else {
         return whole;
@@ -458,12 +464,43 @@ fn key_view(message: &[u8]) -> KeyView<'_> {
         }
         _ => return whole,
     };
+    let method = tokens
+        .first()
+        .filter(|first| cut == Some(first.len()))
+        .filter(|first| first.iter().all(|byte| byte.is_ascii_uppercase() || *byte == b'_'))
+        .and_then(|first| std::str::from_utf8(first).ok());
     // O espaço depois do último token fica na vista: sem ele, o separador NUL leria a vista cortada como um token só.
     let cut = cut.map(|cut| line.len().min(cut + 1));
     KeyView {
         bytes: cut.map_or(line, |cut| &line[..cut]),
         cut_inside_line: cut.is_some_and(|cut| cut < line.len()),
+        method,
     }
+}
+
+/// Pedidos de alvo absoluto: a gramática da linha já diz que o método é a chave. Não vale o teto de valores distintos
+/// da busca estatística, que uma captura curta com poucas repetições de cada método estoura.
+fn method_key(views: &[KeyView]) -> Option<type_key::Proposal> {
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut noise = Vec::new();
+    for (position, view) in views.iter().enumerate() {
+        match view.method {
+            Some(method) => groups.entry(method.to_owned()).or_default().push(position),
+            None => noise.push(position),
+        }
+    }
+    let coverage = 1.0 - noise.len() as f32 / views.len().max(1) as f32;
+    (views.len() >= type_key::MIN_MESSAGES && coverage >= MIN_METHOD_SHARE).then(|| type_key::Proposal {
+        field: KeyField {
+            separator: b' ',
+            index: 0,
+        },
+        coverage,
+        confidence: coverage,
+        single_count: groups.values().filter(|members| members.len() == 1).count(),
+        groups,
+        noise,
+    })
 }
 
 /// A chave textual do sentido, procurada na linha inicial quando a mensagem é um bloco de cabeçalhos.
@@ -473,9 +510,45 @@ fn detect_type_key(
     preferred: Option<KeyField>,
 ) -> Option<type_key::Proposal> {
     let views: Vec<KeyView> = members.iter().map(|message| key_view(message)).collect();
+    if let Some(proposal) = method_key(&views) {
+        return Some(proposal);
+    }
     let bytes: Vec<&[u8]> = views.iter().map(|view| view.bytes).collect();
     let spaces_only = views.iter().any(|view| view.cut_inside_line);
     type_key::detect(&bytes, sessions, preferred).filter(|proposal| !spaces_only || proposal.field.separator == b' ')
+}
+
+/// Pedidos com a mesma chave textual e corpos XML de operações diferentes viram um grupo por operação. Só divide quando
+/// toda mensagem do grupo tem o elemento: sem ele não haveria como o simulador reconhecê-la.
+fn split_by_body_element(groups: Vec<Group>, proposal: &type_key::Proposal, bytes: &[&[u8]]) -> Vec<Group> {
+    let mut out = Vec::new();
+    for group in groups {
+        let mut by_element: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        let all = group.members.iter().all(|member| {
+            first_body_element(bytes[*member])
+                .map(|element| by_element.entry(element).or_default().push(*member))
+                .is_some()
+        });
+        if !all || by_element.len() < 2 {
+            out.push(group);
+            continue;
+        }
+        for (element, members) in by_element {
+            let mut evidence = group.evidence.clone();
+            evidence.push(format!(
+                "the body of {} of those message(s) carries the element {element:?}",
+                members.len()
+            ));
+            out.push(Group {
+                opcode: None,
+                type_key: group.type_key.clone(),
+                confidence: type_key::group_confidence(proposal, members.len()),
+                members,
+                evidence,
+            });
+        }
+    }
+    out
 }
 
 /// Infere os tipos a partir dos fluxos e da análise de mensagens (`analyses[i]` é a análise de `flows[i]`).
@@ -551,7 +624,12 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
                     result
                         .unassigned
                         .extend(proposal.noise.iter().map(|noise| indexes[*noise]));
-                    groups_from_type_key(&proposal, &indexes, members.len())
+                    let groups = groups_from_type_key(&proposal, &indexes, members.len());
+                    if role == MessageRole::Request {
+                        split_by_body_element(groups, &proposal, &bytes)
+                    } else {
+                        groups
+                    }
                 } else if let Some(proposal) = tlv_key::detect(&members) {
                     result
                         .unassigned
@@ -567,10 +645,26 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
             }
         };
         groups.sort_by_key(|group| group.members[0]);
+        // Chave textual repetida entre grupos: o id leva o elemento do corpo que os separa.
+        let shared: BTreeSet<String> = groups
+            .iter()
+            .enumerate()
+            .filter_map(|(at, group)| {
+                let value = &group.type_key.as_ref()?.value;
+                groups[..at]
+                    .iter()
+                    .any(|other| other.type_key.as_ref().is_some_and(|key| &key.value == value))
+                    .then(|| value.clone())
+            })
+            .collect();
         for (position, group) in groups.into_iter().enumerate() {
             let id = match (&group.opcode, &group.type_key) {
                 (Some(opcode), _) => format!("{}.op_{:#04x}", direction_label(direction), opcode.value),
-                (None, Some(key)) => format!("{}.key_{}", direction_label(direction), key.value),
+                (None, Some(key)) => {
+                    let element = first_body_element(bytes[group.members[0]]).filter(|_| shared.contains(&key.value));
+                    let suffix = element.map(|element| format!("#{element}")).unwrap_or_default();
+                    format!("{}.key_{}{suffix}", direction_label(direction), key.value)
+                }
                 (None, None) => format!("{}.t{:02}", direction_label(direction), position + 1),
             };
             result.types.push(InferredType {
@@ -936,6 +1030,19 @@ mod tests {
     }
 
     #[test]
+    fn given_more_methods_than_a_short_capture_repeats_when_detecting_then_the_method_is_still_the_key() {
+        let methods = ["OPTIONS", "DESCRIBE", "DESCRIBE", "SETUP", "PLAY", "TEARDOWN"];
+        let messages: Vec<Vec<u8>> = methods
+            .iter()
+            .map(|method| format!("{method} stc://10.0.0.1/a STC/1.0\r\nCSeq: 1\r\n\r\n").into_bytes())
+            .collect();
+        let refs: Vec<&[u8]> = messages.iter().map(Vec::as_slice).collect();
+        let proposal = detect_type_key(&refs, &[SessionId(0); 6], None).expect("a key");
+        assert_eq!(proposal.groups.len(), 5);
+        assert_eq!(proposal.groups["DESCRIBE"], vec![1, 2]);
+    }
+
+    #[test]
     fn given_a_path_target_when_viewing_the_key_then_the_request_line_is_left() {
         let view = key_view(b"POST /svc/a HTTP/1.1\r\nContent-Length: 275\r\n\r\nbody");
         assert_eq!(view.bytes, b"POST /svc/a HTTP/1.1");
@@ -950,7 +1057,12 @@ mod tests {
 
     #[test]
     fn given_a_message_that_is_no_header_block_when_viewing_the_key_then_it_stays_whole() {
-        for message in [&b"GET name\r\n"[..], b"GET /a HTTP/1.1\r\nnot a header", b"$\x00\x00\x02ab", b""] {
+        for message in [
+            &b"GET name\r\n"[..],
+            b"GET /a HTTP/1.1\r\nnot a header",
+            b"$\x00\x00\x02ab",
+            b"",
+        ] {
             assert_eq!(key_view(message).bytes, message);
         }
     }
