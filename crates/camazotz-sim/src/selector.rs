@@ -24,6 +24,9 @@ const MAX_SIMILARITY_TOKENS: usize = 2048;
 /// Rótulo da escolha pela troca de pedido mais parecido, quando nenhuma tem o cabeçalho igual.
 pub(crate) const SIMILAR: &str = "similar";
 
+/// A prova de senha do pedido não confere: a resposta é a recusa gravada.
+pub(crate) const PROOF_REFUSED: &str = "proof_refused";
+
 /// Os valores dos campos seletores de um pedido, na ordem da spec.
 pub(crate) type SelectorValues = Vec<Vec<u8>>;
 

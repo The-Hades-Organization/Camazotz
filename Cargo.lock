@@ -172,6 +172,7 @@ dependencies = [
  "nom",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "toml",
 ]
@@ -209,6 +210,8 @@ dependencies = [
  "camazotz-spec",
  "serde",
  "serde_json",
+ "sha1",
+ "sha2",
  "tokio",
  "toml",
 ]

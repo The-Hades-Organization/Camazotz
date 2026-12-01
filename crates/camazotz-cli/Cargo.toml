@@ -41,3 +41,4 @@ toml.workspace = true
 
 [dev-dependencies]
 nom = "8"
+sha2.workspace = true

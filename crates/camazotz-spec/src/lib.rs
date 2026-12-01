@@ -46,8 +46,8 @@ pub use field::{
     TimestampFormat, TimestampRule,
 };
 pub use framing::{
-    FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming, StreamFraming,
-    StreamFramings,
+    ChunkedBody, FIRST_STATUS_BYTE, MAX_STATUS_DATA_BYTES, StatusBlock, StatusDataBytes, StatusFraming, StreamFraming,
+    StreamFramings, chunked_body, is_chunked_value,
 };
 pub use json_scan::{
     JsonNode, JsonScan, MAX_DEPTH as JSON_MAX_DEPTH, MAX_NODES as JSON_MAX_NODES, item_path, key_path,
