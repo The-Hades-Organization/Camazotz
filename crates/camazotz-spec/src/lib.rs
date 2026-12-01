@@ -8,6 +8,7 @@
 
 mod actions;
 mod body;
+mod body_key;
 mod checksum;
 mod compare;
 mod data;
@@ -32,6 +33,7 @@ pub use actions::MessageActions;
 pub use body::{
     BodySchema, JsonClass, JsonField, JsonTimestampFormat, JsonType, LengthRange, MessageBody, NumericRange,
 };
+pub use body_key::{BodyKey, first_body_element};
 pub use checksum::encode_value;
 pub use compare::{
     Change, ChangeKind, CompareError, Comparison, LAYOUT_SIMILARITY_MIN, Summary, TypeRef, UNCERTAIN_CONFIDENCE_BELOW,

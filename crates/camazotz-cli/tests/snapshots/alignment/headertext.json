@@ -1479,6 +1479,20 @@
       },
       "direction": "device_to_client",
       "role": "response",
+      "responds_to": "to_device.key_/stats",
+      "responds_to_also": [
+        "to_device.key_/config",
+        "to_device.key_/info",
+        "to_device.key_/items",
+        "to_device.key_/items/1",
+        "to_device.key_/items/2",
+        "to_device.key_/items/3",
+        "to_device.key_/items/4",
+        "to_device.key_/items/5",
+        "to_device.key_/items/6",
+        "to_device.key_/status",
+        "to_device.key_/version"
+      ],
       "fields": [
         {
           "name": "field_00",
@@ -2461,6 +2475,13 @@
           "stddev_ms": 35.882,
           "min_ms": 11.086,
           "max_ms": 161.577
+        },
+        "response_time": {
+          "samples": 59,
+          "mean_ms": 29.102,
+          "stddev_ms": 17.557,
+          "min_ms": 1.366,
+          "max_ms": 59.002
         }
       },
       {

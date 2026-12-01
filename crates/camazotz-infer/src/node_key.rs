@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use camazotz_spec::{MessageRole, MessageType, Spec, SpecError, StructureShape, TlvTypeKey, walk_blocks};
+use camazotz_spec::{
+    BodyKey, MessageRole, MessageType, Spec, SpecError, StructureShape, TlvTypeKey, first_body_element, walk_blocks,
+};
 
 use crate::flow::Flow;
 use crate::message_types::TypeAnalysis;
@@ -60,10 +62,31 @@ fn outer_step(nodes: &[camazotz_spec::StructureNode]) -> Option<String> {
     outer.next().is_none().then_some(first)
 }
 
-/// Acrescenta `tlv_keys` quando um grupo de tipos de pedido com a mesma tag externa tem, para cada tipo, um nó de
+/// A subchave de cada tipo de pedido que divide a chave textual com outro: o elemento do corpo das mensagens dele. A
+/// lista é refeita a cada chamada.
+fn body_keys(spec: &Spec, flows: &[Flow], types: &TypeAnalysis) -> Vec<BodyKey> {
+    let requests = || types.types.iter().filter(|kind| kind.role == MessageRole::Request);
+    requests()
+        .filter(|kind| {
+            kind.type_key.is_some()
+                && requests().any(|other| other.id != kind.id && other.type_key == kind.type_key)
+                && spec.messages.iter().any(|message| message.id == kind.id)
+        })
+        .filter_map(|kind| {
+            let first = *kind.messages.first()?;
+            Some(BodyKey {
+                message: kind.id.clone(),
+                element: first_body_element(message_bytes(flows, types, first))?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Acrescenta `body_keys` aos tipos de pedido de mesma chave textual e `tlv_keys` quando um grupo de tipos de pedido com a mesma tag externa tem, para cada tipo, um nó de
 /// segundo nível que o separa dos outros. Tudo ou nada por grupo: sem chave para algum tipo, nenhum do grupo a recebe
 /// e a especificação sai igual.
 pub fn with_tlv_keys(mut spec: Spec, flows: &[Flow], types: &TypeAnalysis) -> Result<Spec, SpecError> {
+    spec.body_keys = body_keys(&spec, flows, types);
     let bytes = |message: usize| message_bytes(flows, types, message);
     // Grupos: (direção, tag externa) -> tipos com estrutura TLV.
     let mut groups: BTreeMap<(String, String), Vec<Member>> = BTreeMap::new();

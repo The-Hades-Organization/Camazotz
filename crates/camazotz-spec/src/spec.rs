@@ -63,6 +63,9 @@ pub struct Spec {
     /// própria, e na resposta comum a vários deles; ausente quando nenhum tipo precisa dela.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tlv_keys: Vec<crate::tlv_key::TlvTypeKey>,
+    /// Subchave pelo corpo XML, nos tipos de pedido que dividem a chave textual; ausente quando nenhum tipo a divide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_keys: Vec<crate::body_key::BodyKey>,
     /// Enquadramento por sentido quando os tipos sozinhos não dizem onde cada mensagem termina (bloco de cabeçalhos
     /// de texto com corpo de tamanho declarado); ausente quando cada tipo traz o seu tamanho ou marcadores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +96,7 @@ impl Spec {
             overrides: Vec::new(),
             selectors: Vec::new(),
             tlv_keys: Vec::new(),
+            body_keys: Vec::new(),
             framing: None,
         }
     }
@@ -144,6 +148,7 @@ impl Spec {
         crate::structure::validate(&self.structures, &self.messages)?;
         crate::selector::validate(&self.selectors, &self.messages, &self.bodies)?;
         crate::tlv_key::validate(&self.tlv_keys, &self.messages, &self.structures)?;
+        crate::body_key::validate(&self.body_keys, &self.messages)?;
         for mark in &self.sensitive {
             let known = self
                 .messages

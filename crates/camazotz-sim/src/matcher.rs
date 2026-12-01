@@ -2,6 +2,7 @@
 
 use camazotz_spec::{
     Direction, Field, MessageRole, MessageType, SemanticClass, Spec, StructureShape, TYPE_KEY_HEADER_REACH, TlvTypeKey,
+    first_body_element,
 };
 
 use crate::wire::{NumberFormat, Place};
@@ -212,13 +213,25 @@ pub fn classify(messages: &[MessageType], direction: Direction, bytes: &[u8]) ->
 /// segundo nível (`Spec::tlv_keys`): o tipo com chave casa quando o nó está na mensagem, o opcode (se ele tem um) e as
 /// constantes externas conferem; os outros tipos são escolhidos como antes, sem os que têm chave, que só valem pela chave.
 pub fn classify_in(spec: &Spec, direction: Direction, bytes: &[u8]) -> Option<usize> {
-    if spec.tlv_keys.is_empty() {
+    if spec.tlv_keys.is_empty() && spec.body_keys.is_empty() {
         return classify(&spec.messages, direction, bytes);
     }
-    let keyed = |index: usize| spec.tlv_key_of(index).is_some();
+    // Tipos de mesma chave textual: só a subchave do corpo os separa, e eles só valem por ela.
+    let element = first_body_element(bytes);
+    let by_body = spec.messages.iter().enumerate().find(|(index, message)| {
+        message.direction == direction
+            && spec
+                .body_key_of(*index)
+                .is_some_and(|key| element == Some(key.element.as_str()))
+            && matches(message, bytes)
+    });
+    if let Some((index, _)) = by_body {
+        return Some(index);
+    }
+    let keyed = |index: usize| spec.tlv_key_of(index).is_some() || spec.body_key_of(index).is_some();
     let by_key = spec.messages.iter().enumerate().find(|(index, message)| {
         message.direction == direction
-            && keyed(*index)
+            && spec.tlv_key_of(*index).is_some()
             && opcode_matches(message, bytes) != Some(false)
             && outer_constants_match(message, bytes)
             && spec.tlv_key_holds(*index, bytes) == Some(true)
