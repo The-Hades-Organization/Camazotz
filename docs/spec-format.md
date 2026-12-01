@@ -88,6 +88,8 @@ No key, secret or plugin path is written. `simulate` serves plaintext and prints
 
 A response type answers the request types in `responds_to` and `responds_to_also`. `infer` writes the list when the response has no key of its own, the pairs it found answer requests of several types keyed by a JSON token (the method), and the id the request sends comes back in the response in almost every pair (a token that changes from one request to the next). The simulator then pairs a response with any of those request types, and an `echo` field must exist in every one of them. `emit report` lists all of them under "Responds to". A pairing by arrival order alone does not write the list, since nothing proves which method the response answers.
 
+A response type of a header block protocol whose messages all open with a status line, and that has no opcode, is the exception: a status line names no operation, so `infer` links it to every request type it was paired with.
+
 ### Answered opcode values
 
 A type whose `opcode` has a `mask` covers every flag combination of that opcode. When the recording shows that only some of those values are answered, `infer` lists them in `answered_opcodes`: a value counts as answered when most of its requests have a response. The list is written only when it separates answered values from unanswered ones. The simulator classifies the request by the type as usual, advances the state machine, and sends nothing when the whole opcode is not in the list.
@@ -355,6 +357,23 @@ Several request types can share the outer tag of their structure (a get, a set a
 
 A message has the type when its structure holds the node. Types with a key match only by it (and by their opcode, if they have one); the other types are chosen as before. `infer` writes the keys only when every type of a group sharing an outer tag has one (tag or short leaf value present in at least 90% of the type and in at most 10% of the others, and distinct between types) and the keys recognise the recorded requests of each type. When a single response type answers several request types and every message opens with the outer tag, that type has no opcode. Its only depth-2 block is written as its key, which happens only if no other response type has that node. A specification without `tlv_keys` loads and behaves as before.
 
+## Type keys by body element
+
+Requests of a header block protocol can share a text key (the same path) and ask for different operations in an XML body. The optional top-level array `body_keys` names the element per request type:
+
+```json
+"body_keys": [
+  { "message": "to_device.t01", "element": "GetClock" }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `message` | `id` of a type with a `type_key`; at most one key per type. |
+| `element` | Local name (no namespace prefix) of the first child of the `Body` of an XML envelope (`Envelope`), or of the root element otherwise. |
+
+A request has the type only when the element of its body is `element`. A specification without `body_keys` loads and behaves as before. `compare`, the exporters, the `diff` rules, `coverage`, `fidelity` between two targets and the review matching ignore it. In `compare`, types that share a path are paired by layout, so a removed operation may not be reported as `type_removed`.
+
 ## Data
 
 Optional `data` section: which message types read or write the device's data, and which written field shows up in which read. It is what lets the simulator reach N3 (stateful data). Omitted when `infer` finds no link.
@@ -483,6 +502,7 @@ The optional `segmentation` object on a message type records where the two field
 - `fallback_reason` is set at a level other than `replay`;
 - a body names a type or field that does not exist, repeats a path or has a path that does not start with `$`;
 - a `tlv_keys` entry names a type that does not exist, is neither a request nor a response with `responds_to_also` or has no `tlv` structure, repeats a type, has a `path` that is not two hexadecimal steps or not a node of the structure, or a `value` that is not lowercase hexadecimal (or sits on a block);
+- a `body_keys` entry names a type that does not exist or has no `type_key`, has an empty `element` or repeats a type;
 - a structure names a type or field that does not exist, two structures name the same field, a path is malformed, repeats or names a parent that is not `constructed`, `max_depth` is outside 1 to 8 or below the depth of a path, a `fixed` tag or length has a width other than 1, 2 or 4, an `echo` node names a `request_path` that is not a node of a structure of the request type, a `count_field` does not exist or is not before `field`, or a record has no field of width above 0;
 - a field has width 0 or an `offset + width` that overflows;
 - a `segmentation` has an `agreement` outside 0–1, a disputed `offset` at or beyond the end of the longest field of the type, or a `support` on an `alignment` entry or outside 0–1;

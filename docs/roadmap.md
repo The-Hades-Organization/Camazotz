@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.3.3 fixes the typing of text protocols, pairing across connections and the choice among recorded replies, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -115,6 +115,18 @@ Fix release, still offline.
 | Framing | Header blocks with chunked bodies, with the new corpus `httpchunked` |
 | Simulator | Recorded refusal for a wrong password proof (`simulate --password-file`), with the new corpus `httpauth` |
 | Review | `compare` reports changes of width source, sensitive path and framing |
+
+## v0.3.3: text protocol types, connections and recorded replies, delivered 2026-12-01
+
+Fix release, still offline.
+
+| Area | Change |
+|---|---|
+| Types | Text header-block protocols typed by the start line, and by the first element of the XML body when requests share a path, with the new corpora `soapweb` and `streamctl` |
+| Simulator | Responses paired within their own connection, with the new corpus `interleaved` |
+| Simulator | Fuller reply preferred when recorded replies of one request type tie, with the new corpus `playvariant` |
+| Simulator | Password proofs: refusal taken only from a wrong password of the same credential, values glued to `:` or `=` read without the sign |
+| Review | `compare` reports added and removed sensitive marks, changes of mark kind and of delimiter |
 
 ## v0.4.0: active modes and other buses
 

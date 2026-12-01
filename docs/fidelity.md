@@ -23,6 +23,8 @@ The simulator keeps a current state per session, taken from the `states` section
 - A request type the spec does not expect in that state is a deviation. The policy, set with `simulate --state-policy`, decides what happens: `lenient` (default) answers by replay, keeps the state and logs the deviation; `strict` does not answer and logs the refusal.
 - When the spec marks handshake or authentication states, `strict` refuses loop messages (`setup_incomplete`) until the session has passed through them. A new connection starts again at the initial state.
 - When several recorded responses fit a request, the one recorded in the same state wins. If the state decided between different responses, the response is tagged N2.
+- A recorded response belongs to a request of its own connection: with simultaneous connections, the simulator and `fidelity` never pair across them.
+- Among text header-block replies of the same type and start line that request content, selectors and state leave tied, one whose headers are a strict subset of another's is dropped, so the fuller reply is served.
 
 The session log records the state before and after each message and, at the end, a summary of deviations. `diff` (normal and listening modes) reports state divergences: a message one target accepted and the other refused.
 

@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-01
+
+### Added
+
+- Optional `body_keys` in the specification: requests that share a path are split into one type each by the first element of the XML body, and the simulator matches those types by it. See `docs/spec-format.md`, "Type keys by body element".
+- JSON lines recordings accept an optional `session` field (the connection of each message), which `emit simulator` writes when the recording has more than one connection.
+- `compare` reports a sensitive mark that disappears from a field (`sensitive_mark_removed`), a change in the `kind` of a mark (`sensitive_kind_changed`) and a change of `delimiter` (`field_delimiter_changed`), all breaking, so `--fail-on-change breaking` exits non-zero on them. A mark that appears is reported as `sensitive_mark_added`, not breaking.
+- New synthetic corpora `soapweb` and `streamctl` (three captures each), `interleaved` (one capture) and `playvariant` (three captures).
+
+The specification and recording format changes are additive: specifications written by 0.3.2 still load. An older build ignores `body_keys` and `session` without an error: it does not tell apart the operations that share a path, and it can pair across simultaneous connections. In the Rust API, `Spec` gains the field `body_keys` and `ChangeKind` gains four variants.
+
+### Fixed
+
+- Text protocols made of header blocks are typed by the start line, so header values no longer become message types. A request line with an absolute target (or `*`) is keyed by its method, one with a path target by the whole line, and a status line up to the status code.
+- A status-line response type is linked to every request type it was paired with, not only to the most frequent one, so the simulator has a recorded response for each operation. Response types identified by an opcode keep the previous rule.
+- A recording with simultaneous connections pairs each response with a request of its own connection, in the simulator and in `fidelity`.
+- Ties in TLV echo pairing no longer let a repeated value replace the field that identifies the request.
+- When neither the request nor the conversation state tells recorded replies apart, one whose header names are a strict subset of another's, with the same type and start line, is no longer served, whatever the header values and the body.
+- `simulate --password-file`: a recorded response is a refusal only when a wrong password of the same credential received it, so the success of another user is no longer served to a wrong password.
+- `simulate --password-file`: a value glued to its `:` or `=` (`"ts":1700`, `ts=1700`) is read without the sign.
+
+### Known limits
+
+The 0.3.2 limits still apply, except these:
+
+- Password proofs: a value glued to its `:` or `=` is now read without the sign, and the success of another user is no longer taken for a refusal.
+- `compare` now reports a sensitive mark that appears or disappears from a field, a change in the `kind` of a mark and a change of `delimiter`.
+
+New in this version:
+
+- `compare`, the exporters, the `diff` rules, `coverage`, `fidelity` between two targets and the review matching ignore `body_keys`. In `compare`, types that share a path are paired by layout, so a removed operation may not be reported as `type_removed`.
+- The recorded conversation state is still computed over the whole recording, not per connection.
+- Password proofs: the recorded refusal is lost when every failing request differs from the passing ones in a value they all share (another header, a session cookie, an unknown user name), and a user the request does not name cannot be told apart from a wrong password. With a single passing request, a volatile value that repeats in the recording can be taken as part of the credential.
+- Preference for the fuller reply: it applies to text header blocks only, and the body does not count. A request identical to a recorded one still gets that request's recorded reply. A reply that only adds a header such as `Connection: close` is preferred too. An inferred counter has a fixed width, so a request whose number has another count of digits falls to the similar-request rule, which can still serve the shorter reply.
+- Where every status-line reply falls into one response type, a value that only some replies carry (such as a session id assigned by the device) is no longer classed as volatile and is compared byte for byte. On `playvariant` the session setup passes 1 of 4 in `fidelity`, and N1 and `request_keyed` read 89–91% where 0.3.2, which measured only 8 of the 28 to 32 exchanges, read 100%.
+- Without a key log, the `tlsrpc` corpus is measured over ciphertext and its N2 goes from 49/83 to 47/83 (N0 goes from 3/83 to 24/83). With the key log the numbers do not change.
+
 ## [0.3.2] - 2026-12-01
 
 ### Added
