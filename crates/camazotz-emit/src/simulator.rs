@@ -213,6 +213,17 @@ impl Handlers {
         Self { handlers, spontaneous }
     }
 
+    /// Cada tipo de resposta com o pedido cujo `_respond` o recebe. `before_respond` só sabe o tipo da resposta, então
+    /// o tipo compartilhado por vários pedidos fica com o primeiro: um braço repetido no `match` seria inalcançável.
+    fn respond_dispatch(&self) -> Vec<(&str, &Handler)> {
+        let mut taken = BTreeSet::new();
+        self.handlers
+            .iter()
+            .flat_map(|handler| handler.response_ids.iter().map(move |id| (id.as_str(), handler)))
+            .filter(|(id, _)| taken.insert(*id))
+            .collect()
+    }
+
     fn render_handlers(&self) -> String {
         let mut out = String::from(
             "//! Gerado pelo Camazotz a partir da especificação: NÃO edite (é reescrito a cada `emit simulator`).\n\
@@ -225,15 +236,29 @@ impl Handlers {
              \x20   /// A sessão abriu.\n    fn session_opened(&self, opened: SessionOpened) {}\n\n\
              \x20   /// A sessão fechou.\n    fn session_closed(&self, closed: SessionClosed<'_>) {}\n",
         );
+        let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
             if !handler.response_ids.is_empty() {
                 let _ = write!(
                     out,
                     "\n    /// Antes da resposta ao pedido `{}`; `call.draft_field(nome)` lê o que o simulador montou.\n\
-                     \x20   /// Campos do pedido: {}.\n\
-                     \x20   fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {{}}\n",
+                     \x20   /// Campos do pedido: {}.\n",
                     handler.request_id,
                     list(&handler.docs),
+                );
+                for (response_id, owner) in &dispatched {
+                    if owner.request_id != handler.request_id && handler.response_ids.iter().any(|id| id == response_id)
+                    {
+                        let _ = writeln!(
+                            out,
+                            "    /// A resposta `{response_id}` é compartilhada e passa só por `{}_respond`, não por aqui.",
+                            owner.ident
+                        );
+                    }
+                }
+                let _ = writeln!(
+                    out,
+                    "    fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {{}}",
                     handler.ident
                 );
             }
@@ -273,8 +298,15 @@ impl Handlers {
         }
         out.push_str("            _ => WriteDecision::Accept,\n        }\n    }\n\n");
         out.push_str("    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {\n        match call.message_type {\n");
-        for handler in self.handlers.iter().filter(|handler| !handler.response_ids.is_empty()) {
-            let patterns: Vec<String> = handler.response_ids.iter().map(|id| format!("{id:?}")).collect();
+        for handler in &self.handlers {
+            let patterns: Vec<String> = dispatched
+                .iter()
+                .filter(|(_, owner)| owner.request_id == handler.request_id)
+                .map(|(id, _)| format!("{id:?}"))
+                .collect();
+            if patterns.is_empty() {
+                continue;
+            }
             let _ = writeln!(
                 out,
                 "            {} => self.0.{}_respond(call, edit),",
@@ -368,6 +400,29 @@ mod tests {
         assert_eq!(sanitize("Read-Holding.Request"), "read_holding_request");
         assert_eq!(sanitize("0x03"), "t_0x03");
         assert_eq!(sanitize("--"), "t_");
+    }
+
+    #[test]
+    fn a_response_shared_by_two_requests_gets_a_single_match_arm() {
+        let handler = |ident: &str| Handler {
+            ident: ident.to_owned(),
+            request_id: ident.to_owned(),
+            response_ids: vec!["shared".to_owned()],
+            writes: false,
+            docs: Vec::new(),
+        };
+        let handlers = Handlers {
+            handlers: vec![handler("first"), handler("second")],
+            spontaneous: Vec::new(),
+        };
+        let code = handlers.render_handlers();
+        assert_eq!(code.matches("\"shared\" =>").count(), 1, "{code}");
+        assert!(
+            code.contains("\"shared\" => self.0.first_respond(call, edit),"),
+            "{code}"
+        );
+        assert!(code.contains("fn second_respond"), "{code}");
+        assert!(code.contains("passa só por `first_respond`"), "{code}");
     }
 
     #[test]

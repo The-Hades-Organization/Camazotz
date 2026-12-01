@@ -45,7 +45,7 @@ impl Source {
         }
     }
 
-    /// A file goes through the same reader as the other commands; both paths keep `delay_ms` and `session`.
+    /// O arquivo passa pelo mesmo leitor dos demais comandos; os dois caminhos preservam `delay_ms` e `session`.
     pub(super) fn recording(&self, profile: &Profile) -> Result<Recording, CliError> {
         match self {
             Self::File(path) => Dataset::load(path, profile)?.recording(),
