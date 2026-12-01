@@ -271,7 +271,7 @@ fn pair_by_echo(
     (pairs, total_responses)
 }
 
-/// O melhor bloco depois do primeiro filho lê o id melhor que o eco já achado (`current`).
+/// O melhor bloco depois do primeiro filho lê o id melhor que a janela fixa já achada (`current`).
 ///
 /// Uma janela fixa só acerta o id enquanto o que vem antes e o próprio id têm sempre o mesmo tamanho: com id de largura
 /// variável ela perde parte das respostas e, nas outras, casa pedaços de valores por coincidência, que mudam de uma
@@ -342,8 +342,10 @@ pub(crate) fn pair(
         (echo, pairs, responses)
     };
     let mut found = detect_echo(sessions, bytes, &candidates).map(paired);
-    // Token é cabeçalho de texto: não há bloco para ler.
-    if !matches!(&found, Some((echo, ..)) if matches!(echo.extract, Extract::Token(_)))
+    // Só a janela fixa depende do tamanho do que vem antes: um eco já lido por bloco ou por token de texto fica.
+    if found
+        .as_ref()
+        .is_none_or(|(echo, ..)| matches!(echo.extract, Extract::Window { .. }))
         && let Some((block, block_pairs, responses)) =
             detect_echo(sessions, bytes, &node_candidates(1..MAX_NODE_CHILD)).map(paired)
         && block_reads_better(
