@@ -31,8 +31,8 @@ The 0.3.1 limits still apply, except these:
 New in this version:
 
 - Password proofs: no HMAC, no other hash functions, no digests over three or more values or over values joined with separators. A refusal that shares the first line with accepted responses is not recognised. `fidelity`, `diff` and the emitted simulator do not take the password.
-- Password proofs: a request without one of the values of the digest is not judged and can write to the device state; names are matched with their letter case; an unquoted value glued to its `:` or `=` is read with that sign; a SHA-1 proof is accepted where the recording used SHA-256 (and the other way round); a success that no request with a passing proof received can be taken for a refusal; and a refused request still advances the state machine.
-- `compare` marks every framing difference as breaking, including one that only comes from what each capture held (for example, a chunked body present in one of them).
+- Password proofs: an unquoted value glued to its `:` or `=` is read with that sign, so the simulator may find no proof and not start; and a success that no request with a passing proof received can be taken for a refusal and served to a wrong password.
+- `compare` marks every framing difference as breaking, including one that only comes from what each capture held (for example, a chunked body present in one of them). A change of sensitive `path`s depends in the same way on the paths each capture held.
 - `compare` does not report a sensitive mark that appears or disappears from a field, a change in the `kind` of a mark, or a change of `delimiter`.
 - Chunked bodies: a response to `HEAD` that announces a chunked body and has none is not recognised, and an echoed value of a different length inside a chunked body does not rewrite the chunk size (not measured).
 - TLV: the number of response types inferred for `tlvrandid` still differs between its captures (3 or 4), although all of them echo the id.

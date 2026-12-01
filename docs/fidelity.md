@@ -38,9 +38,9 @@ Some clients prove the password inside each request with a digest over values th
 
 - a proof that checks out is answered as before, never with a recorded refusal;
 - a proof that does not is answered with the recorded refusal (logged `proof_refused`) and writes nothing to the device state. A refusal is a response whose type and first line only requests with a failing proof received. Without one in the recording the request gets no response;
-- a request without the proof, or without one of the values the digest is made of, is not judged: it is answered as without the flag, and a write is applied.
+- a request without the proof is not judged.
 
-The simulator does not start when no recorded request proves the given password. Not covered: HMAC, other hash functions, digests over three or more values or over values joined with separators, and refusals that share the first line with accepted responses. Also limits of the current check: names are matched with their letter case; an unquoted value glued to its `:` or `=` (compact JSON numbers, `key=value` pairs) is read together with that sign, and the simulator may then find no proof; the algorithm is taken from the length of the value received, so a SHA-1 proof is accepted where the recording used SHA-256 (and the other way round); a response that no passing request received counts as a refusal, even when it is a success of another user; and a refused request still advances the conversation state machine. `fidelity` and `diff` do not take the password.
+The simulator does not start when no recorded request proves the given password. Not covered: HMAC, other hash functions, digests over three or more values or over values joined with separators, and refusals that share the first line with accepted responses. Two more limits: an unquoted value glued to its `:` or `=` (compact JSON numbers, `key=value` pairs) is read together with that sign, and the simulator may then find no proof and not start; and a response that no passing request received counts as a refusal, even when it is a success of another user, so a wrong password can be answered with it.
 
 ## Every response says where it came from
 
