@@ -40,6 +40,7 @@ fn emit(spec: &Path, capture: &Path, out: &Path) {
 }
 
 fn emit_named(spec: &Path, capture: &Path, out: &Path, name: &str, extra: &[&str]) {
+    let root = repo_root();
     let mut args = vec![
         "emit",
         "simulator",
@@ -52,7 +53,7 @@ fn emit_named(spec: &Path, capture: &Path, out: &Path, name: &str, extra: &[&str
         "--name",
         name,
         "--camazotz-path",
-        repo_root().to_str().unwrap(),
+        root.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
     camazotz(&args);
