@@ -408,6 +408,74 @@ fn shared_response_group(responses: &[&[u8]], requests: &[&[u8]], indexes: &[usi
     })
 }
 
+/// Onde a chave textual de uma mensagem em bloco de cabeçalhos pode estar.
+struct KeyView<'a> {
+    bytes: &'a [u8],
+    /// A vista acaba no meio da linha: só o espaço separa os mesmos tokens aqui e na mensagem inteira.
+    cut_inside_line: bool,
+}
+
+/// `Nome/1.0`: a versão que abre uma linha de estado ou fecha uma linha de pedido.
+fn is_version(token: &[u8]) -> bool {
+    let Some(slash) = token.iter().position(|byte| *byte == b'/') else {
+        return false;
+    };
+    let (name, number) = token.split_at(slash);
+    !name.is_empty()
+        && name.iter().all(u8::is_ascii_alphabetic)
+        && matches!(number, [_, major, b'.', minor] if major.is_ascii_digit() && minor.is_ascii_digit())
+}
+
+/// A linha depois da linha inicial é vazia ou um cabeçalho `Nome: valor`.
+fn opens_header_block(after: &[u8]) -> bool {
+    let name = after
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        .count();
+    after.starts_with(b"\r\n") || (name > 0 && after.get(name) == Some(&b':'))
+}
+
+/// Num bloco de cabeçalhos a chave sai só da linha inicial: os valores dos cabeçalhos mudam de tamanho e de ordem de um
+/// cliente para outro. Na linha de estado vale até o código. Na linha de pedido com alvo absoluto (ou `*`) vale só o
+/// método: o alvo leva o endereço do dispositivo. Outra mensagem fica inteira.
+fn key_view(message: &[u8]) -> KeyView<'_> {
+    let whole = KeyView {
+        bytes: message,
+        cut_inside_line: false,
+    };
+    let Some(end) = message.windows(2).position(|pair| pair == b"\r\n") else {
+        return whole;
+    };
+    let line = &message[..end];
+    if !opens_header_block(&message[end + 2..]) {
+        return whole;
+    }
+    let tokens: Vec<&[u8]> = line.split(|byte| *byte == b' ').collect();
+    let cut = match tokens.as_slice() {
+        [version, code, ..] if is_version(version) => Some(version.len() + 1 + code.len()),
+        [method, target, version] if is_version(version) => {
+            (*target == b"*" || target.windows(3).any(|part| part == b"://")).then_some(method.len())
+        }
+        _ => return whole,
+    };
+    KeyView {
+        bytes: cut.map_or(line, |cut| &line[..cut]),
+        cut_inside_line: cut.is_some_and(|cut| cut < line.len()),
+    }
+}
+
+/// A chave textual do sentido, procurada na linha inicial quando a mensagem é um bloco de cabeçalhos.
+fn detect_type_key(
+    members: &[&[u8]],
+    sessions: &[SessionId],
+    preferred: Option<KeyField>,
+) -> Option<type_key::Proposal> {
+    let views: Vec<KeyView> = members.iter().map(|message| key_view(message)).collect();
+    let bytes: Vec<&[u8]> = views.iter().map(|view| view.bytes).collect();
+    let spaces_only = views.iter().any(|view| view.cut_inside_line);
+    type_key::detect(&bytes, sessions, preferred).filter(|proposal| !spaces_only || proposal.field.separator == b' ')
+}
+
 /// Infere os tipos a partir dos fluxos e da análise de mensagens (`analyses[i]` é a análise de `flows[i]`).
 pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
     let mut result = TypeAnalysis::default();
@@ -435,7 +503,7 @@ pub fn infer_types(flows: &[Flow], analyses: &[FlowAnalysis]) -> TypeAnalysis {
             MessageRole::Response
         };
         let sessions: Vec<SessionId> = indexes.iter().map(|index| refs[*index].session).collect();
-        let key_proposal = type_key::detect(&members, &sessions, key_field);
+        let key_proposal = detect_type_key(&members, &sessions, key_field);
         // Com chave textual no cabeçalho, um "opcode" feito só de texto é rastro de identificador, não tipo.
         let opcode_proposal = opcode::detect(&members, &excluded)
             .filter(|proposal| key_proposal.is_none() || !opcode::is_textual(&proposal.field, &members));
@@ -852,4 +920,36 @@ fn is_echo(method: PairingMethod) -> bool {
 
 fn best_pairs_are_by_method(request: &InferredType) -> bool {
     request.type_key.as_ref().is_some_and(type_key::is_json_key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_an_absolute_target_when_viewing_the_key_then_only_the_method_is_left() {
+        let view = key_view(b"OPTIONS stc://10.0.0.1:554/a STC/1.0\r\nCSeq: 1\r\n\r\n");
+        assert_eq!(view.bytes, b"OPTIONS");
+        assert!(view.cut_inside_line);
+    }
+
+    #[test]
+    fn given_a_path_target_when_viewing_the_key_then_the_request_line_is_left() {
+        let view = key_view(b"POST /svc/a HTTP/1.1\r\nContent-Length: 275\r\n\r\nbody");
+        assert_eq!(view.bytes, b"POST /svc/a HTTP/1.1");
+        assert!(!view.cut_inside_line);
+    }
+
+    #[test]
+    fn given_a_status_line_when_viewing_the_key_then_it_ends_at_the_code() {
+        let view = key_view(b"HTTP/1.1 404 Not Found\r\n\r\n");
+        assert_eq!(view.bytes, b"HTTP/1.1 404");
+    }
+
+    #[test]
+    fn given_a_message_that_is_no_header_block_when_viewing_the_key_then_it_stays_whole() {
+        for message in [&b"GET name\r\n"[..], b"GET /a HTTP/1.1\r\nnot a header", b"$\x00\x00\x02ab", b""] {
+            assert_eq!(key_view(message).bytes, message);
+        }
+    }
 }
