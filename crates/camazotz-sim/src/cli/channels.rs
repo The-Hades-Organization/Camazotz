@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 use camazotz_spec::Transport;
 use clap::{ArgAction, ArgGroup, ArgMatches, Command, CommandFactory, FromArgMatches, Parser};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use super::args::SimulateOptions;
 use super::error::{CliError, EXIT_USAGE};
 use super::manifest::Manifest;
 use super::run::run_labeled;
+use super::serve::{Served, ctrl_c, stopped};
 use super::source::{Source, Sources};
 use crate::Hooks;
 
@@ -146,17 +148,10 @@ fn assign(flag: &str, values: &[String], served: &[&str]) -> Result<Assigned, Cl
                 }
                 assigned.by_channel.insert(name.to_owned(), rest.to_owned()).is_some()
             }
-            // Com um canal só, o valor sem nome é dele.
-            (None, rest) => match served {
-                [only] => assigned
-                    .by_channel
-                    .insert((*only).to_owned(), rest.to_owned())
-                    .is_some(),
-                _ => assigned.plain.replace(rest.to_owned()).is_some(),
-            },
+            (None, rest) => assigned.plain.replace(rest.to_owned()).is_some(),
         };
         if repeated {
-            return Err(CliError::usage(format!("{flag} is given twice for the same channel")));
+            return Err(twice(flag));
         }
     }
     Ok(assigned)
@@ -164,14 +159,23 @@ fn assign(flag: &str, values: &[String], served: &[&str]) -> Result<Assigned, Cl
 
 /// Uma opção que não tem sentido igual para todos os canais exige o nome do canal quando há vários.
 fn only_by_channel(flag: &str, values: &[String], served: &[&str]) -> Result<BTreeMap<String, String>, CliError> {
-    let assigned = assign(flag, values, served)?;
-    match assigned.plain {
-        Some(plain) => Err(CliError::usage(format!(
+    let mut assigned = assign(flag, values, served)?;
+    match (assigned.plain, served) {
+        (None, _) => Ok(assigned.by_channel),
+        // Com um canal só, o valor sem nome é dele.
+        (Some(plain), [only]) => match assigned.by_channel.insert((*only).to_owned(), plain) {
+            Some(_) => Err(twice(flag)),
+            None => Ok(assigned.by_channel),
+        },
+        (Some(plain), _) => Err(CliError::usage(format!(
             "{flag} {plain}: with several channels write {flag} <channel>={plain} (channels: {})",
             served.join(", ")
         ))),
-        None => Ok(assigned.by_channel),
     }
+}
+
+fn twice(flag: &str) -> CliError {
+    CliError::usage(format!("{flag} is given twice for the same channel"))
 }
 
 fn address(flag: &str, text: &str) -> Result<SocketAddr, CliError> {
@@ -183,7 +187,10 @@ fn address(flag: &str, text: &str) -> Result<SocketAddr, CliError> {
 fn refuse_shared<'a>(flag: &str, paths: impl Iterator<Item = &'a PathBuf>) -> Result<(), CliError> {
     let mut seen = HashSet::new();
     for path in paths {
-        if !seen.insert(path) {
+        // `out` e `./out` são o mesmo arquivo.
+        let full =
+            std::path::absolute(path).map_err(|err| CliError::usage(format!("{flag} {}: {err}", path.display())))?;
+        if !seen.insert(full) {
             return Err(CliError::usage(format!(
                 "{flag} {}: two channels cannot share it",
                 path.display()
@@ -257,7 +264,8 @@ fn plan(manifest: &'static str, channels: Vec<BuiltInChannel>, parsed: Parsed) -
         options.log = log.remove(name).map(PathBuf::from);
         options.events = events.remove(name).map(PathBuf::from);
         options.password_file = password.remove(name).map(PathBuf::from);
-        // Um diretório comum ganha uma pasta por canal: o arquivo do dispositivo tem o mesmo nome em todos.
+        // Um diretório sem canal ganha uma pasta por canal, mesmo com `--channel`: o arquivo do dispositivo tem o mesmo
+        // nome em todos, e o estado não pode mudar de lugar conforme quantos canais estão no ar.
         options.state_dir = match (state.by_channel.remove(name), &state.plain) {
             (Some(dir), _) => Some(PathBuf::from(dir)),
             (None, Some(common)) => Some(PathBuf::from(common).join(name)),
@@ -286,33 +294,49 @@ fn plan(manifest: &'static str, channels: Vec<BuiltInChannel>, parsed: Parsed) -
 }
 
 /// Um canal até o fim.
-async fn serve(channel: Planned) -> Result<(), CliError> {
-    // O cliente UDP não escuta o Ctrl-C, e basta outro canal escutá-lo para o sinal deixar de encerrar o processo.
+async fn serve(channel: Planned, stop: watch::Receiver<bool>) -> Result<(), CliError> {
+    // O cliente UDP não tem aviso de parada no laço dele.
     let udp_client =
         channel.options.connect.is_some() && channel.sources.spec.spec()?.protocol.transport == Transport::Udp;
-    let running = run_labeled(&channel.sources, &channel.options, channel.hooks, Some(channel.name));
+    let served = Served {
+        name: channel.name,
+        stop,
+    };
+    let running = run_labeled(&channel.sources, &channel.options, channel.hooks, Some(served.clone()));
     if !udp_client {
         return running.await;
     }
     tokio::select! {
         ended = running => ended,
-        signal = tokio::signal::ctrl_c() => {
-            signal.map_err(|err| CliError::context("cannot wait for Ctrl-C", err))
-        }
+        () = stopped(Some(served)) => Ok(()),
     }
 }
 
-/// Roda todos até o fim; a falha de um não para os outros. Devolve as falhas, na ordem dos canais.
+/// Roda todos até o fim; a falha de um não para os outros, e o Ctrl-C para todos. Devolve as falhas, na ordem dos
+/// canais.
 async fn supervise(planned: Vec<Planned>) -> Vec<(&'static str, CliError)> {
     let mut tasks = JoinSet::new();
     let mut running = HashMap::new();
+    let (stop, stopping) = watch::channel(false);
     for (index, channel) in planned.into_iter().enumerate() {
         let name = channel.name;
-        let task = tasks.spawn(serve(channel));
+        let task = tasks.spawn(serve(channel, stopping.clone()));
         running.insert(task.id(), (index, name));
     }
     let mut failures = Vec::new();
-    while let Some(joined) = tasks.join_next_with_id().await {
+    let interrupt = ctrl_c();
+    tokio::pin!(interrupt);
+    let mut interrupted = false;
+    loop {
+        let joined = tokio::select! {
+            joined = tasks.join_next_with_id() => joined,
+            () = &mut interrupt, if !interrupted => {
+                interrupted = true;
+                stop.send_replace(true);
+                continue;
+            }
+        };
+        let Some(joined) = joined else { break };
         let (id, outcome) = match joined {
             Ok((id, outcome)) => (id, outcome),
             // Um pânico fica contido no canal em que aconteceu.
@@ -440,6 +464,14 @@ mod tests {
     }
 
     #[test]
+    fn given_a_common_state_dir_when_serving_one_channel_then_it_keeps_the_folder_it_has_with_all() {
+        let channels = planned(&["--channel", "mgmt", "--state-dir", "state"]).expect("plano");
+        assert_eq!(channels[0].options.state_dir, Some(PathBuf::from("state/mgmt")));
+        let own = planned(&["--channel", "mgmt", "--state-dir", "mgmt=own"]).expect("plano");
+        assert_eq!(own[0].options.state_dir, Some(PathBuf::from("own")));
+    }
+
+    #[test]
     fn given_per_channel_files_when_planning_then_each_channel_gets_its_own() {
         let channels =
             planned(&["--log", "bus=b.jsonl", "--log", "mgmt=m.jsonl", "--state-dir", "state"]).expect("plano");
@@ -467,7 +499,8 @@ mod tests {
     fn given_an_ambiguous_or_clashing_value_when_planning_then_it_is_a_usage_error() {
         assert!(refused(&["--log", "x.jsonl"]).contains("<channel>="));
         assert!(refused(&["--log", "other=x.jsonl"]).contains("no channel `other`"));
-        assert!(refused(&["--log", "bus=x", "--log", "mgmt=x"]).contains("cannot share"));
+        assert!(refused(&["--log", "bus=x", "--log", "mgmt=./x"]).contains("cannot share"));
+        assert!(refused(&["--channel", "bus", "--log", "bus=x", "--log", "y"]).contains("twice"));
         assert!(refused(&["--log", "bus=x", "--log", "bus=y"]).contains("twice"));
         assert!(refused(&["--channel", "other"]).contains("channels: bus, mgmt"));
         assert!(refused(&["--filter", "port=1"]).contains("--filter"));

@@ -11,7 +11,7 @@ authors.workspace = true
 [features]
 default = []
 # A execução do `camazotz simulate` como biblioteca (módulo `cli`): opções, leitura de capturas e rede.
-cli = ["dep:camazotz-capture", "dep:camazotz-infer", "dep:clap", "tokio/signal"]
+cli = ["dep:camazotz-capture", "dep:camazotz-infer", "dep:clap", "tokio/signal", "tokio/sync"]
 # Decifração TLS com key log nas fontes lidas pelo módulo `cli`.
 tls = ["cli", "camazotz-capture/tls"]
 

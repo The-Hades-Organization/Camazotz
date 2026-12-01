@@ -101,7 +101,7 @@ it dials only with `--connect`.
 | `--log [NAME=]FILE` | One file per channel; two channels cannot share one |
 | `--events [NAME=]FILE` | The events name message type ids, which belong to one specification |
 | `--password-file [NAME=]FILE` | The proof is part of one protocol |
-| `--state-dir [NAME=]DIR` | A plain `DIR` gives each channel `DIR/<channel>` |
+| `--state-dir [NAME=]DIR` | A plain `DIR` gives each channel `DIR/<channel>`, also with `--channel` |
 | `--spec FILE`, `--recording FILE` | Replace the source of one channel: need `--channel`. With `--recording` there is no default address, as in `simulate` |
 | Every other option | Applies to every channel served. The same `--seed` and identity make them one device |
 

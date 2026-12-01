@@ -9,7 +9,7 @@ use camazotz_spec::Spec;
 use super::args::SimulateOptions;
 use super::error::CliError;
 use super::identities::{Identities, identities};
-use super::serve::{run_fleet, run_single};
+use super::serve::{Served, run_fleet, run_single};
 use super::source::{Source, Sources};
 use crate::{
     DEFAULT_DEVICE, DeviceStore, EventScript, Fleet, FleetConfig, Hooks, Options, Plan, SessionLog, SimError, Simulator,
@@ -26,12 +26,12 @@ pub async fn run(sources: &Sources, args: &SimulateOptions, hooks: Option<Arc<dy
     run_labeled(sources, args, hooks, None).await
 }
 
-/// Como [`run`]; `channel` diz, no anúncio de cada endereço, de que canal ele é.
+/// Como [`run`]; `served` diz de que canal se trata e quando parar, num executável de vários.
 pub(super) async fn run_labeled(
     sources: &Sources,
     args: &SimulateOptions,
     hooks: Option<Arc<dyn Hooks>>,
-    channel: Option<&str>,
+    served: Option<Served>,
 ) -> Result<(), CliError> {
     if args.listen.is_none() && args.connect.is_none() {
         return Err(CliError::usage("pass --listen <ADDR> or --connect <ADDR>"));
@@ -116,7 +116,7 @@ pub(super) async fn run_labeled(
                 args,
                 transport,
                 single(plan, log, options, events.as_ref(), hooks)?,
-                channel,
+                served,
             )
             .await
         }
@@ -128,7 +128,7 @@ pub(super) async fn run_labeled(
                 args,
                 transport,
                 single(plan, log, options, events.as_ref(), hooks)?,
-                channel,
+                served,
             )
             .await
         }
@@ -153,7 +153,7 @@ pub(super) async fn run_labeled(
                     eprintln!("seed: {} (instance {})", simulator.seed(), index + 1);
                 }
             }
-            run_fleet(args, transport, &fleet, channel).await
+            run_fleet(args, transport, &fleet, served).await
         }
     }
 }

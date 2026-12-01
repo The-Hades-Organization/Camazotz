@@ -197,7 +197,11 @@ pub fn generate_channels_simulator(options: &ChannelsSimulatorOptions) -> Result
              hooks: Some(Arc::new(handlers::{module}::Dispatch::new(hooks::{module}::Behavior::default()))),\n        \
              }},\n"
         );
-        let _ = write!(methods, "\n### Channel `{name}`\n\n{}", method_list(&handlers));
+        let _ = write!(
+            methods,
+            "\n### Channel `{name}` (`src/hooks/{module}.rs`)\n\n{}",
+            method_list(&handlers)
+        );
         files.extend([
             file(format!("channels/{name}/spec.json"), channel.spec.clone(), false),
             file(
@@ -231,8 +235,8 @@ fn channels_readme(options: &ChannelsSimulatorOptions, methods: &str) -> String 
          `--channel <channel>` serves only one. `--log`, `--events`, `--password-file`, `--connect` and `--state-dir` \
          also take `<channel>=<value>`. Every other option is the one of `camazotz simulate` and applies to all \
          channels (`--help` lists them). `--spec` and `--recording` replace the source of the channel named by \
-         `--channel`.\n\n## Own behavior\n\nEdit `src/hooks/<channel>.rs`: `emit simulator` never overwrites it. \
-         `src/handlers/<channel>.rs` is regenerated on every run and has one method per message type:\n{methods}",
+         `--channel`.\n\n## Own behavior\n\nEdit the hooks file of the channel, named below: `emit simulator` never overwrites it. \
+         The matching file in `src/handlers/` is regenerated on every run and has one method per message type:\n{methods}",
         name = options.name,
         channels = names.join(", ")
     )
@@ -372,15 +376,16 @@ impl Handlers {
     fn render_handlers(&self) -> String {
         let mut out = String::from(
             "//! Gerado pelo Camazotz a partir da especificação: NÃO edite (é reescrito a cada `emit simulator`).\n\
-             //! O comportamento próprio do dispositivo fica em `hooks.rs`, que implementa [`Handlers`].\n\n\
+             //! O comportamento próprio do dispositivo fica no arquivo de ganchos do usuário, que implementa [`Handlers`].\n\n\
              #![allow(unused_variables, dead_code)]\n\n\
              use camazotz_sim::{Call, Hooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};\n\n\
-             /// Um método por tipo de pedido (e por mensagem espontânea) da especificação; todos têm implementação padrão\n\
-             /// que não muda nada.\n\
+             /// Um método por tipo de pedido (e por mensagem espontânea) da especificação; todos têm implementação padrão,\n\
+             /// que não muda nada ou, numa resposta compartilhada, chama o método do primeiro pedido dela.\n\
              pub trait Handlers: Send + Sync {\n\
              \x20   /// A sessão abriu.\n    fn session_opened(&self, opened: SessionOpened) {}\n\n\
              \x20   /// A sessão fechou.\n    fn session_closed(&self, closed: SessionClosed<'_>) {}\n",
         );
+        let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
             if !handler.response_ids.is_empty() {
                 let _ = write!(
@@ -390,9 +395,13 @@ impl Handlers {
                     handler.request_id,
                     list(&handler.docs),
                 );
+                let body = match fallback(handler, &dispatched) {
+                    Some(first) => format!("{{\n        self.{}_respond(call, edit)\n    }}", first.ident),
+                    None => "{}".to_owned(),
+                };
                 let _ = writeln!(
                     out,
-                    "    fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {{}}",
+                    "    fn {}_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {body}",
                     handler.ident
                 );
             }
@@ -432,7 +441,6 @@ impl Handlers {
         }
         out.push_str("            _ => WriteDecision::Accept,\n        }\n    }\n\n");
         out.push_str("    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {\n        match call.message_type {\n");
-        let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
             let patterns: Vec<String> = dispatched
                 .iter()
@@ -498,6 +506,22 @@ impl Handlers {
         out.push_str("}\n");
         out
     }
+}
+
+/// O pedido cujo método vale quando o deste não é sobrescrito: só quando todas as respostas dele são compartilhadas e
+/// têm o mesmo primeiro pedido. Um `hooks` escrito para tratar todos no método do primeiro continua valendo.
+fn fallback<'a>(handler: &Handler, dispatched: &[(&str, Vec<&'a Handler>)]) -> Option<&'a Handler> {
+    let mut firsts = handler.response_ids.iter().map(|id| {
+        let (_, owners) = dispatched.iter().find(|(known, _)| *known == id.as_str())?;
+        owners
+            .first()
+            .copied()
+            .filter(|first| first.request_id != handler.request_id)
+    });
+    let first = firsts.next()??;
+    firsts
+        .all(|other| other.is_some_and(|other| other.request_id == first.request_id))
+        .then_some(first)
 }
 
 fn list(items: &[String]) -> String {
@@ -580,6 +604,13 @@ mod tests {
             "{code}"
         );
         assert!(code.contains("_ => self.0.first_respond(call, edit),"), "{code}");
+        // Quem só sobrescreveu o método do primeiro continua atendendo o segundo.
+        let forward = "fn second_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {\n        self.first_respond(";
+        assert!(code.contains(forward), "{code}");
+        assert!(
+            code.contains("fn first_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {}"),
+            "{code}"
+        );
     }
 
     fn empty_spec() -> String {

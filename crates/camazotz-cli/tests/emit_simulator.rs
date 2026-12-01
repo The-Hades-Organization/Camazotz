@@ -734,12 +734,17 @@ fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regen
 
     let mut running = Running::spawn(both_channels(&binary));
     let mut link = Link::connect(&running.select("lines").address, Wire::Lines);
-    for name in ["get_version", "get_item"] {
+    // `get_config` não foi sobrescrito: cai no método do primeiro pedido, `get_item`.
+    for (name, method) in [
+        ("get_version", "get_version"),
+        ("get_item", "get_item"),
+        ("get_config", "get_item"),
+    ] {
         link.send(format!("{{\"id\":1,\"method\":\"{name}\",\"params\":[]}}\n").as_bytes());
         let reply = link.receive(Wire::Lines).expect("a reply from the hook");
         assert_eq!(
             String::from_utf8_lossy(&reply),
-            format!("{name} to_device.key_{name}\n")
+            format!("{method} to_device.key_{name}\n")
         );
     }
 }

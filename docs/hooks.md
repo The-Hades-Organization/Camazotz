@@ -39,8 +39,9 @@ because message type ids are unique only within one specification:
 | `src/hooks/<module>.rs` | You. Written once, with its own `Behavior` |
 | `src/handlers/<module>.rs` | Generated on every run, with that channel's methods |
 
-`<module>` is the channel name in lowercase with `_` for `-` (a Rust keyword gets `_channel` appended). Channels share
-no state; to share some, keep it in a `static` or a module of your own. Regenerating a single-channel crate as a
+`<module>` is the channel name in lowercase, with each run of `-` and `_` turned into one `_` and none at the ends. A
+name starting with a digit gets `t_` in front, and a Rust keyword gets `_channel` appended. The crate `README.md`
+lists the file of each channel. Channels share no state; to share some, keep it in a `static` or a module of your own. Regenerating a single-channel crate as a
 multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel's file.
 
 ## The hook points
@@ -52,8 +53,10 @@ multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel'
 | `before_respond` | The reply is assembled | Read the draft (`call.draft_field`), then `set_field`, `set_json`, `replace_all` or `suppress` |
 | `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond` |
 
-A reply type that answers several requests calls the `<type>_respond` of the request received. A request the
-specification does not recognise goes to the first one's.
+A reply type that answers several requests calls the `<type>_respond` of the request received. A method you do not
+override there falls back to the first request's, so hooks that handle every case in that one method keep working. A
+request the specification does not recognise goes to the first one's too. The generated `handlers` file shows which
+methods fall back.
 
 `Call` also gives the session number, the message type, the conversation state and the request:
 `call.request_type()` is the id of its type (`None` for a spontaneous message or an unrecognised request) and
