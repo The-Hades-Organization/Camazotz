@@ -80,35 +80,95 @@ fn build(crate_dir: &Path, name: &str) -> PathBuf {
 struct Running {
     child: Child,
     address: String,
+    stderr: mpsc::Receiver<String>,
+    /// Linhas do stderr já lidas.
+    seen: Vec<String>,
 }
 
 impl Running {
-    fn start(mut command: Command) -> Self {
+    fn spawn(mut command: Command) -> Self {
         let mut child = command
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .expect("start the simulator");
-        let stderr = child.stderr.take().unwrap();
-        let (sender, receiver) = mpsc::channel();
+        let pipe = child.stderr.take().unwrap();
+        let (sender, stderr) = mpsc::channel();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(rest) = line.strip_prefix("simulator listening on ") {
-                    sender
-                        .send(rest.split_whitespace().next().unwrap_or_default().to_owned())
-                        .ok();
-                }
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                // O receptor some quando o teste acaba; o stderr continua sendo drenado.
+                sender.send(line).ok();
             }
         });
-        let mut running = Self {
+        Self {
             child,
             address: String::new(),
-        };
-        running.address = receiver
-            .recv_timeout(WAIT)
-            .expect("the simulator announced its address");
+            stderr,
+            seen: Vec::new(),
+        }
+    }
+
+    fn start(command: Command) -> Self {
+        let mut running = Self::spawn(command);
+        let line = running.wait_line("simulator listening on ");
+        running.address = announced(&line);
         running
     }
+
+    /// A primeira linha do stderr, já lida ou por vir, que contém `needle`.
+    fn wait_line(&mut self, needle: &str) -> String {
+        if let Some(line) = self.seen.iter().find(|line| line.contains(needle)) {
+            return line.clone();
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self
+                .stderr
+                .recv_timeout(left)
+                .unwrap_or_else(|err| panic!("no line with {needle:?} ({err}): {:#?}", self.seen));
+            self.seen.push(line.clone());
+            if line.contains(needle) {
+                return line;
+            }
+        }
+    }
+
+    /// O mesmo processo, visto pelo canal `name`.
+    fn select(&mut self, name: &str) -> &Self {
+        let line = self.wait_line(&format!(", channel {name})"));
+        self.address = announced(&line);
+        self
+    }
+
+    /// Manda Ctrl-C e espera o fim: código de saída e o stderr inteiro.
+    #[cfg(unix)]
+    fn interrupt(mut self) -> (Option<i32>, String) {
+        let sent = Command::new("kill")
+            .args(["-INT", &self.child.id().to_string()])
+            .status()
+            .expect("send Ctrl-C");
+        assert!(sent.success());
+        let deadline = Instant::now() + WAIT;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("poll the simulator") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the simulator ignored Ctrl-C");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        // O processo saiu: o leitor chega ao fim do stderr e solta o canal.
+        while let Ok(line) = self.stderr.recv_timeout(WAIT) {
+            self.seen.push(line);
+        }
+        (status.code(), self.seen.join("\n"))
+    }
+}
+
+/// O endereço na linha "simulator listening on ADDR (...)".
+fn announced(line: &str) -> String {
+    let (_, rest) = line.split_once("simulator listening on ").expect("a listening line");
+    rest.split_whitespace().next().expect("an address").to_owned()
 }
 
 impl Drop for Running {
@@ -284,6 +344,19 @@ fn help(mut command: Command) -> String {
     String::from_utf8(output.stdout).expect("UTF-8 help")
 }
 
+/// Os níveis das respostas de um simulador contra a gravação.
+fn levels(spec: &Path, recording: &str, got: &Conversation) -> serde_json::Value {
+    let spec = Spec::from_json(&std::fs::read_to_string(spec).unwrap()).expect("a specification");
+    let recorded = replay(recording, None);
+    let report = score_peer_replies(&spec, &recorded.requests, &recorded.replies, &got.replies, false);
+    serde_json::to_value(report.total).expect("serializable levels")
+}
+
+fn log_levels(label: &str, levels: &serde_json::Value) {
+    // Escrita direta no stderr não é capturada pelo libtest: os números ficam no log da execução.
+    writeln!(std::io::stderr(), "emit simulator fidelity {label}: {levels}").expect("write the measured levels");
+}
+
 #[test]
 fn generated_crates_match_simulate_in_options_and_fidelity() {
     // TCP texto, TCP binário e UDP; um crate por vez.
@@ -317,12 +390,8 @@ fn generated_crates_match_simulate_in_options_and_fidelity() {
         let generated = converse(&recording, &Running::start(command), wire);
         assert_eq!(generated.replies, expected.replies, "{corpus}");
 
-        let spec = Spec::from_json(&std::fs::read_to_string(&spec).unwrap()).expect("a specification");
-        let recorded = replay(&recording, None);
-        let report = score_peer_replies(&spec, &recorded.requests, &recorded.replies, &generated.replies, false);
-        let levels = serde_json::to_value(report.total).expect("serializable levels");
-        // Escrita direta no stderr não é capturada pelo libtest: os números ficam no log da execução.
-        writeln!(std::io::stderr(), "emit simulator fidelity {corpus}: {levels}").expect("write the measured levels");
+        let levels = levels(&spec, &recording, &generated);
+        log_levels(corpus, &levels);
     }
 }
 
@@ -472,4 +541,205 @@ fn a_crate_name_that_is_not_an_identifier_is_refused() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
+}
+
+/// Um canal do executável de vários canais: nome no manifesto, corpus de onde vem e como as mensagens terminam.
+const CHANNELS: [(&str, &str, Wire); 2] = [
+    ("lines", "jsonline", Wire::Lines),
+    ("frames", "modbus", Wire::LengthAtFour),
+];
+
+/// As fontes e o manifesto de um executável com os canais de [`CHANNELS`].
+struct Channels {
+    dir: PathBuf,
+}
+
+impl Channels {
+    fn prepare(name: &str) -> Self {
+        let dir = workdir(name);
+        let mut manifest = "id = \"target-01\"\n".to_owned();
+        for (channel, corpus, _) in CHANNELS {
+            let spec = dir.join(format!("{channel}.json"));
+            let capture = capture(corpus);
+            camazotz(&["infer", capture.to_str().unwrap(), "-o", spec.to_str().unwrap()]);
+            let text = std::fs::read_to_string(&spec).unwrap();
+            let port = serde_json::from_str::<serde_json::Value>(&text).unwrap()["protocol"]["port"]
+                .as_u64()
+                .expect("the corpus has one service port");
+            manifest.push_str(&format!(
+                "[[channel]]\nname = \"{channel}\"\nrole = \"server\"\ntransport = \"tcp\"\nport = {port}\n\
+                 expected_level = \"N1\"\n"
+            ));
+        }
+        std::fs::write(dir.join("manifest.toml"), manifest).unwrap();
+        Self { dir }
+    }
+
+    fn spec(&self, channel: &str) -> PathBuf {
+        self.dir.join(format!("{channel}.json"))
+    }
+
+    fn crate_dir(&self) -> PathBuf {
+        self.dir.join("crate")
+    }
+
+    fn emit(&self, name: &str) {
+        let mut args: Vec<String> = ["emit", "simulator", "--name", name, "--camazotz-path"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut push = |value: &Path| args.push(value.to_str().unwrap().to_owned());
+        push(&repo_root());
+        for (flag, value) in [("--manifest", self.dir.join("manifest.toml")), ("-o", self.crate_dir())] {
+            push(Path::new(flag));
+            push(&value);
+        }
+        for (channel, corpus, _) in CHANNELS {
+            args.extend([
+                "--spec".to_owned(),
+                format!("{channel}={}", self.spec(channel).display()),
+            ]);
+            args.extend([
+                "--recording".to_owned(),
+                format!("{channel}={}", capture(corpus).display()),
+            ]);
+        }
+        camazotz(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
+    fn recording(&self, channel: &str) -> String {
+        std::fs::read_to_string(self.crate_dir().join(format!("channels/{channel}/recording.jsonl")))
+            .expect("the built-in recording")
+    }
+}
+
+fn capture(corpus: &str) -> PathBuf {
+    repo_root().join(format!("corpus/{corpus}/capture.pcap"))
+}
+
+/// O executável com os dois canais em portas livres.
+fn both_channels(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    command.args(["--timing", "none", "--seed", "1"]);
+    for (channel, ..) in CHANNELS {
+        command.args(["--listen", &format!("{channel}=127.0.0.1:0")]);
+    }
+    command
+}
+
+#[test]
+fn one_executable_serves_every_manifest_channel_with_the_fidelity_of_simulate() {
+    let channels = Channels::prepare("channels");
+    channels.emit("device-channels");
+    let binary = build(&channels.crate_dir(), "device-channels");
+
+    let mut running = Running::spawn(both_channels(&binary));
+    for (channel, corpus, wire) in CHANNELS {
+        let recording = channels.recording(channel);
+        let spec = channels.spec(channel);
+        let expected = converse(&recording, &simulate(&spec, &capture(corpus)), wire);
+        let generated = converse(&recording, running.select(channel), wire);
+        assert_eq!(generated.replies, expected.replies, "{channel}");
+        let measured = levels(&spec, &recording, &generated);
+        assert_eq!(measured, levels(&spec, &recording, &expected), "{channel}");
+        log_levels(&format!("channel {channel} ({corpus})"), &measured);
+    }
+}
+
+#[test]
+fn channel_serves_only_that_channel_and_listen_moves_it() {
+    let channels = Channels::prepare("one-channel");
+    channels.emit("device-one-channel");
+    let binary = build(&channels.crate_dir(), "device-one-channel");
+
+    let mut command = Command::new(&binary);
+    command.args(RUN_FLAGS).args(["--channel", "frames"]);
+    let mut running = Running::spawn(command);
+    let recording = channels.recording("frames");
+    let expected = converse(
+        &recording,
+        &simulate(&channels.spec("frames"), &capture("modbus")),
+        Wire::LengthAtFour,
+    );
+    let generated = converse(&recording, running.select("frames"), Wire::LengthAtFour);
+    assert_eq!(generated.replies, expected.replies);
+    assert!(running.address.starts_with("127.0.0.1:"));
+    #[cfg(unix)]
+    {
+        let (code, stderr) = running.interrupt();
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(stderr.matches("simulator listening on ").count(), 1, "{stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_channel_that_cannot_bind_does_not_stop_the_other_one() {
+    let channels = Channels::prepare("busy-port");
+    channels.emit("device-busy-port");
+    let binary = build(&channels.crate_dir(), "device-busy-port");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("occupy a port");
+    let busy = taken.local_addr().unwrap();
+
+    let mut command = Command::new(&binary);
+    command
+        .args([
+            "--timing",
+            "none",
+            "--seed",
+            "1",
+            "--listen",
+            "lines=127.0.0.1:0",
+            "--listen",
+        ])
+        .arg(format!("frames={busy}"));
+    let mut running = Running::spawn(command);
+    running.wait_line("channel `frames` stopped: ");
+    let recording = channels.recording("lines");
+    let expected = converse(
+        &recording,
+        &simulate(&channels.spec("lines"), &capture("jsonline")),
+        Wire::Lines,
+    );
+    let generated = converse(&recording, running.select("lines"), Wire::Lines);
+    assert_eq!(generated.replies, expected.replies);
+    let (code, stderr) = running.interrupt();
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("error: channel `frames`: "), "{stderr}");
+    assert!(!stderr.contains("error: channel `lines`"), "{stderr}");
+}
+
+/// Na inferência de `jsonline`, um só tipo de resposta atende todos os pedidos, e `get_item` é o primeiro deles.
+#[test]
+fn a_shared_reply_calls_the_hook_of_each_request_and_channel_hooks_survive_regeneration() {
+    let channels = Channels::prepare("dispatch");
+    channels.emit("device-dispatch");
+    let method = |name: &str| {
+        format!(
+            "    fn to_device_key_{name}_respond(&self, call: &camazotz_sim::Call<'_>, \
+             edit: &mut camazotz_sim::ReplyEdit) {{\n        \
+             edit.replace_all(format!(\"{name} {{}}\\n\", call.request_type().unwrap_or(\"?\")).into_bytes());\n    }}\n"
+        )
+    };
+    let hooks = format!(
+        "use crate::handlers::lines::Handlers;\n\n#[derive(Default)]\npub struct Behavior;\n\n\
+         impl Handlers for Behavior {{\n{}{}}}\n",
+        method("get_item"),
+        method("get_version")
+    );
+    let path = channels.crate_dir().join("src/hooks/lines.rs");
+    std::fs::write(&path, &hooks).unwrap();
+    channels.emit("device-dispatch");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), hooks);
+    let binary = build(&channels.crate_dir(), "device-dispatch");
+
+    let mut running = Running::spawn(both_channels(&binary));
+    let mut link = Link::connect(&running.select("lines").address, Wire::Lines);
+    for name in ["get_version", "get_item"] {
+        link.send(format!("{{\"id\":1,\"method\":\"{name}\",\"params\":[]}}\n").as_bytes());
+        let reply = link.receive(Wire::Lines).expect("a reply from the hook");
+        assert_eq!(
+            String::from_utf8_lossy(&reply),
+            format!("{name} to_device.key_{name}\n")
+        );
+    }
 }

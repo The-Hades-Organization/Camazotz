@@ -11,7 +11,10 @@ const MAIN_CHANNELS: &str = include_str!("../templates/main_channels.rs.tmpl");
 
 /// Nomes que não podem ser módulo Rust.
 const KEYWORDS: &[&str] = &[
-    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else",
+    "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod",
+    "move", "mut", "override", "priv", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true",
+    "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
 /// De onde o crate gerado tira `camazotz-sim` e `camazotz-spec`.
@@ -82,7 +85,10 @@ impl fmt::Display for SimulatorError {
             Self::Name(name) => write!(f, "invalid crate name {name:?}: use letters, digits, '-' and '_'"),
             Self::ChannelName(name) => write!(f, "invalid channel name {name:?}: use letters, digits, '-' and '_'"),
             Self::ChannelModule(first, second) => {
-                write!(f, "channels {first:?} and {second:?} give the same module name: rename one of them")
+                write!(
+                    f,
+                    "channels {first:?} and {second:?} give the same module name: rename one of them"
+                )
             }
         }
     }
@@ -168,7 +174,11 @@ pub fn generate_channels_simulator(options: &ChannelsSimulatorOptions) -> Result
         write_once,
     };
     let mut files = vec![
-        file("Cargo.toml".to_owned(), cargo_toml(&options.name, &options.camazotz), false),
+        file(
+            "Cargo.toml".to_owned(),
+            cargo_toml(&options.name, &options.camazotz),
+            false,
+        ),
         file("manifest.toml".to_owned(), options.manifest.clone(), false),
     ];
     let mut declarations = String::new();
@@ -190,7 +200,11 @@ pub fn generate_channels_simulator(options: &ChannelsSimulatorOptions) -> Result
         let _ = write!(methods, "\n### Channel `{name}`\n\n{}", method_list(&handlers));
         files.extend([
             file(format!("channels/{name}/spec.json"), channel.spec.clone(), false),
-            file(format!("channels/{name}/recording.jsonl"), channel.recording.clone(), false),
+            file(
+                format!("channels/{name}/recording.jsonl"),
+                channel.recording.clone(),
+                false,
+            ),
             file(format!("src/handlers/{module}.rs"), handlers.render_handlers(), false),
             file(
                 format!("src/hooks/{module}.rs"),
@@ -603,7 +617,11 @@ mod tests {
         // `mod` é palavra reservada: o módulo ganha sufixo, os arquivos do canal mantêm o nome.
         assert_eq!(once, ["src/hooks/bus.rs", "src/hooks/mod_channel.rs"]);
         let contents = |path: &str| &files.iter().find(|f| f.path == path).unwrap().contents;
-        for path in ["channels/mod/spec.json", "channels/mod/recording.jsonl", "src/handlers/mod_channel.rs"] {
+        for path in [
+            "channels/mod/spec.json",
+            "channels/mod/recording.jsonl",
+            "src/handlers/mod_channel.rs",
+        ] {
             contents(path);
         }
         assert!(contents("src/hooks/bus.rs").contains("use crate::handlers::bus::Handlers;"));

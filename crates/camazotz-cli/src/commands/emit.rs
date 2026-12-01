@@ -6,10 +6,11 @@ use std::path::PathBuf;
 
 use camazotz_capture::{DeviceRole as CaptureRole, Direction as CaptureDirection};
 use camazotz_emit::{
-    CamazotzSource, ChannelsSimulatorOptions, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength, DissectorOptions, Emitted,
-    EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions, GeneratedFile, KaitaiError,
-    KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorChannel, SimulatorOptions,
-    generate_channels_simulator, generate_fuzz, generate_kaitai, generate_nom, generate_simulator, render_diagram, render_dissector, render_report,
+    CamazotzSource, ChannelsSimulatorOptions, DiagramFormat, DissectorAnchor, DissectorFraming, DissectorLength,
+    DissectorOptions, Emitted, EntropyFlag, FUZZ_DEFAULT_MAX_DEPTH, FUZZ_MAX_DEPTH_RANGE, FuzzError, FuzzOptions,
+    GeneratedFile, KaitaiError, KaitaiOptions, NomError, NomOptions, RecordedMessage, ReportContext, SimulatorChannel,
+    SimulatorOptions, generate_channels_simulator, generate_fuzz, generate_kaitai, generate_nom, generate_simulator,
+    render_diagram, render_dissector, render_report,
 };
 use camazotz_infer::{Framing, LengthAnchor, LengthCounts, LengthEncoding};
 use camazotz_sim::cli::manifest::Manifest;

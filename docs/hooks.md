@@ -29,6 +29,20 @@ options; see [emit.md](emit.md#simulator-crate) for the built-in sources and how
 Override in `impl Handlers for Behavior` only what you need. Regenerating after a new inference adds methods to
 `handlers.rs`; your `hooks.rs` keeps compiling because the new methods have defaults.
 
+## Several channels
+
+An executable with several channels ([emit.md](emit.md#several-channels-in-one-executable)) has one module per channel,
+because message type ids are unique only within one specification:
+
+| File | Who owns it |
+|---|---|
+| `src/hooks/<module>.rs` | You. Written once, with its own `Behavior` |
+| `src/handlers/<module>.rs` | Generated on every run, with that channel's methods |
+
+`<module>` is the channel name in lowercase with `_` for `-` (a Rust keyword gets `_channel` appended). Channels share
+no state; to share some, keep it in a `static` or a module of your own. Regenerating a single-channel crate as a
+multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel's file.
+
 ## The hook points
 
 | Hook | Called | Can |
@@ -38,11 +52,12 @@ Override in `impl Handlers for Behavior` only what you need. Regenerating after 
 | `before_respond` | The reply is assembled | Read the draft (`call.draft_field`), then `set_field`, `set_json`, `replace_all` or `suppress` |
 | `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond` |
 
-A reply type that answers several requests reaches only the first one's `<type>_respond`; use
-`call.request_field(name)` there to tell the requests apart. The doc comment in `handlers.rs` names the methods affected.
+A reply type that answers several requests calls the `<type>_respond` of the request received. A request the
+specification does not recognise goes to the first one's.
 
-`Call` also gives the session number, the message type, the conversation state and the request
-(`call.request_field(name)`). After `set_field` or `set_json` the simulator recomputes size and checksum fields;
+`Call` also gives the session number, the message type, the conversation state and the request:
+`call.request_type()` is the id of its type (`None` for a spontaneous message or an unrecognised request) and
+`call.request_field(name)` reads one of its fields. After `set_field` or `set_json` the simulator recomputes size and checksum fields;
 counters, echoes and timestamps stay as you left them. `replace_all` sends your bytes untouched.
 
 ## What the log shows

@@ -111,12 +111,26 @@ pub(super) async fn run_labeled(
         None => None,
     };
     match identities {
-        Identities::Recorded => run_single(args, transport, single(plan, log, options, events.as_ref(), hooks)?, channel).await,
+        Identities::Recorded => {
+            run_single(
+                args,
+                transport,
+                single(plan, log, options, events.as_ref(), hooks)?,
+                channel,
+            )
+            .await
+        }
         Identities::One(identity) => {
             let plan = plan
                 .with_identity(&identity, allow)
                 .map_err(|err| CliError::failure(err.to_string()))?;
-            run_single(args, transport, single(plan, log, options, events.as_ref(), hooks)?, channel).await
+            run_single(
+                args,
+                transport,
+                single(plan, log, options, events.as_ref(), hooks)?,
+                channel,
+            )
+            .await
         }
         Identities::Many(identities) => {
             let config = FleetConfig {

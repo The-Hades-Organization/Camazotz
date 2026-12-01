@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use camazotz_spec::Transport;
-use clap::{ArgAction, ArgMatches, Command, CommandFactory, FromArgMatches, Parser};
+use clap::{ArgAction, ArgGroup, ArgMatches, Command, CommandFactory, FromArgMatches, Parser};
 use tokio::task::JoinSet;
 
 use super::args::SimulateOptions;
@@ -72,13 +72,15 @@ struct Planned {
     hooks: Option<Arc<dyn Hooks>>,
 }
 
+// O grupo `mode` é redeclarado para `--listen` de um canal conviver com `--connect` de outro; a exclusão por canal é
+// conferida no plano.
 fn command(name: &'static str) -> Command {
     let mut command = Cli::command()
         .name(name)
         .about(format!(
             "Simulated device `{name}`: every channel of the target, each with its specification and recording built in"
         ))
-        .mut_group("mode", |group| group.multiple(true))
+        .group(ArgGroup::new("mode").multiple(true))
         .mut_arg("channel", |arg| {
             arg.help("Serve only this channel").long_help(None::<&str>)
         });
@@ -146,7 +148,10 @@ fn assign(flag: &str, values: &[String], served: &[&str]) -> Result<Assigned, Cl
             }
             // Com um canal só, o valor sem nome é dele.
             (None, rest) => match served {
-                [only] => assigned.by_channel.insert((*only).to_owned(), rest.to_owned()).is_some(),
+                [only] => assigned
+                    .by_channel
+                    .insert((*only).to_owned(), rest.to_owned())
+                    .is_some(),
                 _ => assigned.plain.replace(rest.to_owned()).is_some(),
             },
         };
@@ -158,11 +163,7 @@ fn assign(flag: &str, values: &[String], served: &[&str]) -> Result<Assigned, Cl
 }
 
 /// Uma opção que não tem sentido igual para todos os canais exige o nome do canal quando há vários.
-fn only_by_channel(
-    flag: &str,
-    values: &[String],
-    served: &[&str],
-) -> Result<BTreeMap<String, String>, CliError> {
+fn only_by_channel(flag: &str, values: &[String], served: &[&str]) -> Result<BTreeMap<String, String>, CliError> {
     let assigned = assign(flag, values, served)?;
     match assigned.plain {
         Some(plain) => Err(CliError::usage(format!(
@@ -277,14 +278,18 @@ fn plan(manifest: &'static str, channels: Vec<BuiltInChannel>, parsed: Parsed) -
         });
     }
     refuse_shared("--log", planned.iter().filter_map(|c| c.options.log.as_ref()))?;
-    refuse_shared("--state-dir", planned.iter().filter_map(|c| c.options.state_dir.as_ref()))?;
+    refuse_shared(
+        "--state-dir",
+        planned.iter().filter_map(|c| c.options.state_dir.as_ref()),
+    )?;
     Ok(planned)
 }
 
 /// Um canal até o fim.
 async fn serve(channel: Planned) -> Result<(), CliError> {
     // O cliente UDP não escuta o Ctrl-C, e basta outro canal escutá-lo para o sinal deixar de encerrar o processo.
-    let udp_client = channel.options.connect.is_some() && channel.sources.spec.spec()?.protocol.transport == Transport::Udp;
+    let udp_client =
+        channel.options.connect.is_some() && channel.sources.spec.spec()?.protocol.transport == Transport::Udp;
     let running = run_labeled(&channel.sources, &channel.options, channel.hooks, Some(channel.name));
     if !udp_client {
         return running.await;
@@ -436,7 +441,8 @@ mod tests {
 
     #[test]
     fn given_per_channel_files_when_planning_then_each_channel_gets_its_own() {
-        let channels = planned(&["--log", "bus=b.jsonl", "--log", "mgmt=m.jsonl", "--state-dir", "state"]).expect("plano");
+        let channels =
+            planned(&["--log", "bus=b.jsonl", "--log", "mgmt=m.jsonl", "--state-dir", "state"]).expect("plano");
         let got: Vec<_> = channels
             .iter()
             .map(|c| (c.options.log.clone(), c.options.state_dir.clone()))

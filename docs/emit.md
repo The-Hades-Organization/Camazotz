@@ -41,7 +41,7 @@ cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 | `-o DIR`, `--name NAME` | Crate directory and crate name (default `device-simulator`) |
 | `--camazotz-path DIR` | Camazotz checkout the crate depends on; without it, the published version |
 | `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
-| `--manifest FILE`, `--channel NAME` | The same, from a target manifest. The whole file is stored as `manifest.toml` |
+| `--manifest FILE`, `--channel NAME` | The same, from a target manifest. The whole file is stored as `manifest.toml`. With several channels and no `--channel`, one executable serves them all ([below](#several-channels-in-one-executable)) |
 
 `src/hooks.rs` is written only when it does not exist ([hooks.md](hooks.md)). Everything else is generated on every run.
 A `manifest.toml` left by an earlier run stays in the directory, unused, when you regenerate without `--manifest`.
@@ -70,4 +70,45 @@ With `--recording FILE` and a built-in manifest:
   manifest was when you generated the crate.
 
 The flags given to `emit simulator` to read the recording are not remembered: pass them again with `--recording FILE`,
-unless they are in the manifest. One executable serves one channel.
+unless they are in the manifest.
+
+### Several channels in one executable
+
+With a manifest of two or more channels and no `--channel`, `emit simulator` builds every channel into the crate. The
+manifest names no specification or recording, so give both once per channel; the same capture may serve several.
+`--filter` is refused here: the manifest says which packets belong to each channel.
+
+```sh
+camazotz emit simulator --manifest manifest.toml \
+    --spec bus=bus.json --recording bus=capture.pcap \
+    --spec mgmt=mgmt.json --recording mgmt=capture.pcap \
+    -o ./device-sim --camazotz-path /path/to/camazotz
+cd device-sim && cargo run --release
+```
+
+The crate holds `channels/<channel>/spec.json` and `recording.jsonl`, `manifest.toml`, and one hooks module per
+channel ([hooks.md](hooks.md#several-channels)). With `--channel`, or with a manifest of one channel, the crate is the
+single-channel one described above.
+
+Run with no arguments, each channel listens on its manifest port on `127.0.0.1`, and prints
+`simulator listening on <addr> (<transport>, channel <name>)` to stderr. A channel whose role is `client` listens too;
+it dials only with `--connect`.
+
+| Option | With several channels |
+|---|---|
+| `--channel NAME` | Serves only that channel. The values below may then omit `NAME=` |
+| `--listen [NAME=]ADDR`, `--connect [NAME=]ADDR` | One per channel, repeatable. A channel takes one of the two |
+| `--log [NAME=]FILE` | One file per channel; two channels cannot share one |
+| `--events [NAME=]FILE` | The events name message type ids, which belong to one specification |
+| `--password-file [NAME=]FILE` | The proof is part of one protocol |
+| `--state-dir [NAME=]DIR` | A plain `DIR` gives each channel `DIR/<channel>` |
+| `--spec FILE`, `--recording FILE` | Replace the source of one channel: need `--channel`. With `--recording` there is no default address, as in `simulate` |
+| Every other option | Applies to every channel served. The same `--seed` and identity make them one device |
+
+A value is read as `NAME=VALUE` when what comes before the first `=` has only letters, digits, `-` and `_`; write a
+path that contains `=` as `./a=b`.
+
+A channel that fails (a taken port, a fatal error in its loop) does not stop the others: it is reported at once, and
+when the others end the process exits with `1` (`2` when every failure is a usage error) and names each failed channel
+and the reason. Ctrl-C ends them all. Sessions are numbered per channel, and warnings and the `seed:` line on stderr do
+not name the channel.
