@@ -257,6 +257,7 @@ mod tests {
     fn exchange(index: u8, body: u8) -> Exchange {
         Exchange {
             at: Duration::from_millis(u64::from(index) * 10),
+            session: 0,
             request: vec![0xAC, 1],
             response: Some(vec![0xCA, 1, body]),
         }
@@ -315,6 +316,7 @@ mod tests {
         let plan = Plan::build(spec(), &learned).expect("plan");
         let unanswered = [Exchange {
             at: Duration::ZERO,
+            session: 0,
             request: vec![0xAC, 1],
             response: None,
         }];

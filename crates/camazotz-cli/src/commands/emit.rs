@@ -334,12 +334,17 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
     let profile = args.target.resolve(role)?;
     let recording = Dataset::load(&args.recording, &profile)?.recording()?;
     let mut lines = String::new();
+    let several_sessions =
+        (0..recording.messages().len()).any(|index| recording.session_of(index) != recording.session_of(0));
     for (index, message) in recording.messages().iter().enumerate() {
         let direction = serde_json::to_value(message.direction).map_err(|err| CliError::failure(err.to_string()))?;
         let mut line = serde_json::json!({ "direction": direction, "hex": hex::encode(&message.bytes) });
         let delay = recording.delay_before(index);
         if !delay.is_zero() {
             line["delay_ms"] = serde_json::json!(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX));
+        }
+        if several_sessions {
+            line["session"] = serde_json::json!(recording.session_of(index));
         }
         lines.push_str(&line.to_string());
         lines.push('\n');

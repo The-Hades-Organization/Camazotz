@@ -33,6 +33,7 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | httpchunked (synthetic) | Generic HTTP/1.1 service with several routes: responses sized by `Content-Length`, chunked (one and several chunks, a chunk extension, a trailer) and without a body, 2 sessions | 160 | [`httpchunked/`](httpchunked/NOTES.md) |
 | soapweb (synthetic) | HTTP, several operations per path told apart by the first element of the XML body, client headers that change in order and size; three captures from different seeds | 216 each | [`soapweb/`](soapweb/NOTES.md) |
 | streamctl (synthetic) | Text control protocol with an absolute target in the request line, method as the type, client headers that change in order and size, digest after a `401`; three captures from different seeds | 176-184 each | [`streamctl/`](streamctl/NOTES.md) |
+| interleaved (synthetic) | Text control protocol with three request types answered by `200` and one by `400`, over two simultaneous connections with interleaved messages; nothing in a response repeats its request | 96 | [`interleaved/`](interleaved/NOTES.md) |
 
 Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`; `tlvrandid` adds `capture-b.pcap` to `capture-e.pcap` and their truth files), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it). `soapweb` and `streamctl` add the `-b` and `-c` pairs.
 
@@ -64,10 +65,11 @@ python3 corpus/scripts/generate.py --check
 `httpchunked` has its own generator too: `python3 corpus/scripts/generate_httpchunked.py` (and `--check`).
 `httpauth` has its own generator too: `python3 corpus/scripts/generate_httpauth.py` (and `--check`).
 `soapweb` and `streamctl` share a generator: `python3 corpus/scripts/generate_texthdr.py` (and `--check`).
+`interleaved` has its own generator too: `python3 corpus/scripts/generate_interleaved.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `httpauth`, `soapweb`, `streamctl`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `interleaved`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `httpauth`, `soapweb`, `streamctl`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.
