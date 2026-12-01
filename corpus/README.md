@@ -29,6 +29,7 @@ Captures of **public** protocols used by the automated tests. They are the groun
 | tlvwrite (synthetic) | UDP, one datagram per message, get, set and bulk read under one outer tag with one shared response block, a random echoed id of 1 to 4 bytes, sets and bulk reads rare, a set response that repeats the bindings sent; two recordings from different seeds | 800 each | [`tlvwrite/`](tlvwrite/NOTES.md) |
 | statusbyte (synthetic) | Binary, every message opens with a status byte (`0x80` or above) and carries 7-bit data, the data count depends on the status range, some messages are `0xF0` ... `0xF7` blocks with no length field, sometimes several commands in one segment | 144 | [`statusbyte/`](statusbyte/NOTES.md) |
 | headermix (synthetic) | Text with a start line and headers, requests that never have a body, binary frames (`$`, channel, 16-bit size) interleaved between the responses | 206 | [`headermix/`](headermix/NOTES.md) |
+| httpchunked (synthetic) | Generic HTTP/1.1 service with several routes: responses sized by `Content-Length`, chunked (one and several chunks, a chunk extension, a trailer) and without a body, 2 sessions | 160 | [`httpchunked/`](httpchunked/NOTES.md) |
 
 Each folder holds `capture.pcap` (`textrpc-real` holds two relay recordings, `*.cmzrelay`, instead; `tlvwrite` adds `capture-b.pcap` and `truth-b.json`; `tlvrandid` adds `capture-b.pcap` to `capture-e.pcap` and their truth files), `truth.json` (the true fields of each message, with byte offsets; `textrpc`, `textrpc-real` and `textrpc-keyed` also record the semantic class of each field) and `NOTES.md` (what the capture contains and how to regenerate it).
 
@@ -57,10 +58,11 @@ python3 corpus/scripts/generate.py --check
 `tlvrandid` has its own generator too: `python3 corpus/scripts/generate_tlvrandid.py` (and `--check`).
 `statusbyte` has its own generator too: `python3 corpus/scripts/generate_statusbyte.py` (and `--check`).
 `headermix` has its own generator too: `python3 corpus/scripts/generate_headermix.py` (and `--check`).
+`httpchunked` has its own generator too: `python3 corpus/scripts/generate_httpchunked.py` (and `--check`).
 
 Rules:
 
-- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
+- Only public protocols or traffic generated synthetically for the test (`textrpc`, `textrpc-real`, `textrpc-keyed`, `crcframe`, `bannerbin`, `jsonline`, `headertext`, `mgmtudp`, `mixseg`, `nesttlv`, `tlvkeyed`, `tlvshared`, `tlvreplies`, `tlvshortid`, `tlvsibling`, `tlvwrite`, `tlvrandid`, `statusbyte`, `headermix`, `httpchunked`, `xorlen` and `tlsrpc` are fictitious formats invented for the corpus). Never a capture of a private target ([docs/targets.md](../docs/targets.md)).
 - Small files: a few hundred messages per protocol are enough.
 - Each capture has a short note saying how it was generated, so it can be regenerated.
 - The generator runs locally, without network access and without third-party packages. It is deterministic: the same seed gives the same bytes.
