@@ -22,6 +22,8 @@ const KEYWORDS: &[&str] = &[
 pub enum CamazotzSource {
     /// Caminho local do repositório do Camazotz (a raiz que contém `crates/`).
     Path(String),
+    /// Repositório git numa revisão fixa (commit, tag ou branch).
+    Git { url: String, rev: String },
     /// Versão publicada.
     Version(String),
 }
@@ -249,6 +251,9 @@ fn cargo_toml(name: &str, camazotz: &CamazotzSource) -> String {
                 "{crate_name} = {{ path = \"{}/crates/{crate_name}\"{features} }}",
                 root.trim_end_matches('/')
             )
+        }
+        CamazotzSource::Git { url, rev } => {
+            format!("{crate_name} = {{ git = \"{url}\", rev = \"{rev}\"{features} }}")
         }
         CamazotzSource::Version(version) => format!("{crate_name} = {{ version = \"{version}\"{features} }}"),
     };
@@ -671,6 +676,25 @@ mod tests {
             generate_channels_simulator(&channels_options(&["a-b", "a_b"])),
             Err(SimulatorError::ChannelModule(..))
         ));
+    }
+
+    #[test]
+    fn given_a_git_source_when_generating_then_both_dependencies_pin_the_revision() {
+        let options = SimulatorOptions {
+            name: "device".to_owned(),
+            camazotz: CamazotzSource::Git {
+                url: "https://git.example.invalid/camazotz.git".to_owned(),
+                rev: "abc1234".to_owned(),
+            },
+            recording: String::new(),
+            manifest: None,
+        };
+        let files = generate_simulator(&empty_spec(), &options).unwrap();
+        let manifest = &files.iter().find(|f| f.path == "Cargo.toml").unwrap().contents;
+        for krate in ["camazotz-sim", "camazotz-spec"] {
+            let line = format!("{krate} = {{ git = \"https://git.example.invalid/camazotz.git\", rev = \"abc1234\"");
+            assert!(manifest.contains(&line), "{manifest}");
+        }
     }
 
     #[test]
