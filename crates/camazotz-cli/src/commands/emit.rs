@@ -125,7 +125,7 @@ pub struct SimulatorArgs {
     /// `--camazotz-path`.
     #[arg(long, value_name = "URL", requires = "camazotz_rev")]
     pub camazotz_git: Option<String>,
-    /// Revision (commit, tag or branch) of `--camazotz-git`.
+    /// Revision (commit or tag) of `--camazotz-git`.
     #[arg(long, value_name = "REV", requires = "camazotz_git")]
     pub camazotz_rev: Option<String>,
     /// Compile the generated crate with `cargo build` and copy the executable to `<output>/bin/<name>`. `CARGO_TARGET_DIR`

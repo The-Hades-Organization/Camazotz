@@ -28,5 +28,8 @@ python3 corpus/scripts/generate_playvariant.py --check  # checks the files on di
 
 ## Limits
 
-No media follows the control messages. Every response is one type, so no request-response link is recorded: `CSeq`,
-`Session` and the `Stream-Info` numbers of a simulated response are the recorded ones, not the ones of the request.
+No media follows the control messages. `infer` splits the responses into three types, by the list of header names, so the
+session id that `SETUP` assigns has a field of its own and the `CSeq` of a response echoes the request. `fidelity` reads
+100% in N1 and in the request-keyed measure on the three captures. The `Stream-Info` numbers of a `PLAY` response are
+random and are not the ones of the request. A reply with and without `Stream-Info` stays in one type, so the simulator
+can prefer the fuller reply.

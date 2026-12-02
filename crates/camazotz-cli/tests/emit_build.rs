@@ -175,3 +175,28 @@ fn given_a_failing_build_of_the_published_version_then_the_error_points_to_path_
         stderr(&output)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn given_a_relative_output_and_no_target_dir_when_building_then_the_executable_is_found_in_bin() {
+    let dir = workdir("relative-out");
+    let (spec, capture) = infer(&dir);
+    // O cargo falso põe o executável onde o `CARGO_TARGET_DIR` recebido manda, a partir do diretório em que roda.
+    let bin = fake_cargo(
+        &dir,
+        "#!/bin/sh\n/bin/mkdir -p \"$CARGO_TARGET_DIR/debug\" && echo built > \"$CARGO_TARGET_DIR/debug/device-x\"\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_camazotz"))
+        .current_dir(&dir)
+        .env("PATH", &bin)
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["emit", "simulator", "--spec"])
+        .arg(&spec)
+        .arg("--recording")
+        .arg(&capture)
+        .args(["-o", "rel-crate", "--name", "device-x", "--build"])
+        .output()
+        .expect("run camazotz emit simulator");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(dir.join("rel-crate/bin/device-x").is_file());
+}

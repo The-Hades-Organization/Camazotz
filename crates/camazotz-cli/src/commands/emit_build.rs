@@ -41,6 +41,13 @@ fn target_dir(plan: &BuildPlan<'_>, from_env: Option<OsString>) -> Result<PathBu
 
 /// Compila o crate, repassando a saída do cargo, e devolve o caminho do executável copiado para `<out>/bin`.
 pub fn build(plan: &BuildPlan<'_>) -> Result<PathBuf, CliError> {
+    // O cargo roda dentro do crate: um `-o` relativo faria o alvo e o executável apontarem para lugares diferentes.
+    let crate_dir =
+        std::path::absolute(plan.crate_dir).map_err(|err| CliError::context(plan.crate_dir.display(), err))?;
+    let plan = &BuildPlan {
+        crate_dir: &crate_dir,
+        ..*plan
+    };
     let target = target_dir(plan, std::env::var_os("CARGO_TARGET_DIR"))?;
     let mut command = Command::new("cargo");
     command.arg("build");

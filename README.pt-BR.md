@@ -12,7 +12,7 @@ O Camazotz recebe o tráfego entre um dispositivo e o cliente legítimo dele e e
 
 O objetivo principal é o item 2: chegar o mais perto possível de um simulador escrito à mão por quem conhece o dispositivo.
 
-> **Estado:** pré-1.0, versão atual 0.3.3. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
+> **Estado:** pré-1.0, versão atual 0.4.0. Os comandos abaixo estão implementados; veja os limites conhecidos no [CHANGELOG.md](CHANGELOG.md) e o que vem depois em [docs/roadmap.md](docs/roadmap.md).
 
 O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um espaço que não vê pelo eco que volta; o Camazotz faz o mesmo com protocolos.
 
@@ -20,7 +20,7 @@ O nome vem de Camazotz, o deus-morcego maia do Xibalbá. O morcego entende um es
 
 1. **Captura.** Lê `pcap`/`pcapng` ou grava uma conversa ao vivo com o `relay`, um proxy TCP ou UDP entre o cliente e o dispositivo que sabe a direção de cada mensagem.
 2. **Inferência.** Acha as fronteiras das mensagens, agrupa por tipo, divide em campos e classifica cada campo (constante, tamanho, contador, enumeração, string, checksum, timestamp, ID de sessão, eco). Toda inferência tem nota de confiança.
-3. **Simulação.** Serve a especificação como um dispositivo falso, ou como um cliente falso quando é o dispositivo que disca.
+3. **Simulação.** Serve a especificação como um dispositivo falso, ou como um cliente falso quando é o dispositivo que disca. `emit simulator` é a saída principal: gera um crate Rust e, com `--build`, um executável pronto com as mesmas opções do `simulate` ([docs/emit-simulator.md](docs/emit-simulator.md)).
 4. **Medição.** Envia a mesma sequência ao alvo real e ao simulador e compara, nível a nível.
 
 ## Níveis de fidelidade
@@ -95,8 +95,11 @@ camazotz emit report --spec spec.json --capture capture.pcap -o report.md
 # Máquina de estados da conversa como diagrama (Mermaid ou Graphviz DOT; `infer --states-k 1..4` ajusta a fusão)
 camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 
-# Crate de simulador independente com ganchos para o comportamento próprio do dispositivo (N5; ver docs/hooks.md)
-camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz
+# O simulador como crate Rust e executável pronto, com ganchos para o comportamento próprio do dispositivo (N5; ver docs/hooks.md).
+# O executável aceita todas as opções do `simulate`; com --manifest ele atende todos os canais. Ver docs/emit-simulator.md
+camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz --build
+./device-sim/bin/device-simulator --listen 127.0.0.1:5020
+
 # Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Descrição Kaitai Struct, crate Rust com parser `nom` e gramática de fuzzing (ver docs/emit.md)
