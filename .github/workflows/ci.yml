@@ -14,6 +14,10 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    env:
+      # Os testes de emit compilam crates gerados num segundo target; com debuginfo os dois não cabem no disco do
+      # runner e o linker morre com Bus error.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
