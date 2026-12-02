@@ -16,7 +16,7 @@ camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-si
 | `--spec FILE`, `--recording FILE` | What the executable has built in. The recording is stored as `recording.jsonl` |
 | `-o DIR`, `--name NAME` | Crate directory and crate name (default `device-simulator`). The executable has the crate's name |
 | `--camazotz-path DIR` | Camazotz checkout the crate depends on |
-| `--camazotz-git URL --camazotz-rev REV` | Camazotz at a git revision (commit, tag or branch) instead. `--camazotz-rev` is required with `--camazotz-git` |
+| `--camazotz-git URL --camazotz-rev REV` | Camazotz at a git revision (commit or tag) instead. `--camazotz-rev` is required with `--camazotz-git` |
 | `--build`, `--release` | Compile the crate; `--release` builds in release mode and needs `--build` |
 | `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
 | `--manifest FILE`, `--channel NAME` | The same, from a target manifest |
