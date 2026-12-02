@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.3.3 fixes the typing of text protocols, pairing across connections and the choice among recorded replies, v0.4.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.3.3 fixes the typing of text protocols, pairing across connections and the choice among recorded replies, v0.4.0 turns the simulator into a crate and a ready executable with every option of `simulate`, v0.5.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -128,7 +128,22 @@ Fix release, still offline.
 | Simulator | Password proofs: refusal taken only from a wrong password of the same credential, values glued to `:` or `=` read without the sign |
 | Review | `compare` reports added and removed sensitive marks, changes of mark kind and of delimiter |
 
-## v0.4.0: active modes and other buses
+## v0.4.0: generated simulator, delivered 2026-12-02
+
+Still offline.
+
+| Area | Change |
+|---|---|
+| Simulator | `emit simulator` writes a crate whose executable takes every option of `camazotz simulate`, through the `cli` module of `camazotz-sim` |
+| Simulator | One executable serves every channel of a manifest, with `--listen <channel>=<addr>` and `--channel` |
+| Simulator | `emit simulator --build [--release]` compiles the crate; `--camazotz-git` and `--camazotz-rev` as the alternative to `--camazotz-path`. See [emit-simulator.md](emit-simulator.md) |
+| Hooks | `Call::request_type()`, and one `<type>_respond` call per request when a reply answers several |
+| Types | Status line responses split by header names, so a value only some replies carry gets a field (`playvariant` back to 100% N1) |
+| Review | `compare` identifies a type by the body element of `body_keys` |
+
+Backlog: `infer` writes the body element of every request whose body has one, including a path with a single operation, so `compare` can report the replacement of that operation as `type_removed`.
+
+## v0.5.0: active modes and other buses
 
 | Area | Feature |
 |---|---|
