@@ -166,4 +166,12 @@ fn given_a_binary_request_that_shares_most_tokens_when_responding_then_nothing_i
     let plan = Plan::build(spec, &recording).unwrap();
     assert_eq!(answer(&plan, b"\x01a b c d \x10").as_deref(), Some(&b"ok"[..]));
     assert_eq!(answer(&plan, b"\x01a b c d \x20"), None);
+    // Com casamento frouxo, o tipo reconhecido responde com a troca dele, e o log diz por quê.
+    let loose = plan.with_loose_match(true);
+    let mut session = loose.new_session();
+    let response = loose.respond(&mut session, b"\x01a b c d \x20").response.unwrap();
+    assert_eq!(response.bytes, b"ok");
+    assert_eq!(response.selection, Some("loose"));
+    // Um pedido que não é do tipo continua sem resposta.
+    assert_eq!(answer(&loose, b"\x02zzz"), None);
 }

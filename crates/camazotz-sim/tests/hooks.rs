@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use camazotz_sim::{
-    Call, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit, SessionClosed, SessionLog,
+    Call, HookReply, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit, SessionClosed, SessionLog,
     SessionOpened, SimError, Simulator, WriteDecision,
 };
 use camazotz_spec::{
@@ -361,4 +361,73 @@ async fn session_opened_and_closed_are_called_once_per_connection() {
     server.stop().await;
     assert_eq!(probe.opened.load(Ordering::SeqCst), 2);
     assert_eq!(probe.closed.load(Ordering::SeqCst), 2);
+}
+
+/// Responde o que a especificação não conhece e segura a leitura conhecida (long-poll).
+struct LongPoll {
+    hold: Duration,
+}
+
+impl Hooks for LongPoll {
+    fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {
+        // Simulador de um dispositivo só: sem instância.
+        assert_eq!(call.instance, None);
+        (call.request.first() == Some(&b'Q')).then(|| HookReply::new("pong", b"P".to_vec()).after(self.hold))
+    }
+
+    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {
+        if call.message_type == "val" {
+            edit.delay(self.hold);
+        }
+    }
+}
+
+#[tokio::test]
+async fn answer_unknown_replies_to_a_request_outside_the_spec_after_the_hook_delay() {
+    let hold = Duration::from_millis(300);
+    let server = start(Some(Arc::new(LongPoll { hold }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    let asked = tokio::time::Instant::now();
+    assert_eq!(ask(&mut client, b"Q", 1).await, b"P");
+    assert!(asked.elapsed() >= hold, "answered after {:?}", asked.elapsed());
+    // A leitura conhecida também espera o que o gancho pediu.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    assert!(asked.elapsed() >= hold, "answered after {:?}", asked.elapsed());
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let log = server.stop().await;
+    let entries = log.entries();
+    let sent = entries
+        .iter()
+        .find(|entry| entry["event"] == "sent" && entry["message_type"] == "pong")
+        .unwrap();
+    assert_eq!(sent["level"], "behavior");
+    assert!(sent.to_string().contains("hook: answer_unknown"), "{sent}");
+    // O pedido respondido pelo gancho não conta como sem resposta.
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["fallback_reason"] != "unknown_request")
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["event"] == "summary" && entry.to_string().contains("unknown_requests=0"))
+    );
+}
+
+#[tokio::test]
+async fn without_answer_unknown_a_request_outside_the_spec_stays_unanswered() {
+    let server = start(Some(Arc::new(Probe::default()))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    client.write_all(b"Q").await.unwrap();
+    // A sessão continua: a leitura seguinte é respondida, e o pedido sem resposta fica no log.
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    let log = server.stop().await;
+    assert!(
+        log.entries()
+            .iter()
+            .any(|entry| entry["fallback_reason"] == "unknown_request")
+    );
 }

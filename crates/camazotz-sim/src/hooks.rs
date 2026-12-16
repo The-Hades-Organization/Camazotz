@@ -10,6 +10,7 @@
 //! sessões.
 
 use std::fmt;
+use std::time::Duration;
 
 use camazotz_spec::MessageType;
 
@@ -21,6 +22,9 @@ pub struct Call<'a> {
     plan: &'a Plan,
     /// Número da sessão, a partir de 1 (o mesmo que o log registra).
     pub session: u64,
+    /// Instância que atende, a partir de 1, com `--instances`; `None` num simulador de um dispositivo só. Cada
+    /// instância numera as próprias sessões, então o par (instância, sessão) é o que identifica uma sessão.
+    pub instance: Option<usize>,
     /// `id` do tipo da mensagem (o pedido, ou a mensagem espontânea).
     pub message_type: &'a str,
     /// Estado da conversa, quando a especificação tem máquina de estados.
@@ -35,6 +39,7 @@ impl fmt::Debug for Call<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Call")
             .field("session", &self.session)
+            .field("instance", &self.instance)
             .field("message_type", &self.message_type)
             .field("conversation_state", &self.conversation_state)
             .finish_non_exhaustive()
@@ -44,7 +49,7 @@ impl fmt::Debug for Call<'_> {
 impl<'a> Call<'a> {
     pub(crate) fn new(
         plan: &'a Plan,
-        session: u64,
+        (instance, session): (Option<usize>, u64),
         message_type: &'a str,
         conversation_state: Option<&'a str>,
         request: &'a [u8],
@@ -53,6 +58,7 @@ impl<'a> Call<'a> {
         Self {
             plan,
             session,
+            instance,
             message_type,
             conversation_state,
             request,
@@ -106,6 +112,7 @@ pub struct ReplyEdit {
     pub(crate) json: Vec<(String, String)>,
     pub(crate) replacement: Option<Vec<u8>>,
     pub(crate) suppressed: bool,
+    pub(crate) delay: Option<Duration>,
 }
 
 impl ReplyEdit {
@@ -131,6 +138,42 @@ impl ReplyEdit {
     /// Não envia a mensagem (resposta ou espontânea). O pedido continua registrado no log.
     pub fn suppress(&mut self) -> &mut Self {
         self.suppressed = true;
+        self
+    }
+
+    /// Espera `delay` antes de enviar a resposta, no lugar do tempo de resposta do modelo de tempo (é assim que um
+    /// pedido de espera longa, o long-poll, segura a resposta). Só vale para resposta a pedido; numa mensagem
+    /// espontânea é ignorado. A espera é da sessão: as outras sessões seguem atendidas.
+    pub fn delay(&mut self, delay: Duration) -> &mut Self {
+        self.delay = Some(delay);
+        self
+    }
+}
+
+/// Resposta que um gancho monta para um pedido que a especificação não sabe responder ([`Hooks::answer_unknown`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookReply {
+    /// Nome do tipo da resposta no log; não precisa existir na especificação.
+    pub message_type: String,
+    /// A resposta inteira: o gancho responde por tamanho, contador e checksum.
+    pub bytes: Vec<u8>,
+    /// Espera antes de enviar; `None` responde na hora.
+    pub delay: Option<Duration>,
+}
+
+impl HookReply {
+    /// Resposta imediata.
+    pub fn new(message_type: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            message_type: message_type.into(),
+            bytes: bytes.into(),
+            delay: None,
+        }
+    }
+
+    /// A mesma resposta, enviada depois de `delay` (long-poll).
+    pub fn after(mut self, delay: Duration) -> Self {
+        self.delay = Some(delay);
         self
     }
 }
@@ -203,6 +246,14 @@ pub trait Hooks: Send + Sync {
 
     /// Antes de enviar uma mensagem espontânea (iniciativa gravada, ritmo ou script de eventos).
     fn on_spontaneous(&self, _call: &Call<'_>, _edit: &mut ReplyEdit) {}
+
+    /// Um pedido ficou sem resposta: a especificação não reconhece o tipo, ou reconhece e a gravação não tem troca
+    /// que sirva. `call.message_type` é o tipo do pedido (vazio quando desconhecido) e `call.draft` vem vazio. `Some`
+    /// responde com o que o gancho montou, no nível `behavior`; `None` mantém o silêncio. Não é chamado para pedido
+    /// recusado (prova errada, política `strict`, escrita recusada por `on_write`).
+    fn answer_unknown(&self, _call: &Call<'_>) -> Option<HookReply> {
+        None
+    }
 }
 
 /// Sem ganchos: o simulador se comporta como nos níveis N0–N4.

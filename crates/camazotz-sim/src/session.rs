@@ -120,6 +120,12 @@ impl Backoff {
     }
 }
 
+/// A resposta a um pedido e a espera antes dela que um gancho pediu (`None`: a do modelo de tempo).
+struct Answer {
+    response: Response,
+    delay: Option<Duration>,
+}
+
 /// O simulador: um plano de resposta, um log de sessão e os limites. Clonar é barato (compartilha plano e log).
 #[derive(Clone)]
 pub struct Simulator {
@@ -175,6 +181,7 @@ impl Simulator {
         if !self.plan.timing().is_empty() || !self.events.is_empty() {
             self.log.seed(session, self.seed, seed)?;
         }
+        self.log.session_opened();
         self.hooks.session_opened(SessionOpened { session });
         Ok((state, runtime))
     }
@@ -478,9 +485,9 @@ impl Simulator {
                 self.send_datagram(socket, Some(peer_addr), &response).await?;
                 continue;
             }
-            if let Some(response) = self.answer(session, &mut peer.state, datagram)? {
+            if let Some(Answer { response, delay }) = self.answer(session, &mut peer.state, datagram)? {
                 // O servidor UDP atende os peers em série: a espera do tempo de resposta atrasa os demais.
-                sleep(peer.runtime.response_delay(&self.plan, &response)).await;
+                sleep(delay.unwrap_or_else(|| peer.runtime.response_delay(&self.plan, &response))).await;
                 self.log.sent(session, &response)?;
                 self.send_datagram(socket, Some(peer_addr), &response).await?;
                 peer.last_exchange = Some(LastExchange {
@@ -534,8 +541,8 @@ impl Simulator {
                 () = sleep_until(idle_until) => return Ok(()),
             };
             idle_until = Instant::now() + idle;
-            if let Some(response) = self.answer(session, state, &buffer[..received])? {
-                sleep(runtime.response_delay(&self.plan, &response)).await;
+            if let Some(Answer { response, delay }) = self.answer(session, state, &buffer[..received])? {
+                sleep(delay.unwrap_or_else(|| runtime.response_delay(&self.plan, &response))).await;
                 self.log.sent(session, &response)?;
                 self.send_datagram(socket, None, &response).await?;
             }
@@ -631,6 +638,8 @@ impl Simulator {
                 let message: Vec<u8> = buffer.drain(..length).collect();
                 self.handle_stream_message(session, state, runtime, stream, &message)
                     .await?;
+                // A resposta pode ter esperado (long-poll de um gancho): o silêncio do peer conta a partir dela.
+                idle_until = Instant::now() + idle;
             }
             if buffer.len() > self.options.max_message_bytes {
                 return Err(SimError::MessageTooLarge {
@@ -664,17 +673,17 @@ impl Simulator {
     where
         S: AsyncWrite + Unpin,
     {
-        if let Some(response) = self.answer(session, state, message)? {
-            sleep(runtime.response_delay(&self.plan, &response)).await;
+        if let Some(Answer { response, delay }) = self.answer(session, state, message)? {
+            sleep(delay.unwrap_or_else(|| runtime.response_delay(&self.plan, &response))).await;
             self.write_stream(stream, session, &response).await?;
         }
         Ok(())
     }
 
-    /// Registra a mensagem recebida e decide a resposta.
-    fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Response>, SimError> {
+    /// Registra a mensagem recebida e decide a resposta e quanto esperar antes dela (`None`: o modelo de tempo).
+    fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Answer>, SimError> {
         if let Some(outcome) = self.refuse_write(session, state, message)? {
-            return Ok(outcome);
+            return Ok(outcome.map(|response| Answer { response, delay: None }));
         }
         let reply = self.plan.respond(state, message);
         // Pedido de prova errada não libera as mensagens espontâneas.
@@ -682,7 +691,22 @@ impl Simulator {
             self.plan.note_request(state, Instant::now().into_std());
         }
         // Pedido recusado pela política `strict` não é "sem gravação": o log o registra como recusa.
-        let unanswered = (reply.response.is_none() && !reply.trace.as_ref().is_some_and(|trace| trace.refused))
+        let refused = reply.trace.as_ref().is_some_and(|trace| trace.refused);
+        // Sem resposta do plano e sem recusa: o gancho `answer_unknown` tem a vez antes do silêncio.
+        let hooked = if reply.response.is_none() && !refused && !self.plan.proof_fails(message) {
+            let call = Call::new(
+                &self.plan,
+                (self.log.instance(), session),
+                reply.request_type.as_deref().unwrap_or(""),
+                state.conversation_state(),
+                message,
+                &[],
+            );
+            self.hooks.answer_unknown(&call)
+        } else {
+            None
+        };
+        let unanswered = (reply.response.is_none() && !refused && hooked.is_none())
             .then(|| ResponseFidelity::fallback(camazotz_spec::FallbackReason::UnknownRequest));
         match &reply.trace {
             Some(trace) => {
@@ -693,11 +717,26 @@ impl Simulator {
                 .log
                 .received(session, reply.request_type.as_deref(), message, unanswered)?,
         }
+        if let Some(hooked) = hooked {
+            state.answered_by_hook();
+            return Ok(Some(Answer {
+                response: Response {
+                    type_id: hooked.message_type,
+                    bytes: hooked.bytes,
+                    fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
+                    rewrite_reason: Some("hook: answer_unknown".to_owned()),
+                    selection: None,
+                    state_step: None,
+                },
+                delay: hooked.delay,
+            }));
+        }
         let Some(mut response) = reply.response else {
             return Ok(None);
         };
-        let kept = self.shape_reply(session, state, message, &mut response)?;
-        Ok(kept.then_some(response))
+        Ok(self
+            .shape_reply(session, state, message, &mut response)?
+            .map(|delay| Answer { response, delay }))
     }
 
     /// Consulta `on_write` quando o pedido é uma escrita. `Some` quando o gancho a recusou: o pedido fica no log, nada
@@ -717,7 +756,7 @@ impl Simulator {
         };
         let call = Call::new(
             &self.plan,
-            session,
+            (self.log.instance(), session),
             request_type,
             state.conversation_state(),
             message,
@@ -739,17 +778,18 @@ impl Simulator {
         Ok(Some(reply))
     }
 
-    /// Deixa o gancho `before_respond` editar a resposta; `false` quando ele a suprimiu.
+    /// Deixa o gancho `before_respond` editar a resposta. `None` quando ele a suprimiu; senão, a espera que ele pediu
+    /// (`None` dentro: a do modelo de tempo).
     fn shape_reply(
         &self,
         session: u64,
         state: &SessionState,
         request: &[u8],
         response: &mut Response,
-    ) -> Result<bool, SimError> {
+    ) -> Result<Option<Option<Duration>>, SimError> {
         let call = Call::new(
             &self.plan,
-            session,
+            (self.log.instance(), session),
             &response.type_id,
             state.conversation_state(),
             request,
@@ -758,14 +798,15 @@ impl Simulator {
         let mut edit = ReplyEdit::default();
         self.hooks.before_respond(&call, &mut edit);
         let type_id = response.type_id.clone();
-        self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)
+        let kept = self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)?;
+        Ok(kept.then_some(edit.delay))
     }
 
     /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
     fn shape_spontaneous(&self, session: u64, state: &SessionState, response: &mut Response) -> Result<bool, SimError> {
         let call = Call::new(
             &self.plan,
-            session,
+            (self.log.instance(), session),
             &response.type_id,
             state.conversation_state(),
             &[],

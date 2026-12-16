@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::sync::Arc;
+use std::time::Duration;
 
 use camazotz_spec::Spec;
 
@@ -61,7 +62,8 @@ pub(super) async fn run_labeled(
     let transport = spec.protocol.transport;
     let mut plan = Plan::build(spec, &recording)
         .map_err(|err| CliError::failure(err.to_string()))?
-        .with_state_policy(args.state_policy);
+        .with_state_policy(args.state_policy)
+        .with_loose_match(args.loose_match);
     let identities = identities(args)?;
     if let (Some(dir), false) = (&args.state_dir, matches!(identities, Identities::Many(_))) {
         let store = DeviceStore::in_dir(dir, DEFAULT_DEVICE).map_err(|err| CliError::failure(err.to_string()))?;
@@ -96,7 +98,11 @@ pub(super) async fn run_labeled(
         Some(path) => Box::new(File::create(path).map_err(|err| CliError::context(path.display(), err))?),
         None => Box::new(io::stdout()),
     };
-    let log = SessionLog::with_system_clock(writer);
+    let log = SessionLog::with_system_clock(writer).with_detail(args.log_detail);
+    // Os contadores saem pelo mesmo log até o simulador parar (a tarefa morre com o guarda).
+    let _stats = args
+        .stats
+        .map(|seconds| StatsTask::start(log.handle(), Duration::from_secs(seconds)));
     let allow = args.allow_captured_identity;
     let options = Options {
         timing: args.timing,
@@ -404,5 +410,35 @@ mod built_in_manifest_tests {
             .expect_err("canal sem efeito");
 
         assert_eq!(err.code(), crate::cli::error::EXIT_USAGE);
+    }
+}
+
+/// A tarefa que escreve a entrada `stats` a cada janela; para quando sai de escopo.
+struct StatsTask(tokio::task::JoinHandle<()>);
+
+impl StatsTask {
+    fn start(log: SessionLog, every: Duration) -> Self {
+        Self(tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(every);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // O primeiro tique é imediato: a primeira janela começa nele.
+            ticks.tick().await;
+            let mut since = tokio::time::Instant::now();
+            loop {
+                ticks.tick().await;
+                let now = tokio::time::Instant::now();
+                if let Err(failure) = log.stats(now - since) {
+                    eprintln!("stats: the session log is unwritable ({failure})");
+                    return;
+                }
+                since = now;
+            }
+        }))
+    }
+}
+
+impl Drop for StatsTask {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

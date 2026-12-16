@@ -192,7 +192,7 @@ struct Marked {
 #[derive(Debug, Clone)]
 pub(crate) struct IdentitySwap {
     identity: Identity,
-    spec: Spec,
+    spec: std::sync::Arc<Spec>,
     marked: Vec<Vec<Marked>>,
     /// Pares (gravado, novo) de valores com bytes suficientes para procurar no resto da mensagem.
     literals: Vec<Literal>,
@@ -205,7 +205,7 @@ impl IdentitySwap {
     /// Prepara a troca sobre as mensagens gravadas (índice do tipo, bytes). Recusa a identidade configurada que
     /// aparece na captura, a menos que `allow_captured`.
     pub(crate) fn build<'a>(
-        spec: &Spec,
+        spec: &std::sync::Arc<Spec>,
         recorded: impl Iterator<Item = (usize, &'a [u8])>,
         identity: &Identity,
         allow_captured: bool,
@@ -213,7 +213,7 @@ impl IdentitySwap {
         let marked = marked_fields(spec);
         let mut swap = Self {
             identity: identity.clone(),
-            spec: spec.clone(),
+            spec: std::sync::Arc::clone(spec),
             marked,
             literals: Vec::new(),
         };

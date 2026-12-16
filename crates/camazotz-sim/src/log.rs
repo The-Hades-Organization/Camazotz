@@ -1,6 +1,9 @@
 //! Log de sessão em JSON lines: toda mensagem recebida e enviada, com horário UTC, tipo casado, nível e motivo.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{self, Write};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +36,73 @@ enum Event {
     Note,
     /// O cliente vai discar de novo depois de a conexão cair.
     Reconnect,
+    /// Contadores da janela que acabou (`--stats`).
+    Stats,
+}
+
+/// Quanto o log de sessão registra. Os contadores de `--stats` contam tudo, seja qual for o detalhe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LogDetail {
+    /// Toda mensagem recebida e enviada, com os bytes (o padrão).
+    #[default]
+    Full,
+    /// Sem as mensagens: início (semente), fim, desvios, ganchos, avisos, erros e contadores.
+    Sessions,
+    /// Só erros, avisos e contadores.
+    Errors,
+}
+
+impl LogDetail {
+    fn keeps(self, event: Event) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Sessions => !matches!(event, Event::Received | Event::Sent),
+            Self::Errors => matches!(event, Event::Error | Event::Note | Event::Stats),
+        }
+    }
+}
+
+impl FromStr for LogDetail {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "full" => Ok(Self::Full),
+            "sessions" => Ok(Self::Sessions),
+            "errors" => Ok(Self::Errors),
+            other => Err(format!(
+                "unknown log detail `{other}` (expected `full`, `sessions` or `errors`)"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for LogDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Full => "full",
+            Self::Sessions => "sessions",
+            Self::Errors => "errors",
+        })
+    }
+}
+
+/// Contadores de uma janela de `--stats`: o que passou pelo log desde a última entrada `stats`.
+#[derive(Debug, Default, Serialize)]
+struct Counters {
+    /// Mensagens recebidas.
+    received: u64,
+    /// Respostas e mensagens espontâneas enviadas.
+    sent: u64,
+    /// Pedidos que ficaram sem resposta (`unknown_request`).
+    unanswered: u64,
+    errors: u64,
+    sessions_opened: u64,
+    sessions_closed: u64,
+    /// Sessões abertas no fim da janela (não zera).
+    sessions_open: u64,
+    /// Enviadas por tipo da mensagem.
+    sent_by_type: BTreeMap<String, u64>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +130,11 @@ struct Entry<'a> {
     /// Por que o pedido não era esperado no estado (`unexpected_type`, `setup_incomplete`).
     #[serde(skip_serializing_if = "Option::is_none")]
     state_deviation: Option<&'static str>,
+    /// Duração da janela e contadores de uma entrada `stats`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stats: Option<&'a Counters>,
 }
 
 impl Default for Entry<'_> {
@@ -77,6 +152,8 @@ impl Default for Entry<'_> {
             state_before: None,
             state_after: None,
             state_deviation: None,
+            window_ms: None,
+            stats: None,
         }
     }
 }
@@ -91,6 +168,8 @@ pub struct SessionLog {
 struct Shared {
     writer: Mutex<Box<dyn Write + Send>>,
     clock: Clock,
+    detail: LogDetail,
+    counters: Mutex<Counters>,
 }
 
 impl SessionLog {
@@ -99,8 +178,83 @@ impl SessionLog {
             shared: Arc::new(Shared {
                 writer: Mutex::new(writer),
                 clock,
+                detail: LogDetail::Full,
+                counters: Mutex::new(Counters::default()),
             }),
             instance: None,
+        }
+    }
+
+    /// O mesmo log com outro nível de detalhe; chame antes de criar as visões por instância.
+    pub fn with_detail(self, detail: LogDetail) -> Self {
+        match Arc::try_unwrap(self.shared) {
+            Ok(shared) => Self {
+                shared: Arc::new(Shared { detail, ..shared }),
+                instance: self.instance,
+            },
+            // Já compartilhado: o detalhe fica como estava.
+            Err(shared) => Self {
+                shared,
+                instance: self.instance,
+            },
+        }
+    }
+
+    /// Uma sessão abriu (conta para `--stats`; não escreve nada).
+    pub(crate) fn session_opened(&self) {
+        let mut counters = self.counters();
+        counters.sessions_opened += 1;
+        counters.sessions_open += 1;
+    }
+
+    /// Escreve a entrada `stats` com os contadores desde a anterior e os zera (menos as sessões abertas).
+    pub fn stats(&self, window: Duration) -> io::Result<()> {
+        let counters = {
+            let mut counters = self.counters();
+            let open = counters.sessions_open;
+            let taken = std::mem::take(&mut *counters);
+            counters.sessions_open = open;
+            taken
+        };
+        self.write(Entry {
+            timestamp: String::new(),
+            instance: self.instance,
+            session: 0,
+            event: Event::Stats,
+            window_ms: Some(window.as_millis()),
+            stats: Some(&counters),
+            ..Entry::default()
+        })
+    }
+
+    fn counters(&self) -> std::sync::MutexGuard<'_, Counters> {
+        self.shared
+            .counters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn count(&self, entry: &Entry<'_>) {
+        let mut counters = self.counters();
+        match entry.event {
+            Event::Received => {
+                counters.received += 1;
+                if entry.fallback_reason == Some(FallbackReason::UnknownRequest) {
+                    counters.unanswered += 1;
+                }
+            }
+            Event::Sent => {
+                counters.sent += 1;
+                let type_id = entry.message_type.unwrap_or("unknown");
+                match counters.sent_by_type.get_mut(type_id) {
+                    Some(count) => *count += 1,
+                    None => {
+                        counters.sent_by_type.insert(type_id.to_owned(), 1);
+                    }
+                }
+            }
+            Event::Error => counters.errors += 1,
+            _ => {}
         }
     }
 
@@ -110,6 +264,19 @@ impl SessionLog {
             shared: Arc::clone(&self.shared),
             instance: Some(instance),
         }
+    }
+
+    /// Outra visão do mesmo destino, sem instância: a de quem escreve os contadores de `--stats`.
+    pub fn handle(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            instance: None,
+        }
+    }
+
+    /// A instância que escreve, quando o log é de uma frota.
+    pub(crate) fn instance(&self) -> Option<usize> {
+        self.instance
     }
 
     /// Com o relógio do sistema.
@@ -288,6 +455,11 @@ impl SessionLog {
 
     /// Resumo do fim da sessão: pedidos sem gravação e mensagens espontâneas.
     pub fn summary(&self, session: u64, unknown_requests: u64, sent_unprompted: u64) -> io::Result<()> {
+        {
+            let mut counters = self.counters();
+            counters.sessions_closed += 1;
+            counters.sessions_open = counters.sessions_open.saturating_sub(1);
+        }
         let detail = format!("unknown_requests={unknown_requests} sent_unprompted={sent_unprompted}");
         self.write(Entry {
             timestamp: String::new(),
@@ -387,6 +559,12 @@ impl SessionLog {
     }
 
     fn write(&self, mut entry: Entry<'_>) -> io::Result<()> {
+        if entry.event != Event::Stats {
+            self.count(&entry);
+        }
+        if !self.shared.detail.keeps(entry.event) {
+            return Ok(());
+        }
         entry.timestamp = format_utc((self.shared.clock)());
         let mut line = serde_json::to_string(&entry).map_err(io::Error::from)?;
         line.push('\n');

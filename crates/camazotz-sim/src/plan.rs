@@ -31,8 +31,8 @@ use crate::matcher::{
 use crate::proof::Proof;
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
-    NEAREST, PROOF_REFUSED, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns, shared_fields,
-    shared_tokens, similarity,
+    LOOSE, NEAREST, PROOF_REFUSED, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns,
+    shared_fields, shared_tokens, similarity,
 };
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
@@ -254,18 +254,26 @@ impl SessionState {
     pub fn sent_unprompted(&self) -> u64 {
         self.sent_unprompted
     }
+
+    /// Um gancho respondeu o pedido que o plano não soube responder: ele deixa de contar como sem resposta.
+    pub(crate) fn answered_by_hook(&mut self) {
+        self.unknown_requests = self.unknown_requests.saturating_sub(1);
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Plan {
-    spec: Spec,
-    types: Vec<TypePlan>,
-    exchanges: Vec<Exchange>,
-    initiated: Vec<Initiated>,
+    // Spec, tipos e trocas não mudam depois do build: as instâncias de uma frota os compartilham.
+    spec: Arc<Spec>,
+    types: Arc<Vec<TypePlan>>,
+    exchanges: Arc<Vec<Exchange>>,
+    initiated: Arc<Vec<Initiated>>,
     now: Now,
     session_ids: SessionIds,
     assigned_sessions: Arc<Sequence>,
     state_policy: StatePolicy,
+    /// Pedido de tipo conhecido sem troca parecida o bastante recebe a do tipo mais parecida (`--loose-match`).
+    loose_match: bool,
     timing: TimingPlan,
     /// Ligações escrita -> leitura da spec; `None` quando o simulador não guarda estado.
     data: Option<DataPlan>,
@@ -415,15 +423,16 @@ impl Plan {
         let store = DeviceStore::in_memory();
         store.seed(&initial_last)?;
         let mut plan = Self {
-            spec,
-            types,
-            exchanges,
-            initiated,
+            spec: spec.into(),
+            types: types.into(),
+            exchanges: exchanges.into(),
+            initiated: initiated.into(),
             timing,
             now: Now(Arc::new(SystemTime::now)),
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
             state_policy: StatePolicy::default(),
+            loose_match: false,
             data,
             store: Arc::new(store),
             selectors,
@@ -461,6 +470,14 @@ impl Plan {
 
     pub fn state_policy(&self) -> StatePolicy {
         self.state_policy
+    }
+
+    /// Casamento frouxo (por padrão, desligado): um pedido de tipo reconhecido que não se parece o bastante com nenhum
+    /// pedido gravado do tipo recebe a resposta da troca mais parecida dele, com o motivo `loose` no log, em vez de
+    /// ficar sem resposta. Serve a um cliente diferente do gravado; a prova de senha continua valendo.
+    pub fn with_loose_match(mut self, loose: bool) -> Self {
+        self.loose_match = loose;
+        self
     }
 
     /// Troca o armazenamento do estado do dispositivo (por padrão, em memória). Semeia as chaves que faltam com os
@@ -508,7 +525,7 @@ impl Plan {
             .filter(|exchange| proof.verdict(&exchange.request) == Some(true))
             .map(outcome)
             .collect();
-        for (exchange, wrong) in self.exchanges.iter_mut().zip(wrong) {
+        for (exchange, wrong) in Arc::make_mut(&mut self.exchanges).iter_mut().zip(wrong) {
             exchange.refusal = wrong && !accepted.contains(&outcome(exchange));
         }
         self.proof = Some(proof);
@@ -1028,11 +1045,18 @@ impl Plan {
                 // do corpo (nonce, resumo, horário). A troca de conteúdo mais parecido responde, se parecer o bastante.
                 // Só tipos de texto: os tokens da parecença são separadores de texto, e num pedido binário ou TLV
                 // eles casariam por acaso.
-                let similar = if self.is_text_request(kind, request, &of_kind) {
-                    most_similar(&of_kind, request)
+                let mut label = SIMILAR;
+                let mut similar = if self.is_text_request(kind, request, &of_kind) {
+                    most_similar(&of_kind, request, MIN_SIMILARITY)
                 } else {
                     Vec::new()
                 };
+                // Casamento frouxo: o tipo já foi reconhecido, então a troca mais parecida dele responde, por pouco
+                // que se pareça (um cliente diferente do gravado muda cabeçalhos, prefixos e ordem).
+                if similar.is_empty() && self.loose_match {
+                    similar = most_similar(&of_kind, request, 0.0);
+                    label = LOOSE;
+                }
                 let (pool, dependent) = state_pool(&similar, state);
                 // Sem candidata o rodízio não anda: o contador é do tipo e também serve ao caminho `nearest`.
                 let turn = if pool.is_empty() {
@@ -1043,7 +1067,7 @@ impl Plan {
                 return Found {
                     exchange: pool.get(turn).copied(),
                     dependent,
-                    selection: (!pool.is_empty()).then_some(SIMILAR),
+                    selection: (!pool.is_empty()).then_some(label),
                 };
             }
             let (pool, dependent) = state_pool(&closest, state);
@@ -1581,7 +1605,7 @@ impl Plan {
             .map(|exchange| exchange.request_type)
             .collect();
         for kind in broken {
-            self.types[kind].frame = self.types[kind].frame_fallback;
+            Arc::make_mut(&mut self.types)[kind].frame = self.types[kind].frame_fallback;
         }
     }
 
@@ -1726,13 +1750,13 @@ impl Plan {
         if !seeded {
             failing.extend((0..self.types.len()).filter(|&kind| self.reads_state(kind)));
         }
-        for item in &self.initiated {
+        for item in self.initiated.iter() {
             let rendered = self.render(&mut state, item.message_type, &item.bytes, None);
             if !self.reproduces(item.message_type, &rendered.bytes, &item.bytes) {
                 failing.insert(item.message_type);
             }
         }
-        for exchange in &self.exchanges {
+        for exchange in self.exchanges.iter() {
             // A gravação pode juntar várias sessões: cada pedido volta ao estado em que foi gravado, sem recusa.
             state.cursor = self
                 .spec
@@ -1751,7 +1775,7 @@ impl Plan {
         self.store = original;
         for kind in failing {
             if self.types[kind].mode == Mode::Dynamic {
-                self.types[kind].mode = Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce));
+                Arc::make_mut(&mut self.types)[kind].mode = Mode::Verbatim(Some(FallbackReason::PlanDidNotReproduce));
             }
         }
     }
@@ -1827,15 +1851,15 @@ fn derive_line_padding(spec: &Spec, recording: &Recording, classified: &[Option<
     })
 }
 
-/// As trocas de `of_kind` cujo pedido mais se parece com `request`, com a parecença de pelo menos `MIN_SIMILARITY`;
-/// vazio quando nenhuma chega lá.
-fn most_similar<'a>(of_kind: &[&'a Exchange], request: &[u8]) -> Vec<&'a Exchange> {
+/// As trocas de `of_kind` cujo pedido mais se parece com `request`, com a parecença de pelo menos `min`; vazio quando
+/// nenhuma chega lá.
+fn most_similar<'a>(of_kind: &[&'a Exchange], request: &[u8], min: f32) -> Vec<&'a Exchange> {
     let scored: Vec<(f32, &Exchange)> = of_kind
         .iter()
         .map(|exchange| (similarity(request, &exchange.request), *exchange))
         .collect();
     let best = scored.iter().map(|(score, _)| *score).fold(0.0_f32, f32::max);
-    if best < MIN_SIMILARITY {
+    if best < min {
         return Vec::new();
     }
     scored

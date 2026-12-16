@@ -24,6 +24,9 @@ const MAX_SIMILARITY_TOKENS: usize = 2048;
 /// Rótulo da escolha pela troca de pedido mais parecido, quando nenhuma tem o cabeçalho igual.
 pub(crate) const SIMILAR: &str = "similar";
 
+/// Rótulo da escolha pelo casamento frouxo: a troca do tipo mais parecida, abaixo da parecença mínima.
+pub(crate) const LOOSE: &str = "loose";
+
 /// A prova de senha do pedido não confere: a resposta é a recusa gravada.
 pub(crate) const PROOF_REFUSED: &str = "proof_refused";
 
