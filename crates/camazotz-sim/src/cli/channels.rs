@@ -18,6 +18,7 @@ use super::error::{CliError, EXIT_USAGE};
 use super::manifest::Manifest;
 use super::run::run_labeled;
 use super::serve::{Served, ctrl_c, stopped};
+use super::shared::SharedPort;
 use super::source::{Source, Sources};
 use crate::Hooks;
 
@@ -72,6 +73,8 @@ struct Planned {
     sources: Sources,
     options: SimulateOptions,
     hooks: Option<Arc<dyn Hooks>>,
+    /// A porta que o canal divide com outros que escutam no mesmo endereço.
+    shared: Option<Arc<SharedPort>>,
 }
 
 // O grupo `mode` é redeclarado para `--listen` de um canal conviver com `--connect` de outro; a exclusão por canal é
@@ -283,8 +286,10 @@ fn plan(manifest: &'static str, channels: Vec<BuiltInChannel>, parsed: Parsed) -
             },
             options,
             hooks: channel.hooks,
+            shared: None,
         });
     }
+    share_ports(&mut planned, values("listen"));
     refuse_shared("--log", planned.iter().filter_map(|c| c.options.log.as_ref()))?;
     refuse_shared(
         "--state-dir",
@@ -293,14 +298,51 @@ fn plan(manifest: &'static str, channels: Vec<BuiltInChannel>, parsed: Parsed) -
     Ok(planned)
 }
 
+/// Canais com o mesmo endereço de escuta dividem a porta. A ordem é a de `--listen` (o primeiro recebe a conexão que
+/// nenhum reconhece); um canal na porta do manifesto vem depois dos dados por `--listen`.
+fn share_ports(planned: &mut [Planned], given: &[String]) {
+    let mut order: Vec<&str> = given.iter().filter_map(|value| split_channel(value).0).collect();
+    order.extend(planned.iter().map(|channel| channel.name));
+    let rank = |name: &str| order.iter().position(|given| *given == name).unwrap_or(usize::MAX);
+    let mut by_address: BTreeMap<SocketAddr, Vec<&'static str>> = BTreeMap::new();
+    for channel in planned.iter() {
+        // Porta 0 é "qualquer porta livre": cada canal ganha a sua, nada se divide.
+        if let Some(address) = channel.options.listen.filter(|address| address.port() != 0) {
+            by_address.entry(address).or_default().push(channel.name);
+        }
+    }
+    for (address, mut names) in by_address {
+        if names.len() < 2 {
+            continue;
+        }
+        names.sort_by_key(|name| rank(name));
+        let port = SharedPort::new(address, names.clone());
+        for channel in planned.iter_mut().filter(|channel| names.contains(&channel.name)) {
+            channel.shared = Some(Arc::clone(&port));
+        }
+    }
+}
+
 /// Um canal até o fim.
 async fn serve(channel: Planned, stop: watch::Receiver<bool>) -> Result<(), CliError> {
+    let name = channel.name;
+    let shared = channel.shared.clone();
+    let ended = serve_channel(channel, stop).await;
+    // A porta dividida deixa de esperar por este canal (inclusive o que falhou antes de entrar).
+    if let Some(port) = shared {
+        port.leave(name).await;
+    }
+    ended
+}
+
+async fn serve_channel(channel: Planned, stop: watch::Receiver<bool>) -> Result<(), CliError> {
     // O cliente UDP não tem aviso de parada no laço dele.
     let udp_client =
         channel.options.connect.is_some() && channel.sources.spec.spec()?.protocol.transport == Transport::Udp;
     let served = Served {
         name: channel.name,
         stop,
+        shared: channel.shared,
     };
     let running = run_labeled(&channel.sources, &channel.options, channel.hooks, Some(served.clone()));
     if !udp_client {
@@ -514,5 +556,168 @@ mod tests {
         assert_eq!(channels[0].options.target.channel.as_deref(), Some("bus"));
         assert_eq!(listens(&channels), [("bus", None)]);
         assert_eq!(channels[0].sources.recording, Source::File(PathBuf::from("x.pcap")));
+    }
+
+    #[test]
+    fn given_two_channels_on_one_address_when_planning_then_they_share_it_in_listen_order() {
+        let channels = planned(&["--listen", "mgmt=127.0.0.1:7700", "--listen", "bus=127.0.0.1:7700"]).expect("plano");
+        let port = channels[0].shared.as_ref().expect("porta dividida");
+        assert!(Arc::ptr_eq(port, channels[1].shared.as_ref().expect("a mesma porta")));
+        assert_eq!(port.channels(), ["mgmt", "bus"]);
+        let apart = planned(&["--listen", "mgmt=127.0.0.1:7700"]).expect("plano");
+        assert!(apart.iter().all(|channel| channel.shared.is_none()));
+        let any = planned(&["--listen", "mgmt=127.0.0.1:0", "--listen", "bus=127.0.0.1:0"]).expect("plano");
+        assert!(any.iter().all(|channel| channel.shared.is_none()));
+    }
+
+    mod shared_port {
+        use std::time::Duration;
+
+        use camazotz_spec::{
+            Confidence, DeviceRole, Direction, Endianness, Field, MessageRole, MessageType, Protocol, SemanticClass,
+            Spec, Transport,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpStream;
+        use tokio::time::timeout;
+
+        use super::super::*;
+
+        const WAIT: Duration = Duration::from_secs(5);
+
+        fn constant(name: &str, offset: usize, bytes: &[u8]) -> Field {
+            Field {
+                name: name.to_owned(),
+                offset,
+                width: bytes.len(),
+                endianness: Endianness::Big,
+                semantics: SemanticClass::Constant { value: bytes.to_vec() },
+                confidence: Confidence::new(1.0).unwrap(),
+                evidence: Vec::new(),
+                rule: None,
+                delimiter: None,
+                width_from: None,
+            }
+        }
+
+        fn message(id: &str, role: MessageRole, responds_to: Option<&str>, bytes: &[u8]) -> MessageType {
+            MessageType {
+                id: id.to_owned(),
+                opcode: None,
+                direction: match role {
+                    MessageRole::Request => Direction::ClientToDevice,
+                    _ => Direction::DeviceToClient,
+                },
+                role,
+                responds_to: responds_to.map(str::to_owned),
+                responds_to_also: Vec::new(),
+                answered_opcodes: Vec::new(),
+                type_key: None,
+                fidelity: None,
+                segmentation: None,
+                initiative: None,
+                fields: vec![constant("op", 0, &bytes[..1]), constant("arg", 1, &bytes[1..])],
+            }
+        }
+
+        /// Canal sintético: o pedido `request` (2 bytes) recebe `response`.
+        fn channel(name: &'static str, request: &[u8], response: &[u8]) -> BuiltInChannel {
+            let mut spec = Spec::new(Protocol {
+                name: "target-01".to_owned(),
+                transport: Transport::Tcp,
+                device_role: DeviceRole::Server,
+                port: None,
+                decryption: None,
+            });
+            spec.messages = vec![
+                message("ask", MessageRole::Request, None, request),
+                message("answer", MessageRole::Response, Some("ask"), response),
+            ];
+            let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let recording = format!(
+                "{{\"direction\":\"client_to_device\",\"hex\":\"{}\"}}\n\
+                 {{\"direction\":\"device_to_client\",\"hex\":\"{}\"}}\n",
+                hex(request),
+                hex(response)
+            );
+            BuiltInChannel {
+                name,
+                spec: Box::leak(serde_json::to_string(&spec).unwrap().into_boxed_str()),
+                recording: Box::leak(recording.into_boxed_str()),
+                hooks: None,
+            }
+        }
+
+        /// Duas portas livres seguidas: a base e a da segunda instância.
+        fn free_ports() -> u16 {
+            for _ in 0..50 {
+                let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = first.local_addr().unwrap().port();
+                if port < u16::MAX && std::net::TcpListener::bind(("127.0.0.1", port + 1)).is_ok() {
+                    return port;
+                }
+            }
+            panic!("no two free ports in a row");
+        }
+
+        async fn connect(port: u16) -> TcpStream {
+            for _ in 0..100 {
+                if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await {
+                    return stream;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("nothing listens on {port}");
+        }
+
+        async fn ask(port: u16, request: &[u8]) -> Vec<u8> {
+            let mut stream = connect(port).await;
+            stream.write_all(request).await.unwrap();
+            let mut reply = [0u8; 2];
+            timeout(WAIT, stream.read_exact(&mut reply)).await.unwrap().unwrap();
+            reply.to_vec()
+        }
+
+        #[tokio::test]
+        async fn given_two_channels_on_one_port_when_clients_connect_then_each_reaches_its_channel() {
+            let port = free_ports();
+            let dir = std::env::temp_dir().join(format!("camazotz-shared-port-{port}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let log_b = dir.join("b.jsonl");
+            let address = format!("127.0.0.1:{port}");
+            let argv = vec![
+                "device".to_owned(),
+                "--listen".to_owned(),
+                format!("b={address}"),
+                "--listen".to_owned(),
+                format!("a={address}"),
+                "--log".to_owned(),
+                format!("a={}", dir.join("a.jsonl").display()),
+                "--log".to_owned(),
+                format!("b={}", log_b.display()),
+                "--instances".to_owned(),
+                "2".to_owned(),
+            ];
+            let manifest = "id = \"target-01\"\n\
+                [[channel]]\nname = \"a\"\nrole = \"server\"\ntransport = \"tcp\"\nport = 7600\nexpected_level = \"N1\"\n\
+                [[channel]]\nname = \"b\"\nrole = \"server\"\ntransport = \"tcp\"\nport = 7601\nexpected_level = \"N1\"\n";
+            let channels = vec![channel("a", b"A1", b"a!"), channel("b", b"B1", b"b!")];
+            let running = tokio::spawn(run_channels("device", manifest, channels, argv));
+            // Cada instância tem a própria porta, dividida pelos dois canais.
+            for instance_port in [port, port + 1] {
+                assert_eq!(ask(instance_port, b"A1").await, b"a!");
+                assert_eq!(ask(instance_port, b"B1").await, b"b!");
+            }
+            // O que nenhum canal reconhece vai para o primeiro dado em `--listen` (b).
+            let mut stranger = connect(port).await;
+            stranger.write_all(b"Z9").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(stranger);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let log = std::fs::read_to_string(&log_b).unwrap();
+            assert!(log.contains("\"hex\":\"5a39\""), "{log}");
+            running.abort();
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 }

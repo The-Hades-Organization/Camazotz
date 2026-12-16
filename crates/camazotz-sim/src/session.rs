@@ -15,6 +15,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -22,7 +23,10 @@ use camazotz_spec::ResponseFidelity;
 
 use crate::error::SimError;
 use crate::events::{EventScript, PreparedEvent, prepare};
-use crate::hooks::{Call, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};
+use crate::hooks::{
+    Call, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, StreamCommand, StreamItem, StreamSource,
+    WriteDecision,
+};
 use crate::hooks_apply::apply_edit;
 use crate::log::SessionLog;
 use crate::plan::{Frame, Plan, Response, SessionState};
@@ -39,6 +43,9 @@ const RETRANSMISSION_WINDOW_DEFAULT: Duration = Duration::from_secs(1);
 const READ_CHUNK_BYTES: usize = 4096;
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_CAP: Duration = Duration::from_secs(30);
+/// Fluxo do dispositivo atrasado mais que isto (escrita lenta, peer que lê devagar) recomeça o ritmo de agora, em vez de
+/// despejar de uma vez tudo o que devia ter saído.
+const STREAM_CATCH_UP: Duration = Duration::from_secs(1);
 
 /// Peer de um servidor UDP: a sessão dele e o último pedido respondido.
 struct UdpPeer {
@@ -124,6 +131,63 @@ impl Backoff {
 struct Answer {
     response: Response,
     delay: Option<Duration>,
+}
+
+/// A resposta a um pedido (quando há) e o que ela faz com o fluxo da sessão.
+struct Answered {
+    answer: Option<Answer>,
+    stream: StreamCommand,
+}
+
+/// Fluxo do dispositivo em curso numa sessão TCP: a fonte, o nome e o próximo pedaço com a hora em que sai.
+struct Streaming {
+    name: String,
+    source: Box<dyn StreamSource>,
+    due: Instant,
+    bytes: Vec<u8>,
+}
+
+impl Streaming {
+    /// Primeiro pedaço da fonte, contado a partir de agora; `None` quando a fonte já nasce vazia.
+    fn start(name: String, mut source: Box<dyn StreamSource>) -> Option<Self> {
+        let StreamItem { wait, bytes } = source.next_item()?;
+        Some(Self {
+            name,
+            source,
+            due: Instant::now() + wait,
+            bytes,
+        })
+    }
+
+    /// Passa ao pedaço seguinte, no ritmo da fonte; `false` quando ela acabou.
+    fn advance(&mut self) -> bool {
+        let Some(StreamItem { wait, bytes }) = self.source.next_item() else {
+            return false;
+        };
+        let now = Instant::now();
+        self.due += wait;
+        if self.due + STREAM_CATCH_UP < now {
+            self.due = now;
+        }
+        self.bytes = bytes;
+        true
+    }
+}
+
+/// O peer fechou ou derrubou a conexão.
+fn peer_gone(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionAborted
+    )
+}
+
+/// O que acordou o laço de uma sessão TCP.
+enum Wake {
+    Read(usize),
+    Spontaneous,
+    Stream,
+    Idle,
 }
 
 /// O simulador: um plano de resposta, um log de sessão e os limites. Clonar é barato (compartilha plano e log).
@@ -213,6 +277,37 @@ impl Simulator {
                 () = &mut shutdown => break,
                 accepted = listener.accept() => {
                     let (stream, _peer) = accepted?;
+                    next_session += 1;
+                    let simulator = self.clone();
+                    let session = next_session;
+                    sessions.spawn(async move { simulator.run_logged(session, stream).await });
+                }
+                Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
+            }
+        }
+        sessions.shutdown().await;
+        Ok(())
+    }
+
+    /// Papel servidor sobre conexões que outro aceitou (uma porta dividida entre canais, um proxy): cada fluxo que
+    /// chega por `incoming` vira uma sessão, como em [`Simulator::serve_tcp`]. Para quando `shutdown` resolve ou quando
+    /// quem manda as conexões fecha o canal; as sessões em curso são encerradas junto.
+    pub async fn serve_incoming<S>(
+        &self,
+        mut incoming: mpsc::Receiver<S>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SimError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let mut sessions = JoinSet::new();
+        let mut next_session = 0u64;
+        tokio::pin!(shutdown);
+        loop {
+            tokio::select! {
+                () = &mut shutdown => break,
+                received = incoming.recv() => {
+                    let Some(stream) = received else { break };
                     next_session += 1;
                     let simulator = self.clone();
                     let session = next_session;
@@ -485,7 +580,7 @@ impl Simulator {
                 self.send_datagram(socket, Some(peer_addr), &response).await?;
                 continue;
             }
-            if let Some(Answer { response, delay }) = self.answer(session, &mut peer.state, datagram)? {
+            if let Some(Answer { response, delay }) = self.answer(session, &mut peer.state, datagram)?.answer {
                 // O servidor UDP atende os peers em série: a espera do tempo de resposta atrasa os demais.
                 sleep(delay.unwrap_or_else(|| peer.runtime.response_delay(&self.plan, &response))).await;
                 self.log.sent(session, &response)?;
@@ -541,7 +636,7 @@ impl Simulator {
                 () = sleep_until(idle_until) => return Ok(()),
             };
             idle_until = Instant::now() + idle;
-            if let Some(Answer { response, delay }) = self.answer(session, state, &buffer[..received])? {
+            if let Some(Answer { response, delay }) = self.answer(session, state, &buffer[..received])?.answer {
                 sleep(delay.unwrap_or_else(|| runtime.response_delay(&self.plan, &response))).await;
                 self.log.sent(session, &response)?;
                 self.send_datagram(socket, None, &response).await?;
@@ -601,30 +696,70 @@ impl Simulator {
         let mut chunk = [0u8; READ_CHUNK_BYTES];
         let idle = self.idle_timeout();
         let mut idle_until = Instant::now() + idle;
+        let mut streaming: Option<Streaming> = None;
+        // Cliente de mídia costuma derrubar a conexão logo depois do fim do fluxo (TEARDOWN e reset): também é fim.
+        let mut streamed = false;
         loop {
             for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
                 if self.shape_spontaneous(session, state, &mut unprompted.response)? {
                     self.log.sent_unprompted(session, &unprompted)?;
-                    self.write_bytes(stream, &unprompted.response).await?;
+                    self.write_bytes(stream, &unprompted.response.bytes).await?;
                 }
             }
             for mut spontaneous in runtime.due(&self.plan, state, &self.events, Instant::now()) {
                 if self.shape_spontaneous(session, state, &mut spontaneous.response)? {
                     self.log.sent_spontaneous(session, &spontaneous)?;
-                    self.write_bytes(stream, &spontaneous.response).await?;
+                    self.write_bytes(stream, &spontaneous.response.bytes).await?;
                 }
             }
             let wake = self.next_wake(state, runtime);
-            let read = tokio::select! {
-                read = stream.read(&mut chunk) => read?,
-                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => continue,
-                () = sleep_until(idle_until) => return Ok(()),
+            let stream_due = streaming.as_ref().map(|running| running.due);
+            // Com o fluxo do dispositivo no ar a sessão não fica ociosa: é o dispositivo que fala.
+            let woke = tokio::select! {
+                read = stream.read(&mut chunk) => match read {
+                    Ok(read) => Wake::Read(read),
+                    Err(err) if (streamed || streaming.is_some()) && peer_gone(&err) => {
+                        self.end_stream(session, &mut streaming, "the peer closed the connection")?;
+                        return Ok(());
+                    }
+                    Err(err) => return Err(err.into()),
+                },
+                () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => Wake::Spontaneous,
+                () = sleep_until(stream_due.unwrap_or_else(Instant::now)), if stream_due.is_some() => Wake::Stream,
+                () = sleep_until(idle_until), if streaming.is_none() => Wake::Idle,
+            };
+            let read = match woke {
+                Wake::Read(read) => read,
+                Wake::Spontaneous => continue,
+                Wake::Idle => return Ok(()),
+                Wake::Stream => {
+                    if let Some(running) = streaming.as_mut() {
+                        // O peer que some no meio do fluxo encerra a sessão como um fechamento, não como erro: é o
+                        // jeito comum de um cliente de mídia parar.
+                        match self.write_bytes(stream, &running.bytes).await {
+                            Err(SimError::Io(err)) if peer_gone(&err) => {
+                                self.end_stream(session, &mut streaming, "the peer closed the connection")?;
+                                return Ok(());
+                            }
+                            written => written?,
+                        }
+                        self.log.streamed(&running.name, running.bytes.len());
+                        if !running.advance() {
+                            self.end_stream(session, &mut streaming, "the stream source ended")?;
+                            idle_until = Instant::now() + idle;
+                        }
+                    }
+                    continue;
+                }
             };
             idle_until = Instant::now() + idle;
             if read == 0 {
                 if !buffer.is_empty() {
                     self.handle_stream_message(session, state, runtime, stream, &buffer)
                         .await?;
+                }
+                if streaming.is_some() {
+                    self.end_stream(session, &mut streaming, "the peer closed the connection")?;
                 }
                 return Ok(());
             }
@@ -636,8 +771,18 @@ impl Simulator {
                     Frame::Unrecognized => self.plan.unrecognized_length(&buffer),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
-                self.handle_stream_message(session, state, runtime, stream, &message)
-                    .await?;
+                let command = match self
+                    .handle_stream_message(session, state, runtime, stream, &message)
+                    .await
+                {
+                    Err(SimError::Io(err)) if (streamed || streaming.is_some()) && peer_gone(&err) => {
+                        self.end_stream(session, &mut streaming, "the peer closed the connection")?;
+                        return Ok(());
+                    }
+                    handled => handled?,
+                };
+                self.steer_stream(session, &mut streaming, command)?;
+                streamed |= streaming.is_some();
                 // A resposta pode ter esperado (long-poll de um gancho): o silêncio do peer conta a partir dela.
                 idle_until = Instant::now() + idle;
             }
@@ -647,6 +792,54 @@ impl Simulator {
                 });
             }
         }
+    }
+
+    /// Aplica à sessão o que a resposta pediu ao fluxo do dispositivo. Início e fim do fluxo vão para o log; os
+    /// pedaços, só para os contadores.
+    fn steer_stream(
+        &self,
+        session: u64,
+        streaming: &mut Option<Streaming>,
+        command: StreamCommand,
+    ) -> Result<(), SimError> {
+        match command {
+            StreamCommand::Keep => {}
+            StreamCommand::Stop => {
+                if streaming.is_some() {
+                    self.end_stream(session, streaming, "stopped by a hook")?;
+                }
+            }
+            StreamCommand::Start(started) => {
+                if streaming.is_some() {
+                    self.end_stream(session, streaming, "replaced by a new stream")?;
+                }
+                let name = started.name().to_owned();
+                let Some(source) = started.take() else {
+                    self.log.hook_note(
+                        session,
+                        &name,
+                        "stream not started: another session already took its source",
+                    )?;
+                    return Ok(());
+                };
+                *streaming = Streaming::start(name.clone(), source);
+                let detail = if streaming.is_some() {
+                    "stream started"
+                } else {
+                    "stream not started: the source is empty"
+                };
+                self.log.hook_note(session, &name, detail)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn end_stream(&self, session: u64, streaming: &mut Option<Streaming>, why: &str) -> Result<(), SimError> {
+        if let Some(ended) = streaming.take() {
+            self.log
+                .hook_note(session, &ended.name, &format!("stream ended: {why}"))?;
+        }
+        Ok(())
     }
 
     /// Roda a sessão e leva a falha dela para o log, porque ninguém a aguarda.
@@ -669,21 +862,25 @@ impl Simulator {
         runtime: &mut Runtime,
         stream: &mut S,
         message: &[u8],
-    ) -> Result<(), SimError>
+    ) -> Result<StreamCommand, SimError>
     where
         S: AsyncWrite + Unpin,
     {
-        if let Some(Answer { response, delay }) = self.answer(session, state, message)? {
+        let answered = self.answer(session, state, message)?;
+        if let Some(Answer { response, delay }) = answered.answer {
             sleep(delay.unwrap_or_else(|| runtime.response_delay(&self.plan, &response))).await;
             self.write_stream(stream, session, &response).await?;
         }
-        Ok(())
+        Ok(answered.stream)
     }
 
     /// Registra a mensagem recebida e decide a resposta e quanto esperar antes dela (`None`: o modelo de tempo).
-    fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Option<Answer>, SimError> {
+    fn answer(&self, session: u64, state: &mut SessionState, message: &[u8]) -> Result<Answered, SimError> {
         if let Some(outcome) = self.refuse_write(session, state, message)? {
-            return Ok(outcome.map(|response| Answer { response, delay: None }));
+            return Ok(Answered {
+                answer: outcome.map(|response| Answer { response, delay: None }),
+                stream: StreamCommand::Keep,
+            });
         }
         let reply = self.plan.respond(state, message);
         // Pedido de prova errada não libera as mensagens espontâneas.
@@ -719,24 +916,32 @@ impl Simulator {
         }
         if let Some(hooked) = hooked {
             state.answered_by_hook();
-            return Ok(Some(Answer {
-                response: Response {
-                    type_id: hooked.message_type,
-                    bytes: hooked.bytes,
-                    fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
-                    rewrite_reason: Some("hook: answer_unknown".to_owned()),
-                    selection: None,
-                    state_step: None,
-                },
-                delay: hooked.delay,
-            }));
+            return Ok(Answered {
+                answer: Some(Answer {
+                    response: Response {
+                        type_id: hooked.message_type,
+                        bytes: hooked.bytes,
+                        fidelity: ResponseFidelity::at(camazotz_spec::FidelityLevel::Behavior),
+                        rewrite_reason: Some("hook: answer_unknown".to_owned()),
+                        selection: None,
+                        state_step: None,
+                    },
+                    delay: hooked.delay,
+                }),
+                stream: hooked.stream,
+            });
         }
         let Some(mut response) = reply.response else {
-            return Ok(None);
+            return Ok(Answered {
+                answer: None,
+                stream: StreamCommand::Keep,
+            });
         };
-        Ok(self
-            .shape_reply(session, state, message, &mut response)?
-            .map(|delay| Answer { response, delay }))
+        let (kept, stream) = self.shape_reply(session, state, message, &mut response)?;
+        Ok(Answered {
+            answer: kept.map(|delay| Answer { response, delay }),
+            stream,
+        })
     }
 
     /// Consulta `on_write` quando o pedido é uma escrita. `Some` quando o gancho a recusou: o pedido fica no log, nada
@@ -779,14 +984,14 @@ impl Simulator {
     }
 
     /// Deixa o gancho `before_respond` editar a resposta. `None` quando ele a suprimiu; senão, a espera que ele pediu
-    /// (`None` dentro: a do modelo de tempo).
+    /// (`None` dentro: a do modelo de tempo). Junto, o que o gancho pediu ao fluxo da sessão.
     fn shape_reply(
         &self,
         session: u64,
         state: &SessionState,
         request: &[u8],
         response: &mut Response,
-    ) -> Result<Option<Option<Duration>>, SimError> {
+    ) -> Result<(Option<Option<Duration>>, StreamCommand), SimError> {
         let call = Call::new(
             &self.plan,
             (self.log.instance(), session),
@@ -799,7 +1004,7 @@ impl Simulator {
         self.hooks.before_respond(&call, &mut edit);
         let type_id = response.type_id.clone();
         let kept = self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)?;
-        Ok(kept.then_some(edit.delay))
+        Ok((kept.then_some(edit.delay), edit.stream))
     }
 
     /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
@@ -847,15 +1052,15 @@ impl Simulator {
         // O log vem antes da escrita: quem lê a resposta já encontra a entrada, e uma escrita que falha deixa o erro
         // logo depois dela.
         self.log.sent(session, response)?;
-        self.write_bytes(stream, response).await
+        self.write_bytes(stream, &response.bytes).await
     }
 
-    async fn write_bytes<S>(&self, stream: &mut S, response: &Response) -> Result<(), SimError>
+    async fn write_bytes<S>(&self, stream: &mut S, bytes: &[u8]) -> Result<(), SimError>
     where
         S: AsyncWrite + Unpin,
     {
         timeout(self.options.write_timeout, async {
-            stream.write_all(&response.bytes).await?;
+            stream.write_all(bytes).await?;
             stream.flush().await
         })
         .await

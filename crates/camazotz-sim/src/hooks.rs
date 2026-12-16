@@ -10,6 +10,7 @@
 //! sessões.
 
 use std::fmt;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camazotz_spec::MessageType;
@@ -113,6 +114,7 @@ pub struct ReplyEdit {
     pub(crate) replacement: Option<Vec<u8>>,
     pub(crate) suppressed: bool,
     pub(crate) delay: Option<Duration>,
+    pub(crate) stream: StreamCommand,
 }
 
 impl ReplyEdit {
@@ -148,6 +150,19 @@ impl ReplyEdit {
         self.delay = Some(delay);
         self
     }
+
+    /// Começa a mandar `stream` nesta conexão logo depois da resposta (mesmo suprimida), no lugar do fluxo que já
+    /// corria. Só vale para resposta a pedido numa sessão TCP; numa mensagem espontânea ou em UDP é ignorado.
+    pub fn start_stream(&mut self, stream: DeviceStream) -> &mut Self {
+        self.stream = StreamCommand::Start(stream);
+        self
+    }
+
+    /// Para o fluxo da sessão depois da resposta (o fim do fluxo, como num `TEARDOWN`).
+    pub fn stop_stream(&mut self) -> &mut Self {
+        self.stream = StreamCommand::Stop;
+        self
+    }
 }
 
 /// Resposta que um gancho monta para um pedido que a especificação não sabe responder ([`Hooks::answer_unknown`]).
@@ -159,6 +174,8 @@ pub struct HookReply {
     pub bytes: Vec<u8>,
     /// Espera antes de enviar; `None` responde na hora.
     pub delay: Option<Duration>,
+    /// O que fazer com o fluxo da sessão depois da resposta ([`HookReply::with_stream`]).
+    pub stream: StreamCommand,
 }
 
 impl HookReply {
@@ -168,6 +185,7 @@ impl HookReply {
             message_type: message_type.into(),
             bytes: bytes.into(),
             delay: None,
+            stream: StreamCommand::Keep,
         }
     }
 
@@ -176,6 +194,106 @@ impl HookReply {
         self.delay = Some(delay);
         self
     }
+
+    /// A mesma resposta, e depois dela o fluxo `stream` passa a sair na conexão (como [`ReplyEdit::start_stream`]).
+    pub fn with_stream(mut self, stream: DeviceStream) -> Self {
+        self.stream = StreamCommand::Start(stream);
+        self
+    }
+
+    /// A mesma resposta, e depois dela o fluxo da sessão para (como [`ReplyEdit::stop_stream`]).
+    pub fn stopping_stream(mut self) -> Self {
+        self.stream = StreamCommand::Stop;
+        self
+    }
+}
+
+/// Um pedaço de um fluxo do dispositivo: quanto esperar depois do pedaço anterior (ou, no primeiro, depois da
+/// resposta que abriu o fluxo) e os bytes, que saem inteiros, como estão.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamItem {
+    /// Espera antes deste pedaço.
+    pub wait: Duration,
+    /// O pedaço, já com o enquadramento do protocolo.
+    pub bytes: Vec<u8>,
+}
+
+impl StreamItem {
+    /// Pedaço que sai `wait` depois do anterior.
+    pub fn new(wait: Duration, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            wait,
+            bytes: bytes.into(),
+        }
+    }
+}
+
+/// Fonte de um fluxo que o dispositivo manda por conta própria (mídia, telemetria contínua), entremeado às respostas
+/// da mesma conexão. A sessão pede o próximo pedaço quando o anterior saiu; `None` encerra o fluxo.
+///
+/// `next_item` roda no laço da sessão: tem de ser rápido (os pedaços já prontos ou baratos de montar).
+pub trait StreamSource: Send {
+    /// O próximo pedaço; `None` encerra o fluxo.
+    fn next_item(&mut self) -> Option<StreamItem>;
+}
+
+/// Um fluxo pronto para começar, com o nome que os contadores de `--stats` usam para ele. Clonar compartilha a mesma
+/// fonte: só a primeira sessão que o recebe o manda.
+#[derive(Clone)]
+pub struct DeviceStream {
+    name: String,
+    source: Arc<Mutex<Option<Box<dyn StreamSource>>>>,
+}
+
+impl DeviceStream {
+    /// `name` aparece no log quando o fluxo começa e termina, e em `streamed_by_type` dos contadores.
+    pub fn new(name: impl Into<String>, source: impl StreamSource + 'static) -> Self {
+        Self {
+            name: name.into(),
+            source: Arc::new(Mutex::new(Some(Box::new(source)))),
+        }
+    }
+
+    /// Nome do fluxo.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Tira a fonte para a sessão que vai mandá-la; `None` se outra já a tirou.
+    pub(crate) fn take(&self) -> Option<Box<dyn StreamSource>> {
+        self.source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+impl fmt::Debug for DeviceStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceStream")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for DeviceStream {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && Arc::ptr_eq(&self.source, &other.source)
+    }
+}
+
+impl Eq for DeviceStream {}
+
+/// O que uma resposta faz com o fluxo da sessão.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StreamCommand {
+    /// Nada muda (o padrão).
+    #[default]
+    Keep,
+    /// Começa este fluxo, no lugar do que corria.
+    Start(DeviceStream),
+    /// Para o fluxo que corria.
+    Stop,
 }
 
 /// Decisão do gancho sobre uma escrita.

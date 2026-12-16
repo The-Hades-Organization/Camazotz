@@ -102,6 +102,8 @@ camazotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
 # O executável aceita todas as opções do `simulate`; com --manifest ele atende todos os canais. Ver docs/emit-simulator.md
 camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --camazotz-path /caminho/do/camazotz --build
 ./device-sim/bin/device-simulator --listen 127.0.0.1:5020
+# Vários canais numa porta: cada conexão vai para o canal que reconhece o primeiro pedido dela
+./device-sim/bin/device-simulator --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000 --instances 50
 
 # Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua

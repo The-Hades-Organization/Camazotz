@@ -103,6 +103,18 @@ struct Counters {
     sessions_open: u64,
     /// Enviadas por tipo da mensagem.
     sent_by_type: BTreeMap<String, u64>,
+    /// Pedaços de fluxo do dispositivo enviados (não viram linha do log: só contam aqui).
+    #[serde(skip_serializing_if = "is_zero")]
+    streamed: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    streamed_bytes: u64,
+    /// Pedaços enviados por nome do fluxo.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    streamed_by_type: BTreeMap<String, u64>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Serialize)]
@@ -205,6 +217,19 @@ impl SessionLog {
         let mut counters = self.counters();
         counters.sessions_opened += 1;
         counters.sessions_open += 1;
+    }
+
+    /// Um pedaço de fluxo saiu: conta para `--stats` e não escreve nada, para o log não crescer um registro por pacote.
+    pub(crate) fn streamed(&self, name: &str, bytes: usize) {
+        let mut counters = self.counters();
+        counters.streamed += 1;
+        counters.streamed_bytes += bytes as u64;
+        match counters.streamed_by_type.get_mut(name) {
+            Some(count) => *count += 1,
+            None => {
+                counters.streamed_by_type.insert(name.to_owned(), 1);
+            }
+        }
     }
 
     /// Escreve a entrada `stats` com os contadores desde a anterior e os zera (menos as sessões abertas).

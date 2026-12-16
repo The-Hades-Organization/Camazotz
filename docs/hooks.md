@@ -54,6 +54,9 @@ multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel'
 | `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond`, except `delay` |
 | `answer_unknown` | A request gets no reply from the specification: its type is unknown (`call.message_type` is empty), or no recorded exchange fits it | Return `Some(HookReply)` with the whole reply and, optionally, a wait before it (`HookReply::after`); `None` keeps the silence |
 
+The generated `Handlers` trait has one `<type>_respond` method per request type, plus `respond_other`, called before a
+reply whose type has no method of its own (a reply type that answers no declared request).
+
 `delay` and `HookReply::after` hold the reply for that long instead of the timing model's response time, even with
 `--timing none`: that is how a long poll is simulated. The wait belongs to the session; other sessions are still served.
 `answer_unknown` is not called for a refused request (wrong password, `strict` state policy, write refused by
@@ -70,6 +73,45 @@ instance numbers its sessions from 1, so the pair identifies a session), the mes
 `call.request_type()` is the id of its type (`None` for a spontaneous message or an unrecognised request) and
 `call.request_field(name)` reads one of its fields. After `set_field` or `set_json` the simulator recomputes size and checksum fields;
 counters, echoes and timestamps stay as you left them. `replace_all` sends your bytes untouched.
+
+## Device streams
+
+Some devices send a continuous stream on the same connection once a request starts it: media over RTSP interleaved
+RTP, a telemetry feed. The recording holds only a few seconds of it, and a replay stops there. A hook can start such a
+stream itself:
+
+```rust
+use std::time::Duration;
+use camazotz_sim::{DeviceStream, StreamItem, StreamSource};
+
+struct Ticks(u8);
+
+impl StreamSource for Ticks {
+    fn next_item(&mut self) -> Option<StreamItem> {
+        self.0 = self.0.wrapping_add(1);
+        // Wait 40 ms after the previous item, then send these bytes as they are.
+        Some(StreamItem::new(Duration::from_millis(40), vec![b'T', self.0]))
+    }
+}
+
+// In before_respond (the reply to "start"):  edit.start_stream(DeviceStream::new("ticks", Ticks(0)));
+// In before_respond (the reply to "stop"):   edit.stop_stream();
+// In answer_unknown:  Some(HookReply::new("ok", bytes).with_stream(stream)) or .stopping_stream()
+```
+
+| Rule | Behaviour |
+|---|---|
+| Start | `ReplyEdit::start_stream` or `HookReply::with_stream`. The stream starts after the reply is written (also when `suppress` drops the reply). A new stream replaces the one running |
+| Pace | Each item waits `wait` after the previous one; the first waits after the reply. The schedule does not drift with write time. A stream more than 1 s late resumes from now instead of sending the backlog at once |
+| Interleaving | Items go out whole, between replies. The session keeps reading and answering requests on the same connection while the stream runs |
+| Stop | `ReplyEdit::stop_stream`, `HookReply::stopping_stream`, the source returning `None`, or the end of the session. A peer that resets the connection during a stream, or after one ran in the session, ends the session without an error entry |
+| Idle | A session with a running stream does not time out for silence: the device is the one talking |
+| Limits | Every item is written with the session's write timeout. Each session has at most one stream; other sessions are not blocked. TCP only: in UDP and for spontaneous messages the stream command is ignored |
+| Log | `hook` entries when a stream starts and ends (`stream started`, `stream ended: <why>`), none per item. `--stats` counts items in `streamed`, `streamed_bytes` and `streamed_by_type` (by the stream name) |
+
+`next_item` runs in the session loop: keep it cheap (prepare the items up front). A reply delayed by `delay` or
+`HookReply::after` pauses the stream of that session for the wait. `DeviceStream` can be cloned, but only the first
+session that receives it sends it.
 
 ## What the log shows
 

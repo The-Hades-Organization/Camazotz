@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use camazotz_sim::{
-    Call, HookReply, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit, SessionClosed, SessionLog,
-    SessionOpened, SimError, Simulator, WriteDecision,
+    Call, DeviceStream, HookReply, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit,
+    SessionClosed, SessionLog, SessionOpened, SimError, Simulator, StreamItem, StreamSource, WriteDecision,
 };
 use camazotz_spec::{
     AccessKind, Confidence, DataAccess, DataLink, DataModel, DataRef, DataTarget, DeviceRole, Direction, Endianness,
@@ -429,5 +429,174 @@ async fn without_answer_unknown_a_request_outside_the_spec_stays_unanswered() {
         log.entries()
             .iter()
             .any(|entry| entry["fallback_reason"] == "unknown_request")
+    );
+}
+
+/// Fonte sintética: `S | n`, um pedaço a cada `every`, até `limit` pedaços (sem limite, para sempre).
+struct Counter {
+    sent: u8,
+    every: Duration,
+    limit: Option<u8>,
+}
+
+impl StreamSource for Counter {
+    fn next_item(&mut self) -> Option<StreamItem> {
+        if self.limit.is_some_and(|limit| self.sent >= limit) {
+            return None;
+        }
+        self.sent = self.sent.wrapping_add(1);
+        Some(StreamItem::new(self.every, vec![b'S', self.sent]))
+    }
+}
+
+/// A leitura conhecida liga o fluxo; o pedido `X`, que a especificação não conhece, o desliga com a resposta `K`.
+struct Streamer {
+    every: Duration,
+    limit: Option<u8>,
+}
+
+impl Hooks for Streamer {
+    fn before_respond(&self, call: &Call<'_>, edit: &mut ReplyEdit) {
+        if call.message_type == "val" {
+            let source = Counter {
+                sent: 0,
+                every: self.every,
+                limit: self.limit,
+            };
+            edit.start_stream(DeviceStream::new("counter", source));
+        }
+    }
+
+    fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {
+        (call.request.first() == Some(&b'X')).then(|| HookReply::new("stopped", b"K".to_vec()).stopping_stream())
+    }
+}
+
+/// Um simulador com o log à mão, para pedir os contadores de `--stats`.
+async fn start_with_stats(hooks: Arc<dyn Hooks>) -> (Running, SessionLog) {
+    let log = SharedBuffer::default();
+    let clock = Box::new(|| UNIX_EPOCH + Duration::from_secs(1_000_000_000));
+    let session_log = SessionLog::new(Box::new(log.clone()), clock);
+    let stats = session_log.handle();
+    let simulator = Simulator::new(plan(), session_log, Options::default()).with_hooks(hooks);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        simulator
+            .serve_tcp(listener, async {
+                stopped.await.ok();
+            })
+            .await
+    });
+    (
+        Running {
+            address,
+            stop,
+            task,
+            log,
+        },
+        stats,
+    )
+}
+
+/// Lê uma mensagem do fluxo misto: `S | n` (pedaço), `V | valor:2` (resposta) ou `K` (fim).
+async fn next_message(stream: &mut TcpStream) -> Vec<u8> {
+    let head = read_exactly(stream, 1).await;
+    let rest = match head[0] {
+        b'S' => 1,
+        b'V' => 2,
+        _ => 0,
+    };
+    [head, read_exactly(stream, rest).await].concat()
+}
+
+#[tokio::test]
+async fn a_hook_stream_runs_interleaved_with_replies_until_the_hook_stops_it() {
+    let every = Duration::from_millis(20);
+    let (server, stats) = start_with_stats(Arc::new(Streamer { every, limit: None })).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    // A resposta sai antes do primeiro pedaço.
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    let started = tokio::time::Instant::now();
+    for n in 1..=5u8 {
+        assert_eq!(next_message(&mut client).await, [b'S', n]);
+    }
+    // Cinco pedaços a cada 20 ms: o ritmo é o da fonte, não uma rajada.
+    assert!(started.elapsed() >= every * 4, "five items in {:?}", started.elapsed());
+    // Um pedido no meio do fluxo é respondido; a resposta dele liga um fluxo novo, que toma o lugar do anterior.
+    client.write_all(READ).await.unwrap();
+    let mut after_reply: Option<u8> = None;
+    while after_reply.is_none_or(|count| count < 3) {
+        let message = next_message(&mut client).await;
+        match (message[0], after_reply) {
+            (b'V', None) => after_reply = Some(0),
+            (b'S', None) => {}
+            (b'S', Some(count)) => {
+                assert_eq!(message[1], count + 1, "the new stream starts over");
+                after_reply = Some(count + 1);
+            }
+            (other, _) => panic!("unexpected byte {other}"),
+        }
+    }
+    client.write_all(b"X").await.unwrap();
+    while next_message(&mut client).await != b"K" {}
+    // Depois do `K`, nada mais sai.
+    let mut byte = [0u8; 1];
+    assert!(
+        timeout(every * 5, client.read(&mut byte)).await.is_err(),
+        "the stream kept going after it was stopped"
+    );
+    stats.stats(Duration::from_secs(1)).unwrap();
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let entries = server.stop().await.entries();
+    let notes: Vec<String> = entries
+        .iter()
+        .filter(|entry| entry["event"] == "hook" && entry["message_type"] == "counter")
+        .map(|entry| entry["detail"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "stream started",
+            "stream ended: replaced by a new stream",
+            "stream started",
+            "stream ended: stopped by a hook"
+        ]
+    );
+    // Pedaço não vira linha de log: só conta.
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["message_type"] != "counter" || entry["event"] == "hook")
+    );
+    let counted = entries.iter().find(|entry| entry["event"] == "stats").unwrap();
+    let streamed = counted["stats"]["streamed"].as_u64().unwrap();
+    assert!(streamed >= 8, "{counted}");
+    assert_eq!(counted["stats"]["streamed_by_type"]["counter"].as_u64(), Some(streamed));
+    assert_eq!(counted["stats"]["streamed_bytes"].as_u64(), Some(streamed * 2));
+}
+
+#[tokio::test]
+async fn a_hook_stream_that_ends_by_itself_is_logged_and_the_session_goes_on() {
+    let every = Duration::from_millis(10);
+    let (server, _stats) = start_with_stats(Arc::new(Streamer { every, limit: Some(3) })).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, READ, 3).await, VALUE_RECORDED);
+    for n in 1..=3u8 {
+        assert_eq!(next_message(&mut client).await, [b'S', n]);
+    }
+    // A fonte acabou; a sessão continua atendendo.
+    tokio::time::sleep(every * 3).await;
+    client.write_all(b"X").await.unwrap();
+    assert_eq!(next_message(&mut client).await, b"K");
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let entries = server.stop().await.entries();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| { entry["event"] == "hook" && entry["detail"] == "stream ended: the stream source ended" })
     );
 }
