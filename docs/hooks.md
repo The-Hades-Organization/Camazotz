@@ -50,8 +50,14 @@ multi-channel one leaves `src/hooks.rs` unused: move its methods to the channel'
 |---|---|---|
 | `session_opened`, `session_closed` | Connection accepted or dialled (UDP: first datagram of a peer; end of the server run) | Count, set up or tear down your own state |
 | `on_write` | A request the specification links to a store (N3), before it is stored or answered | `Accept`, or `Reject` with a reason and, optionally, a reply you build. Nothing is stored and the session state does not move |
-| `before_respond` | The reply is assembled | Read the draft (`call.draft_field`), then `set_field`, `set_json`, `replace_all` or `suppress` |
-| `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond` |
+| `before_respond` | The reply is assembled | Read the draft (`call.draft_field`), then `set_field`, `set_json`, `replace_all`, `suppress` or `delay` |
+| `on_spontaneous` | A device-initiated message (recorded, periodic or scripted) | Same edits as `before_respond`, except `delay` |
+| `answer_unknown` | A request gets no reply from the specification: its type is unknown (`call.message_type` is empty), or no recorded exchange fits it | Return `Some(HookReply)` with the whole reply and, optionally, a wait before it (`HookReply::after`); `None` keeps the silence |
+
+`delay` and `HookReply::after` hold the reply for that long instead of the timing model's response time, even with
+`--timing none`: that is how a long poll is simulated. The wait belongs to the session; other sessions are still served.
+`answer_unknown` is not called for a refused request (wrong password, `strict` state policy, write refused by
+`on_write`), and a request it answers no longer counts in the session's `unknown_requests`.
 
 A reply type that answers several requests calls the `<type>_respond` of the request received. A method you do not
 override there falls back to the first request's, so hooks that handle every case in that one method keep working. The
@@ -59,13 +65,14 @@ first request is the one listed first in the specification's `messages`, which n
 request the specification does not recognise goes to the first one's too. The generated `handlers` file shows which
 methods fall back.
 
-`Call` also gives the session number, the message type, the conversation state and the request:
+`Call` also gives the session number, the instance (`call.instance`, from 1 with `--instances`, `None` otherwise; each
+instance numbers its sessions from 1, so the pair identifies a session), the message type, the conversation state and the request:
 `call.request_type()` is the id of its type (`None` for a spontaneous message or an unrecognised request) and
 `call.request_field(name)` reads one of its fields. After `set_field` or `set_json` the simulator recomputes size and checksum fields;
 counters, echoes and timestamps stay as you left them. `replace_all` sends your bytes untouched.
 
 ## What the log shows
 
-A reply a hook changed is logged with `level` `behavior` and `detail` `hook: <hook name>`; a refused write is logged as
+A reply a hook changed or built is logged with `level` `behavior` and `detail` `hook: <hook name>`; a refused write is logged as
 `refused` with the reason. Hooks run inside the session loop: keep them fast, and keep your own state behind a `Mutex`
 or atomics, because one instance serves every session.

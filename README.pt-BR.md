@@ -69,6 +69,9 @@ camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
 
+# Igual, como alvo de carga para um cliente diferente do gravado: 2000 dispositivos, casamento frouxo, log enxuto e contagens a cada 10 s
+camazotz simulate --spec spec.json --recording capture.pcap --listen 0.0.0.0:20000 --instances 2000 --timing none --loose-match --log-detail errors --stats 10
+
 # Vê a especificação sobre uma captura e a corrige à mão (veja docs/review.md)
 camazotz view --spec spec.json capture.pcap --plain
 camazotz review --spec spec.json capture.pcap

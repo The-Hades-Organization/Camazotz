@@ -90,6 +90,9 @@ camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
 camazotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
 
+# Same, as a load target for a client other than the recorded one: 2000 devices, loose matching, a quiet log and counts every 10 s
+camazotz simulate --spec spec.json --recording capture.pcap --listen 0.0.0.0:20000 --instances 2000 --timing none --loose-match --log-detail errors --stats 10
+
 # Look at the spec over a capture, and correct it by hand (see docs/review.md)
 camazotz view --spec spec.json capture.pcap --plain
 camazotz review --spec spec.json capture.pcap

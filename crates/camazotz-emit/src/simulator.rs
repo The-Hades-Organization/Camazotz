@@ -383,12 +383,16 @@ impl Handlers {
             "//! Gerado pelo Camazotz a partir da especificação: NÃO edite (é reescrito a cada `emit simulator`).\n\
              //! O comportamento próprio do dispositivo fica no arquivo de ganchos do usuário, que implementa [`Handlers`].\n\n\
              #![allow(unused_variables, dead_code)]\n\n\
-             use camazotz_sim::{Call, Hooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};\n\n\
+             use camazotz_sim::{Call, HookReply, Hooks, ReplyEdit, SessionClosed, SessionOpened, WriteDecision};\n\n\
              /// Um método por tipo de pedido (e por mensagem espontânea) da especificação; todos têm implementação padrão,\n\
              /// que não muda nada ou, numa resposta compartilhada, chama o método do primeiro pedido dela.\n\
              pub trait Handlers: Send + Sync {\n\
              \x20   /// A sessão abriu.\n    fn session_opened(&self, opened: SessionOpened) {}\n\n\
-             \x20   /// A sessão fechou.\n    fn session_closed(&self, closed: SessionClosed<'_>) {}\n",
+             \x20   /// A sessão fechou.\n    fn session_closed(&self, closed: SessionClosed<'_>) {}\n\n\
+             \x20   /// Um pedido que a especificação não sabe responder (tipo desconhecido, com `call.message_type` vazio, ou sem\n\
+             \x20   /// troca gravada que sirva). `Some` responde com a mensagem montada aqui, opcionalmente depois de uma espera;\n\
+             \x20   /// `None` mantém o silêncio.\n\
+             \x20   fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {\n        None\n    }\n",
         );
         let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
@@ -436,6 +440,9 @@ impl Handlers {
             "    fn session_opened(&self, opened: SessionOpened) {\n        self.0.session_opened(opened);\n    }\n\n",
         );
         out.push_str("    fn session_closed(&self, closed: SessionClosed<'_>) {\n        self.0.session_closed(closed);\n    }\n\n");
+        out.push_str(
+            "    fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {\n        self.0.answer_unknown(call)\n    }\n\n",
+        );
         out.push_str("    fn on_write(&self, call: &Call<'_>) -> WriteDecision {\n        match call.message_type {\n");
         for handler in self.handlers.iter().filter(|handler| handler.writes) {
             let _ = writeln!(

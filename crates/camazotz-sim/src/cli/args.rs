@@ -7,7 +7,7 @@ use clap::Args;
 
 use super::profile::TargetArgs;
 use super::source::{Source, Sources};
-use crate::{StatePolicy, TimingMode};
+use crate::{LogDetail, StatePolicy, TimingMode};
 
 /// Maior janela de retransmissão UDP aceita: uma hora.
 const MAX_UDP_RETRANSMIT_MS: u64 = 3_600_000;
@@ -110,6 +110,20 @@ pub struct SimulateOptions {
     /// Without it the window is twice the recorded response time, and never under 1 s.
     #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u64).range(1..=MAX_UDP_RETRANSMIT_MS))]
     pub udp_retransmit_ms: Option<u64>,
+    /// A request of a known type that resembles no recorded request closely enough gets the response of the most
+    /// similar recorded request of its type (logged as `loose`) instead of no response. Use it with a client other
+    /// than the recorded one, which changes headers, prefixes and order. A wrong password is still refused.
+    #[arg(long)]
+    pub loose_match: bool,
+    /// How much the session log records: `full` (every message with its bytes), `sessions` (no messages: seeds,
+    /// session ends, deviations, hooks, notes, errors and stats) or `errors` (errors, notes and stats only).
+    #[arg(long, value_name = "DETAIL", default_value = "full")]
+    pub log_detail: LogDetail,
+    /// Every SECONDS seconds, write a `stats` entry to the session log with the counts of that window: messages
+    /// received and sent, unanswered requests, errors, sessions opened, closed and open, and messages sent by type
+    /// (1 to 3600). Counts include what `--log-detail` leaves out.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub stats: Option<u64>,
     /// Client role (`--connect`): do not dial again when the connection ends. By default the simulator redials after
     /// the recorded reconnect delay or, without a timing model, with a 1 s to 30 s exponential backoff, until Ctrl-C.
     #[arg(long)]

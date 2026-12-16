@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Hook `answer_unknown`: a request the specification cannot answer (unknown type, or no recorded exchange that fits) goes to the hook, which can reply with a `HookReply`. The generated `Handlers` trait forwards it. This is how a service the capture never saw, such as an event subscription, is added by hand.
+- Hooks can hold a reply: `ReplyEdit::delay` in `before_respond` and `HookReply::after` in `answer_unknown` wait that long before sending, instead of the timing model's response time, also with `--timing none` (long poll).
+- `Call::instance`: the instance serving the call with `--instances` (from 1), so one hooks value can keep state per device.
+- `simulate --loose-match`: a request of a known type that resembles no recorded request closely enough gets the response of the most similar recorded request of its type, logged as `loose`, instead of no response. It serves a client other than the recorded one. A wrong password is still refused.
+- `simulate --log-detail full|sessions|errors`: `sessions` leaves the messages out of the session log, `errors` keeps only errors, notes and stats. With thousands of instances the full log is several MB per second.
+- `simulate --stats <SECONDS>`: a `stats` entry in the session log every window, with messages received and sent, unanswered requests, errors, sessions opened, closed and open, and messages sent by type. The counts include what `--log-detail` leaves out.
+
+### Changed
+
+- With `--instances`, the instances share the specification, the recorded exchanges and the type plans instead of each holding a copy: 2000 instances of a 230 KB specification with a 530 KB recording drop from about 1.3 GB to about 40 MB.
+
 ## [0.4.0] - 2026-12-02
 
 The simulator now comes out as a Rust crate and a ready executable: `emit simulator` generates the crate, `--build` compiles it, and the executable takes every option of `camazotz simulate`.
