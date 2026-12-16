@@ -2,6 +2,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use camazotz_spec::Transport;
 use tokio::net::{TcpListener, UdpSocket};
@@ -9,6 +10,7 @@ use tokio::sync::watch;
 
 use super::args::SimulateOptions;
 use super::error::CliError;
+use super::shared::SharedPort;
 use crate::{Fleet, SimError, Simulator};
 
 impl From<SimError> for CliError {
@@ -23,6 +25,29 @@ impl From<SimError> for CliError {
 pub(super) struct Served {
     pub name: &'static str,
     pub stop: watch::Receiver<bool>,
+    /// A porta que este canal divide com outros (o mesmo `--listen`), quando divide.
+    pub shared: Option<Arc<SharedPort>>,
+}
+
+impl Served {
+    fn label(&self) -> String {
+        format!("channel {}", self.name)
+    }
+}
+
+/// A porta dividida do canal, quando ele escuta numa; erro se o transporte não permite dividir.
+fn shared_port(served: Option<&Served>, transport: Transport) -> Result<Option<(Arc<SharedPort>, &Served)>, CliError> {
+    let Some((port, served)) = served.and_then(|served| Some((Arc::clone(served.shared.as_ref()?), served))) else {
+        return Ok(None);
+    };
+    if transport != Transport::Tcp {
+        return Err(CliError::usage(format!(
+            "channel `{}`: only TCP channels can share a listen address ({})",
+            served.name,
+            port.address()
+        )));
+    }
+    Ok(Some((port, served)))
 }
 
 pub(super) async fn run_single(
@@ -31,15 +56,24 @@ pub(super) async fn run_single(
     simulator: Simulator,
     served: Option<Served>,
 ) -> Result<(), CliError> {
+    if args.listen.is_some()
+        && let Some((port, shared)) = shared_port(served.as_ref(), transport)?
+    {
+        let mut incoming = port
+            .join(shared.name, simulator.clone(), 1, shared.stop.clone())
+            .await?;
+        let incoming = incoming.pop().ok_or_else(|| CliError::failure("no connection queue"))?;
+        return Ok(simulator.serve_incoming(incoming, stopped(served)).await?);
+    }
     match (args.listen, args.connect, transport) {
         (Some(address), _, Transport::Tcp) => {
             let listener = bind_tcp(address).await?;
-            announce(listener.local_addr(), "tcp", served.as_ref())?;
+            announce(listener.local_addr(), "tcp", label(served.as_ref()).as_deref())?;
             Ok(simulator.serve_tcp(listener, stopped(served)).await?)
         }
         (Some(address), _, Transport::Udp) => {
             let socket = bind_udp(address).await?;
-            announce(socket.local_addr(), "udp", served.as_ref())?;
+            announce(socket.local_addr(), "udp", label(served.as_ref()).as_deref())?;
             Ok(simulator.serve_udp(socket, stopped(served)).await?)
         }
         (None, Some(address), Transport::Tcp) => Ok(simulator.run_tcp_client(address, stopped(served), None).await?),
@@ -54,12 +88,24 @@ pub(super) async fn run_fleet(
     fleet: &Fleet,
     served: Option<Served>,
 ) -> Result<(), CliError> {
+    if args.listen.is_some()
+        && let Some((port, shared)) = shared_port(served.as_ref(), transport)?
+    {
+        let classifier = fleet
+            .simulator(0)
+            .cloned()
+            .ok_or_else(|| CliError::failure("a fleet without instances"))?;
+        let incoming = port
+            .join(shared.name, classifier, fleet.len(), shared.stop.clone())
+            .await?;
+        return Ok(fleet.serve_incoming(incoming, stopped(served)).await?);
+    }
     match (args.listen, args.connect, transport) {
         (Some(address), _, Transport::Tcp) => {
             let mut listeners = Vec::with_capacity(fleet.len());
             for address in instance_addresses(address, fleet.len())? {
                 let listener = bind_tcp(address).await?;
-                announce(listener.local_addr(), "tcp", served.as_ref())?;
+                announce(listener.local_addr(), "tcp", label(served.as_ref()).as_deref())?;
                 listeners.push(listener);
             }
             Ok(fleet.serve_tcp(listeners, stopped(served)).await?)
@@ -68,7 +114,7 @@ pub(super) async fn run_fleet(
             let mut sockets = Vec::with_capacity(fleet.len());
             for address in instance_addresses(address, fleet.len())? {
                 let socket = bind_udp(address).await?;
-                announce(socket.local_addr(), "udp", served.as_ref())?;
+                announce(socket.local_addr(), "udp", label(served.as_ref()).as_deref())?;
                 sockets.push(socket);
             }
             Ok(fleet.serve_udp(sockets, stopped(served)).await?)
@@ -86,7 +132,7 @@ pub(super) async fn run_fleet(
 }
 
 /// O endereço de cada instância: a porta base mais o índice (porta 0 fica 0, o sistema escolhe cada uma).
-fn instance_addresses(base: SocketAddr, count: usize) -> Result<Vec<SocketAddr>, CliError> {
+pub(super) fn instance_addresses(base: SocketAddr, count: usize) -> Result<Vec<SocketAddr>, CliError> {
     (0..count)
         .map(|index| {
             let port = u16::try_from(index)
@@ -106,7 +152,7 @@ fn instance_addresses(base: SocketAddr, count: usize) -> Result<Vec<SocketAddr>,
         .collect()
 }
 
-async fn bind_tcp(address: SocketAddr) -> Result<TcpListener, CliError> {
+pub(super) async fn bind_tcp(address: SocketAddr) -> Result<TcpListener, CliError> {
     TcpListener::bind(address)
         .await
         .map_err(|err| CliError::context(format!("cannot listen on {address}"), err))
@@ -135,9 +181,14 @@ async fn connected_udp(address: SocketAddr) -> Result<UdpSocket, CliError> {
     Ok(socket)
 }
 
-fn announce(address: io::Result<SocketAddr>, transport: &str, served: Option<&Served>) -> Result<(), CliError> {
+fn label(served: Option<&Served>) -> Option<String> {
+    served.map(Served::label)
+}
+
+/// Anuncia o endereço aberto; `label` diz o canal (ou os canais) que ele serve.
+pub(super) fn announce(address: io::Result<SocketAddr>, transport: &str, label: Option<&str>) -> Result<(), CliError> {
     let address = address.map_err(|err| CliError::failure(err.to_string()))?;
-    let channel = served.map_or_else(String::new, |served| format!(", channel {}", served.name));
+    let channel = label.map_or_else(String::new, |label| format!(", {label}"));
     eprintln!("simulator listening on {address} ({transport}{channel}); Ctrl-C to stop");
     Ok(())
 }

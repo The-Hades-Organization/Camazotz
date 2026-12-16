@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `Call::instance`: the instance serving the call with `--instances` (from 1), so one hooks value can keep state per device.
 - `simulate --loose-match`: a request of a known type that resembles no recorded request closely enough gets the response of the most similar recorded request of its type, logged as `loose`, instead of no response. It serves a client other than the recorded one. A wrong password is still refused.
 - `simulate --log-detail full|sessions|errors`: `sessions` leaves the messages out of the session log, `errors` keeps only errors, notes and stats. With thousands of instances the full log is several MB per second.
+- Device streams from hooks: `ReplyEdit::start_stream` / `stop_stream` and `HookReply::with_stream` / `stopping_stream` start and stop a `DeviceStream`, a `StreamSource` of paced `StreamItem`s that the session writes on the same TCP connection, between replies, until stopped, the source ends or the session ends. Items are not logged one by one; `--stats` counts them in `streamed`, `streamed_bytes` and `streamed_by_type`. This is how media over RTSP interleaved RTP plays for as long as the client wants.
+- `Simulator::serve_incoming` and `Fleet::serve_incoming`: serve connections accepted elsewhere, received over a channel.
+- Multi-channel executables: TCP channels given the same `--listen` address (`--listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000`) share the port, per instance with `--instances`. Each connection goes to the channel whose specification recognises its first bytes as a request, or to the first of them in `--listen` order.
+- The generated `Handlers` trait has `respond_other`, called before a reply whose type has no method of its own.
 - `simulate --stats <SECONDS>`: a `stats` entry in the session log every window, with messages received and sent, unanswered requests, errors, sessions opened, closed and open, and messages sent by type. The counts include what `--log-detail` leaves out.
 
 ### Changed

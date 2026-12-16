@@ -112,6 +112,24 @@ it dials only with `--connect`.
 A value is read as `NAME=VALUE` when what comes before the first `=` has only letters, digits, `-` and `_`; write a
 path that contains `=` as `./a=b`.
 
+#### One port for several channels
+
+Two or more TCP channels given the same `--listen` address share one port. One listener accepts, reads the first bytes
+of each connection and hands it, with those bytes replayed, to the channel whose specification recognises them as a
+request. When no channel recognises them (the bytes close a message for every channel, 16 KiB arrive, the peer stops
+sending or 1 s passes with nothing), the connection goes to the first of those channels in `--listen` order:
+
+```sh
+./device-sim/bin/device-sim --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000 --instances 50
+```
+
+Here an HTTP request reaches `web`, a media control request reaches `media`, and anything else goes to `web`. With
+`--instances`, every instance port (`20000`, `20001`, ...) is shared the same way, and every channel on the port must
+have the same number of instances. Each shared port is announced once, as
+`simulator listening on <addr> (tcp, channels <a>, <b> on one port)`. A UDP channel cannot share an address (usage
+error). Port `0` is never shared: each channel gets its own free port. A protocol in which the device speaks first
+gets the first channel after the 1 s wait.
+
 A channel that fails (a taken port, a fatal error in its loop) does not stop the others: it is reported at once, and
 when the others end the process exits with `1` (`2` when every failure is a usage error) and names each failed channel
 and the reason. Ctrl-C ends them all. Sessions are numbered per channel, and warnings and the `seed:` line on stderr do

@@ -392,7 +392,10 @@ impl Handlers {
              \x20   /// Um pedido que a especificação não sabe responder (tipo desconhecido, com `call.message_type` vazio, ou sem\n\
              \x20   /// troca gravada que sirva). `Some` responde com a mensagem montada aqui, opcionalmente depois de uma espera;\n\
              \x20   /// `None` mantém o silêncio.\n\
-             \x20   fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {\n        None\n    }\n",
+             \x20   fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {\n        None\n    }\n\n\
+             \x20   /// Antes de uma resposta cujo tipo não tem método próprio aqui (não responde a um pedido declarado na\n\
+             \x20   /// especificação); `call.message_type` diz o tipo e `call.request` traz o pedido.\n\
+             \x20   fn respond_other(&self, call: &Call<'_>, edit: &mut ReplyEdit) {}\n",
         );
         let dispatched = self.respond_dispatch();
         for handler in &self.handlers {
@@ -484,7 +487,7 @@ impl Handlers {
                 owners[0].ident
             );
         }
-        out.push_str("            _ => {}\n        }\n    }\n\n");
+        out.push_str("            _ => self.0.respond_other(call, edit),\n        }\n    }\n\n");
         out.push_str("    fn on_spontaneous(&self, call: &Call<'_>, edit: &mut ReplyEdit) {\n        match call.message_type {\n");
         for (ident, id, _) in &self.spontaneous {
             let _ = writeln!(out, "            {id:?} => self.0.{ident}_spontaneous(call, edit),");

@@ -8,8 +8,9 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 use crate::error::SimError;
@@ -117,6 +118,26 @@ impl Fleet {
         for (simulator, listener) in self.simulators.iter().cloned().zip(listeners) {
             let stopped = stopped.clone();
             tasks.spawn(async move { simulator.serve_tcp(listener, wait_for_stop(stopped)).await });
+        }
+        finish(tasks, stop, shutdown).await
+    }
+
+    /// Como [`Fleet::serve_tcp`], com conexões que outro aceitou: o canal `i` serve a instância `i`
+    /// ([`Simulator::serve_incoming`]).
+    pub async fn serve_incoming<S>(
+        &self,
+        incoming: Vec<mpsc::Receiver<S>>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SimError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.require_one_per_instance(incoming.len(), "connection channels")?;
+        let (stop, stopped) = watch::channel(false);
+        let mut tasks = JoinSet::new();
+        for (simulator, incoming) in self.simulators.iter().cloned().zip(incoming) {
+            let stopped = stopped.clone();
+            tasks.spawn(async move { simulator.serve_incoming(incoming, wait_for_stop(stopped)).await });
         }
         finish(tasks, stop, shutdown).await
     }

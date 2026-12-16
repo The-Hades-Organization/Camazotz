@@ -55,6 +55,13 @@ At run time `--channel NAME` serves one channel only. `--listen`, `--connect`, `
 and `--state-dir` take `NAME=VALUE` per channel; the other options apply to every channel. A channel that fails does
 not stop the others. The table of options per channel is in [emit.md](emit.md#several-channels-in-one-executable).
 
+TCP channels given the same address share the port: each connection goes to the channel that recognises its first
+request, or to the first channel given ([emit.md](emit.md#one-port-for-several-channels)):
+
+```sh
+./device-sim/bin/device-sim --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000
+```
+
 ## Hooks
 
 Hooks are Rust methods on a `Behavior` type, one per message type, called around each reply. With several channels

@@ -47,6 +47,7 @@ pub mod manifest;
 pub mod profile;
 mod run;
 mod serve;
+mod shared;
 mod source;
 
 pub use args::{SimulateArgs, SimulateOptions, SourceArgs};
