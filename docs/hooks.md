@@ -113,6 +113,44 @@ impl StreamSource for Ticks {
 `HookReply::after` pauses the stream of that session for the wait. `DeviceStream` can be cloned, but only the first
 session that receives it sends it.
 
+## Connection upgrades
+
+Some protocols switch the connection to another protocol after one reply: HTTP `101 Switching Protocols` to a
+WebSocket, a text command that starts a binary mode. The specification only knows the first protocol, so after the
+switch its framing no longer applies. A hook that builds the switching reply can hand the rest of the connection to its
+own handler:
+
+```rust
+use camazotz_sim::{ConnectionUpgrade, HookReply, UpgradeReply, UpgradedConnection};
+
+struct Echo;
+
+impl UpgradedConnection for Echo {
+    fn on_bytes(&mut self, input: &mut Vec<u8>) -> UpgradeReply {
+        // Take what forms whole messages out of `input`; leave a partial one for the next read.
+        let bytes: Vec<u8> = input.drain(..).collect();
+        UpgradeReply::send(bytes) // or UpgradeReply::close(last_bytes), or UpgradeReply::nothing()
+    }
+}
+
+// In answer_unknown:  Some(HookReply::new("switch", reply_bytes).upgrading(ConnectionUpgrade::new("echo", Echo)))
+// In before_respond:  edit.upgrade_connection(ConnectionUpgrade::new("echo", Echo));
+```
+
+| Rule | Behaviour |
+|---|---|
+| Start | `HookReply::upgrading` or `ReplyEdit::upgrade_connection`. The switch takes effect after the reply is written (also when `suppress` drops the reply). Bytes already read behind the request go to the handler at once |
+| Input | Every read appends to the unconsumed bytes and calls `on_bytes`. The specification no longer frames, matches or logs what the peer sends; hooks such as `answer_unknown` are not called for it |
+| Output | `UpgradeReply` bytes go out whole, with the session's write timeout. A device stream (`with_stream`, `start_stream`) can run on the same connection to push data the peer did not ask for |
+| End | `UpgradeReply::close` closes the connection after its bytes. A peer that closes or resets the connection ends the session without an error entry. Unconsumed bytes above the session's message limit end it with an error |
+| Idle | The session still ends after the idle timeout without bytes from the peer, unless a device stream is running. A protocol with its own keepalive (WebSocket ping) keeps it open |
+| Log | `hook` entries when the connection is upgraded and when it ends (`connection upgraded`, `upgraded connection ended: <why>`), none per message |
+
+`on_bytes` runs in the session loop: keep it fast. The upgrade mechanism does not know any protocol: the handshake
+reply (for a WebSocket, `Sec-WebSocket-Accept`) and the framing after it are the hook's. `ConnectionUpgrade` can be
+cloned, but only the first session that receives it uses the handler. TCP only: in UDP and for spontaneous messages
+the upgrade is ignored.
+
 ## What the log shows
 
 A reply a hook changed or built is logged with `level` `behavior` and `detail` `hook: <hook name>`; a refused write is logged as

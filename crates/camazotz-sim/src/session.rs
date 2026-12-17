@@ -24,8 +24,8 @@ use camazotz_spec::ResponseFidelity;
 use crate::error::SimError;
 use crate::events::{EventScript, PreparedEvent, prepare};
 use crate::hooks::{
-    Call, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, StreamCommand, StreamItem, StreamSource,
-    WriteDecision,
+    Call, ConnectionUpgrade, Hooks, NoHooks, ReplyEdit, SessionClosed, SessionOpened, StreamCommand, StreamItem,
+    StreamSource, UpgradedConnection, WriteDecision,
 };
 use crate::hooks_apply::apply_edit;
 use crate::log::SessionLog;
@@ -133,10 +133,23 @@ struct Answer {
     delay: Option<Duration>,
 }
 
-/// A resposta a um pedido (quando há) e o que ela faz com o fluxo da sessão.
+/// A resposta a um pedido (quando há) e o que ela faz com a conexão.
 struct Answered {
     answer: Option<Answer>,
+    after: AfterReply,
+}
+
+/// O que uma resposta pede à conexão depois de sair: o fluxo do dispositivo e a troca de protocolo.
+#[derive(Default)]
+struct AfterReply {
     stream: StreamCommand,
+    upgrade: Option<ConnectionUpgrade>,
+}
+
+/// Conexão TCP que trocou de protocolo: os bytes do peer vão para o tratador do gancho, não para a especificação.
+struct Upgraded {
+    name: String,
+    handler: Box<dyn UpgradedConnection>,
 }
 
 /// Fluxo do dispositivo em curso numa sessão TCP: a fonte, o nome e o próximo pedaço com a hora em que sai.
@@ -697,7 +710,9 @@ impl Simulator {
         let idle = self.idle_timeout();
         let mut idle_until = Instant::now() + idle;
         let mut streaming: Option<Streaming> = None;
+        let mut upgraded: Option<Upgraded> = None;
         // Cliente de mídia costuma derrubar a conexão logo depois do fim do fluxo (TEARDOWN e reset): também é fim.
+        // Numa conexão trocada de protocolo, o reset do peer também é o jeito comum de terminar.
         let mut streamed = false;
         loop {
             for mut unprompted in self.plan.due_initiatives(state, Instant::now().into_std()) {
@@ -718,8 +733,8 @@ impl Simulator {
             let woke = tokio::select! {
                 read = stream.read(&mut chunk) => match read {
                     Ok(read) => Wake::Read(read),
-                    Err(err) if (streamed || streaming.is_some()) && peer_gone(&err) => {
-                        self.end_stream(session, &mut streaming, "the peer closed the connection")?;
+                    Err(err) if (streamed || streaming.is_some() || upgraded.is_some()) && peer_gone(&err) => {
+                        self.end_connection(session, &mut streaming, &mut upgraded, "the peer closed the connection")?;
                         return Ok(());
                     }
                     Err(err) => return Err(err.into()),
@@ -731,14 +746,22 @@ impl Simulator {
             let read = match woke {
                 Wake::Read(read) => read,
                 Wake::Spontaneous => continue,
-                Wake::Idle => return Ok(()),
+                Wake::Idle => {
+                    self.end_connection(session, &mut streaming, &mut upgraded, "the peer went silent")?;
+                    return Ok(());
+                }
                 Wake::Stream => {
                     if let Some(running) = streaming.as_mut() {
                         // O peer que some no meio do fluxo encerra a sessão como um fechamento, não como erro: é o
                         // jeito comum de um cliente de mídia parar.
                         match self.write_bytes(stream, &running.bytes).await {
                             Err(SimError::Io(err)) if peer_gone(&err) => {
-                                self.end_stream(session, &mut streaming, "the peer closed the connection")?;
+                                self.end_connection(
+                                    session,
+                                    &mut streaming,
+                                    &mut upgraded,
+                                    "the peer closed the connection",
+                                )?;
                                 return Ok(());
                             }
                             written => written?,
@@ -754,24 +777,23 @@ impl Simulator {
             };
             idle_until = Instant::now() + idle;
             if read == 0 {
-                if !buffer.is_empty() {
+                if !buffer.is_empty() && upgraded.is_none() {
                     self.handle_stream_message(session, state, runtime, stream, &buffer)
                         .await?;
                 }
-                if streaming.is_some() {
-                    self.end_stream(session, &mut streaming, "the peer closed the connection")?;
-                }
+                self.end_connection(session, &mut streaming, &mut upgraded, "the peer closed the connection")?;
                 return Ok(());
             }
             buffer.extend_from_slice(&chunk[..read]);
-            loop {
+            // Depois da troca de protocolo nenhuma mensagem é enquadrada pela especificação.
+            while upgraded.is_none() {
                 let length = match self.plan.next_frame(&buffer) {
                     Frame::Incomplete => break,
                     Frame::Complete(length) => length,
                     Frame::Unrecognized => self.plan.unrecognized_length(&buffer),
                 };
                 let message: Vec<u8> = buffer.drain(..length).collect();
-                let command = match self
+                let after = match self
                     .handle_stream_message(session, state, runtime, stream, &message)
                     .await
                 {
@@ -781,10 +803,35 @@ impl Simulator {
                     }
                     handled => handled?,
                 };
-                self.steer_stream(session, &mut streaming, command)?;
+                self.steer_stream(session, &mut streaming, after.stream)?;
                 streamed |= streaming.is_some();
+                if let Some(upgrade) = after.upgrade {
+                    upgraded = self.start_upgrade(session, upgrade)?;
+                }
                 // A resposta pode ter esperado (long-poll de um gancho): o silêncio do peer conta a partir dela.
                 idle_until = Instant::now() + idle;
+            }
+            // O que sobrou depois da troca (o peer pode mandar logo atrás do pedido) já é do novo protocolo.
+            if let Some(running) = upgraded.as_mut()
+                && !buffer.is_empty()
+            {
+                let reply = running.handler.on_bytes(&mut buffer);
+                let written = if reply.bytes.is_empty() {
+                    Ok(())
+                } else {
+                    self.write_bytes(stream, &reply.bytes).await
+                };
+                match written {
+                    Err(SimError::Io(err)) if peer_gone(&err) => {
+                        self.end_connection(session, &mut streaming, &mut upgraded, "the peer closed the connection")?;
+                        return Ok(());
+                    }
+                    written => written?,
+                }
+                if reply.close {
+                    self.end_connection(session, &mut streaming, &mut upgraded, "closed by the hook")?;
+                    return Ok(());
+                }
             }
             if buffer.len() > self.options.max_message_bytes {
                 return Err(SimError::MessageTooLarge {
@@ -834,6 +881,37 @@ impl Simulator {
         Ok(())
     }
 
+    /// Passa a conexão ao tratador da troca de protocolo; `None` quando outra sessão já o tirou.
+    fn start_upgrade(&self, session: u64, upgrade: ConnectionUpgrade) -> Result<Option<Upgraded>, SimError> {
+        let name = upgrade.name().to_owned();
+        let Some(handler) = upgrade.take() else {
+            self.log.hook_note(
+                session,
+                &name,
+                "connection not upgraded: another session already took its handler",
+            )?;
+            return Ok(None);
+        };
+        self.log.hook_note(session, &name, "connection upgraded")?;
+        Ok(Some(Upgraded { name, handler }))
+    }
+
+    /// Fim da conexão: encerra o fluxo e a troca de protocolo em curso, cada um com a sua entrada no log.
+    fn end_connection(
+        &self,
+        session: u64,
+        streaming: &mut Option<Streaming>,
+        upgraded: &mut Option<Upgraded>,
+        why: &str,
+    ) -> Result<(), SimError> {
+        self.end_stream(session, streaming, why)?;
+        if let Some(ended) = upgraded.take() {
+            self.log
+                .hook_note(session, &ended.name, &format!("upgraded connection ended: {why}"))?;
+        }
+        Ok(())
+    }
+
     fn end_stream(&self, session: u64, streaming: &mut Option<Streaming>, why: &str) -> Result<(), SimError> {
         if let Some(ended) = streaming.take() {
             self.log
@@ -862,7 +940,7 @@ impl Simulator {
         runtime: &mut Runtime,
         stream: &mut S,
         message: &[u8],
-    ) -> Result<StreamCommand, SimError>
+    ) -> Result<AfterReply, SimError>
     where
         S: AsyncWrite + Unpin,
     {
@@ -871,7 +949,7 @@ impl Simulator {
             sleep(delay.unwrap_or_else(|| runtime.response_delay(&self.plan, &response))).await;
             self.write_stream(stream, session, &response).await?;
         }
-        Ok(answered.stream)
+        Ok(answered.after)
     }
 
     /// Registra a mensagem recebida e decide a resposta e quanto esperar antes dela (`None`: o modelo de tempo).
@@ -879,7 +957,7 @@ impl Simulator {
         if let Some(outcome) = self.refuse_write(session, state, message)? {
             return Ok(Answered {
                 answer: outcome.map(|response| Answer { response, delay: None }),
-                stream: StreamCommand::Keep,
+                after: AfterReply::default(),
             });
         }
         let reply = self.plan.respond(state, message);
@@ -928,19 +1006,22 @@ impl Simulator {
                     },
                     delay: hooked.delay,
                 }),
-                stream: hooked.stream,
+                after: AfterReply {
+                    stream: hooked.stream,
+                    upgrade: hooked.upgrade,
+                },
             });
         }
         let Some(mut response) = reply.response else {
             return Ok(Answered {
                 answer: None,
-                stream: StreamCommand::Keep,
+                after: AfterReply::default(),
             });
         };
-        let (kept, stream) = self.shape_reply(session, state, message, &mut response)?;
+        let (kept, after) = self.shape_reply(session, state, message, &mut response)?;
         Ok(Answered {
             answer: kept.map(|delay| Answer { response, delay }),
-            stream,
+            after,
         })
     }
 
@@ -984,14 +1065,14 @@ impl Simulator {
     }
 
     /// Deixa o gancho `before_respond` editar a resposta. `None` quando ele a suprimiu; senão, a espera que ele pediu
-    /// (`None` dentro: a do modelo de tempo). Junto, o que o gancho pediu ao fluxo da sessão.
+    /// (`None` dentro: a do modelo de tempo). Junto, o que o gancho pediu à conexão (fluxo, troca de protocolo).
     fn shape_reply(
         &self,
         session: u64,
         state: &SessionState,
         request: &[u8],
         response: &mut Response,
-    ) -> Result<(Option<Option<Duration>>, StreamCommand), SimError> {
+    ) -> Result<(Option<Option<Duration>>, AfterReply), SimError> {
         let call = Call::new(
             &self.plan,
             (self.log.instance(), session),
@@ -1004,7 +1085,11 @@ impl Simulator {
         self.hooks.before_respond(&call, &mut edit);
         let type_id = response.type_id.clone();
         let kept = self.finish_edit(session, response, Some(request), &edit, "before_respond", &type_id)?;
-        Ok((kept.then_some(edit.delay), edit.stream))
+        let after = AfterReply {
+            stream: edit.stream,
+            upgrade: edit.upgrade,
+        };
+        Ok((kept.then_some(edit.delay), after))
     }
 
     /// Como [`Simulator::shape_reply`], para uma mensagem espontânea (sem pedido).
