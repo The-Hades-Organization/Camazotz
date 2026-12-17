@@ -115,6 +115,7 @@ pub struct ReplyEdit {
     pub(crate) suppressed: bool,
     pub(crate) delay: Option<Duration>,
     pub(crate) stream: StreamCommand,
+    pub(crate) upgrade: Option<ConnectionUpgrade>,
 }
 
 impl ReplyEdit {
@@ -163,6 +164,13 @@ impl ReplyEdit {
         self.stream = StreamCommand::Stop;
         self
     }
+
+    /// Troca o protocolo da conexão depois da resposta (mesmo suprimida): os bytes seguintes do peer deixam de ser
+    /// enquadrados pela especificação e vão para `upgrade`. Só vale para resposta a pedido numa sessão TCP.
+    pub fn upgrade_connection(&mut self, upgrade: ConnectionUpgrade) -> &mut Self {
+        self.upgrade = Some(upgrade);
+        self
+    }
 }
 
 /// Resposta que um gancho monta para um pedido que a especificação não sabe responder ([`Hooks::answer_unknown`]).
@@ -176,6 +184,8 @@ pub struct HookReply {
     pub delay: Option<Duration>,
     /// O que fazer com o fluxo da sessão depois da resposta ([`HookReply::with_stream`]).
     pub stream: StreamCommand,
+    /// Troca de protocolo depois da resposta ([`HookReply::upgrading`]); `None` mantém o enquadramento da especificação.
+    pub upgrade: Option<ConnectionUpgrade>,
 }
 
 impl HookReply {
@@ -186,6 +196,7 @@ impl HookReply {
             bytes: bytes.into(),
             delay: None,
             stream: StreamCommand::Keep,
+            upgrade: None,
         }
     }
 
@@ -206,7 +217,105 @@ impl HookReply {
         self.stream = StreamCommand::Stop;
         self
     }
+
+    /// A mesma resposta, e depois dela a conexão troca de protocolo (como [`ReplyEdit::upgrade_connection`]).
+    pub fn upgrading(mut self, upgrade: ConnectionUpgrade) -> Self {
+        self.upgrade = Some(upgrade);
+        self
+    }
 }
+
+/// O que uma conexão trocada responde aos bytes que chegaram: bytes a mandar (vazio, nada) e se a conexão fecha
+/// depois deles.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpgradeReply {
+    /// Bytes que saem inteiros, como estão.
+    pub bytes: Vec<u8>,
+    /// Fecha a conexão depois de mandar `bytes`.
+    pub close: bool,
+}
+
+impl UpgradeReply {
+    /// Nada a mandar; a conexão segue.
+    pub fn nothing() -> Self {
+        Self::default()
+    }
+
+    /// Manda `bytes`; a conexão segue.
+    pub fn send(bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            close: false,
+        }
+    }
+
+    /// Manda `bytes` (pode ser vazio) e fecha a conexão.
+    pub fn close(bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            close: true,
+        }
+    }
+}
+
+/// O outro lado de uma conexão que trocou de protocolo (o `101 Switching Protocols` do HTTP, um `STARTTLS` sem TLS,
+/// um modo binário depois de um comando de texto): recebe os bytes crus do peer, sem o enquadramento da
+/// especificação, e decide o que responder.
+///
+/// `on_bytes` roda no laço da sessão: tem de ser rápido.
+pub trait UpgradedConnection: Send {
+    /// Chamado a cada leitura com os bytes do peer ainda não consumidos. Tira de `input` o que tratou (por exemplo
+    /// com `drain`) e deixa o resto, uma mensagem incompleta, para a próxima leitura; o que sobrar além do teto de
+    /// mensagem da sessão a encerra com erro.
+    fn on_bytes(&mut self, input: &mut Vec<u8>) -> UpgradeReply;
+}
+
+/// Uma troca de protocolo pronta para valer, com o nome que o log usa para ela. Clonar compartilha o mesmo tratador:
+/// só a primeira sessão que a recebe o usa.
+#[derive(Clone)]
+pub struct ConnectionUpgrade {
+    name: String,
+    handler: Arc<Mutex<Option<Box<dyn UpgradedConnection>>>>,
+}
+
+impl ConnectionUpgrade {
+    /// `name` aparece no log quando a troca vale e quando a conexão trocada termina.
+    pub fn new(name: impl Into<String>, handler: impl UpgradedConnection + 'static) -> Self {
+        Self {
+            name: name.into(),
+            handler: Arc::new(Mutex::new(Some(Box::new(handler)))),
+        }
+    }
+
+    /// Nome da troca.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Tira o tratador para a sessão que vai usá-lo; `None` se outra já o tirou.
+    pub(crate) fn take(&self) -> Option<Box<dyn UpgradedConnection>> {
+        self.handler
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+impl fmt::Debug for ConnectionUpgrade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectionUpgrade")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ConnectionUpgrade {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && Arc::ptr_eq(&self.handler, &other.handler)
+    }
+}
+
+impl Eq for ConnectionUpgrade {}
 
 /// Um pedaço de um fluxo do dispositivo: quanto esperar depois do pedaço anterior (ou, no primeiro, depois da
 /// resposta que abriu o fluxo) e os bytes, que saem inteiros, como estão.

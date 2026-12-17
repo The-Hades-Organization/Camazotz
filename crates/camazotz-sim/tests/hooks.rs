@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use camazotz_sim::{
-    Call, DeviceStream, HookReply, Hooks, Options, Plan, RecordedMessage, Recording, Rejection, ReplyEdit,
-    SessionClosed, SessionLog, SessionOpened, SimError, Simulator, StreamItem, StreamSource, WriteDecision,
+    Call, ConnectionUpgrade, DeviceStream, HookReply, Hooks, Options, Plan, RecordedMessage, Recording, Rejection,
+    ReplyEdit, SessionClosed, SessionLog, SessionOpened, SimError, Simulator, StreamItem, StreamSource, UpgradeReply,
+    UpgradedConnection, WriteDecision,
 };
 use camazotz_spec::{
     AccessKind, Confidence, DataAccess, DataLink, DataModel, DataRef, DataTarget, DeviceRole, Direction, Endianness,
@@ -599,4 +600,107 @@ async fn a_hook_stream_that_ends_by_itself_is_logged_and_the_session_goes_on() {
             .iter()
             .any(|entry| { entry["event"] == "hook" && entry["detail"] == "stream ended: the stream source ended" })
     );
+}
+
+/// Protocolo sintético depois da troca: mensagens de dois bytes; `E x` ecoa `x`, `C _` fecha com `Z`, o resto é
+/// ignorado. Byte solto espera o par.
+struct Echo;
+
+impl UpgradedConnection for Echo {
+    fn on_bytes(&mut self, input: &mut Vec<u8>) -> UpgradeReply {
+        let mut out = Vec::new();
+        while input.len() >= 2 {
+            let message: Vec<u8> = input.drain(..2).collect();
+            match message[0] {
+                b'E' => out.push(message[1]),
+                b'C' => {
+                    out.push(b'Z');
+                    return UpgradeReply::close(out);
+                }
+                _ => {}
+            }
+        }
+        UpgradeReply::send(out)
+    }
+}
+
+/// O pedido `U`, que a especificação não conhece, responde `G` e troca a conexão para [`Echo`]; com `stream`, liga
+/// também o fluxo de dois pedaços.
+struct Upgrader {
+    stream: bool,
+}
+
+impl Hooks for Upgrader {
+    fn answer_unknown(&self, call: &Call<'_>) -> Option<HookReply> {
+        if call.request.first() != Some(&b'U') {
+            return None;
+        }
+        let mut reply = HookReply::new("upgraded", b"G".to_vec()).upgrading(ConnectionUpgrade::new("echo", Echo));
+        if self.stream {
+            let source = Counter {
+                sent: 0,
+                every: Duration::from_millis(10),
+                limit: Some(2),
+            };
+            reply = reply.with_stream(DeviceStream::new("counter", source));
+        }
+        Some(reply)
+    }
+}
+
+fn upgrade_notes(entries: &[serde_json::Value]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry["event"] == "hook" && entry["message_type"] == "echo")
+        .map(|entry| entry["detail"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_upgraded_connection_hands_the_peer_bytes_to_the_hook_until_it_closes() {
+    let server = start(Some(Arc::new(Upgrader { stream: false }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, b"U", 1).await, b"G");
+    // Uma leitura que a especificação conhece já não é enquadrada por ela: vai para o tratador, que a ignora.
+    client.write_all(READ).await.unwrap();
+    // Mensagem partida em duas escritas: o tratador espera o resto.
+    client.write_all(b"E").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(ask(&mut client, b"a", 1).await, b"a");
+    // Várias mensagens numa escrita, a última fecha.
+    client.write_all(b"EbCx").await.unwrap();
+    assert_eq!(read_exactly(&mut client, 2).await, b"bZ");
+    let mut rest = Vec::new();
+    timeout(WAIT, client.read_to_end(&mut rest)).await.unwrap().unwrap();
+    assert!(rest.is_empty(), "bytes after the close: {rest:?}");
+    let entries = server.stop().await.entries();
+    assert_eq!(
+        upgrade_notes(&entries),
+        ["connection upgraded", "upgraded connection ended: closed by the hook"]
+    );
+    // Só o pedido que trocou o protocolo entra no log como recebido.
+    let received = entries.iter().filter(|entry| entry["event"] == "received").count();
+    assert_eq!(received, 1, "{entries:?}");
+}
+
+#[tokio::test]
+async fn an_upgraded_connection_runs_with_a_device_stream_and_ends_when_the_peer_leaves() {
+    let server = start(Some(Arc::new(Upgrader { stream: true }))).await;
+    let mut client = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(ask(&mut client, b"U", 1).await, b"G");
+    for n in 1..=2u8 {
+        assert_eq!(read_exactly(&mut client, 2).await, [b'S', n]);
+    }
+    assert_eq!(ask(&mut client, b"Eq", 1).await, b"q");
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let entries = server.stop().await.entries();
+    assert_eq!(
+        upgrade_notes(&entries),
+        [
+            "connection upgraded",
+            "upgraded connection ended: the peer closed the connection"
+        ]
+    );
+    assert!(!entries.iter().any(|entry| entry["event"] == "error"), "{entries:?}");
 }

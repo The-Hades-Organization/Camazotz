@@ -75,8 +75,8 @@ pub use fidelity::{
 pub use fidelity_measure::{DEFAULT_SHUFFLE_SEED, DEFAULT_TOLERANCE, MeasureOptions, measure_simulator};
 pub use fidelity_peers::{run_fidelity_targets, score_peer_replies};
 pub use hooks::{
-    Call, DeviceStream, HookReply, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed, SessionOpened, StreamCommand,
-    StreamItem, StreamSource, WriteDecision,
+    Call, ConnectionUpgrade, DeviceStream, HookReply, Hooks, NoHooks, Rejection, ReplyEdit, SessionClosed,
+    SessionOpened, StreamCommand, StreamItem, StreamSource, UpgradeReply, UpgradedConnection, WriteDecision,
 };
 pub use identity::{Identity, IdentityError};
 pub use instances::{Fleet, FleetConfig, InstanceInfo};
