@@ -169,3 +169,20 @@ Test targets (reference simulators, captures, results) live outside the reposito
 - [docs/targets.md](docs/targets.md): test targets, target manifest and validation routine.
 - [docs/decisions.md](docs/decisions.md): decisions taken and open questions.
 - [docs/literature.md](docs/literature.md): research and related tools.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+## Disclaimer
+
+Camazotz observes, relays, replays and imitates network traffic. Use it only on equipment, networks and traffic that you own or are expressly authorised to work with. Capturing or intercepting communications, accessing devices or running active modes without that authorisation can be illegal where you are, and can breach contracts, licences or terms of service.
+
+Do not use Camazotz or the simulators it generates to:
+
+- access, control or disrupt systems you are not authorised to use;
+- bypass authentication, encryption, licensing or other protections;
+- present a simulator to a production system as a real device, or under the identity (serial, MAC, credentials) of one;
+- publish captures, specifications or reports that contain credentials, identities or data from third parties without their consent.
+
+You are solely responsible for how you use Camazotz and for complying with the laws, contracts and policies that apply to you. The software is provided "as is", without warranty of any kind; the authors and contributors are not liable for any damage, loss or legal consequence arising from its use or misuse (see [LICENSE](LICENSE)). Camazotz is not affiliated with, endorsed by or sponsored by any device manufacturer or protocol owner.
