@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - With `--instances`, the instances share the specification, the recorded exchanges and the type plans instead of each holding a copy: 2000 instances of a 230 KB specification with a 530 KB recording drop from about 1.3 GB to about 40 MB.
+- With `--instances`, the instances also share the plans derived from the specification (data links, selectors, timing) and the recorded values. Cloning the plan for an instance no longer copies them: 2000 instances of a 95 KB specification drop from about 122 MB to about 33 MB idle, and from about 133 MB to about 44 MB under polling, with less CPU. The shared plans that every reply reads sit on cache lines of their own.
 
 ## [0.4.0] - 2026-12-02
 

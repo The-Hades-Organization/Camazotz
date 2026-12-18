@@ -97,6 +97,21 @@ struct Now(PlanClock);
 #[derive(Clone)]
 struct SessionIds(SessionIdGenerator);
 
+/// Plano compartilhado entre as instâncias de uma frota que todas leem a cada resposta. Alinhado a 128 bytes, ocupa
+/// linhas de cache só suas: sem isso, um dado vizinho escrito por uma instância invalida a linha nos outros núcleos a
+/// cada escrita (medido: 500 instâncias sob consulta gastavam 7 vezes mais CPU).
+#[derive(Debug)]
+#[repr(align(128))]
+struct CacheAligned<T>(T);
+
+impl<T> std::ops::Deref for CacheAligned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 impl fmt::Debug for SessionIds {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SessionIds(..)")
@@ -263,7 +278,8 @@ impl SessionState {
 
 #[derive(Debug, Clone)]
 pub struct Plan {
-    // Spec, tipos e trocas não mudam depois do build: as instâncias de uma frota os compartilham.
+    // Spec, tipos, trocas e os planos derivados deles não mudam depois do build: as instâncias de uma frota os
+    // compartilham, e clonar o plano para cada instância só copia ponteiros.
     spec: Arc<Spec>,
     types: Arc<Vec<TypePlan>>,
     exchanges: Arc<Vec<Exchange>>,
@@ -274,15 +290,15 @@ pub struct Plan {
     state_policy: StatePolicy,
     /// Pedido de tipo conhecido sem troca parecida o bastante recebe a do tipo mais parecida (`--loose-match`).
     loose_match: bool,
-    timing: TimingPlan,
+    timing: Arc<CacheAligned<TimingPlan>>,
     /// Ligações escrita -> leitura da spec; `None` quando o simulador não guarda estado.
-    data: Option<DataPlan>,
+    data: Option<Arc<CacheAligned<DataPlan>>>,
     store: Arc<DeviceStore>,
-    selectors: SelectorPlans,
+    selectors: Arc<CacheAligned<SelectorPlans>>,
     /// Valores que as leituras gravadas mostram: o último de cada chave semeia o estado do dispositivo e o primeiro
     /// é o ponto de partida da conferência da reprodução.
-    initial_last: Values,
-    initial_first: Values,
+    initial_last: Arc<Values>,
+    initial_first: Arc<Values>,
     /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
     identity: Option<Arc<IdentitySwap>>,
     /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
@@ -427,17 +443,17 @@ impl Plan {
             types: types.into(),
             exchanges: exchanges.into(),
             initiated: initiated.into(),
-            timing,
+            timing: Arc::new(CacheAligned(timing)),
             now: Now(Arc::new(SystemTime::now)),
             session_ids: SessionIds(default_generator()),
             assigned_sessions: Arc::default(),
             state_policy: StatePolicy::default(),
             loose_match: false,
-            data,
+            data: data.map(|data| Arc::new(CacheAligned(data))),
             store: Arc::new(store),
-            selectors,
-            initial_first,
-            initial_last,
+            selectors: Arc::new(CacheAligned(selectors)),
+            initial_first: initial_first.into(),
+            initial_last: initial_last.into(),
             identity: None,
             request_starts: None,
             line_padding: None,
