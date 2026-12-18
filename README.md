@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Camazotz: hear the echo, rebuild the device. Protocol spec, device simulator and fidelity score, inferred from pcap traffic. In Rust." width="100%">
+</p>
+
 # Camazotz
 
 **English** · [Português (Brasil)](README.pt-BR.md)
