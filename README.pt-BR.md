@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Camazotz: ouça o eco, reconstrua o dispositivo. Especificação do protocolo, simulador do dispositivo e medida de fidelidade, inferidos do tráfego pcap. Em Rust." width="100%">
+</p>
+
 # Camazotz
 
 [English](README.md) · **Português (Brasil)**
