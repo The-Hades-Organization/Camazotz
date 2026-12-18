@@ -136,3 +136,20 @@ Capture só o tráfego que você tem autorização para capturar. Em dispositivo
 ## Desenvolvimento
 
 Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). A documentação detalhada, em inglês, está em [`docs/`](docs).
+
+## Licença
+
+MIT. Ver [LICENSE](LICENSE).
+
+## Aviso de responsabilidade
+
+O Camazotz observa, retransmite, reproduz e imita tráfego de rede. Use-o só em equipamentos, redes e tráfego que sejam seus ou com os quais você tenha autorização expressa para trabalhar. Capturar ou interceptar comunicações, acessar dispositivos ou rodar os modos ativos sem essa autorização pode ser crime onde você está e pode violar contratos, licenças ou termos de uso.
+
+Não use o Camazotz nem os simuladores que ele gera para:
+
+- acessar, controlar ou perturbar sistemas que você não tem autorização para usar;
+- contornar autenticação, criptografia, licenciamento ou outras proteções;
+- apresentar um simulador a um sistema de produção como se fosse um dispositivo real, ou com a identidade (serial, MAC, credenciais) de um;
+- publicar capturas, especificações ou relatórios com credenciais, identidades ou dados de terceiros sem o consentimento deles.
+
+A responsabilidade pelo uso do Camazotz e pelo cumprimento das leis, contratos e políticas que se aplicam a você é só sua. O software é fornecido "no estado em que se encontra", sem garantia de qualquer tipo; os autores e colaboradores não respondem por danos, perdas ou consequências legais do seu uso, correto ou indevido (ver [LICENSE](LICENSE)). O Camazotz não tem vínculo com nenhum fabricante de dispositivo ou dono de protocolo, nem é endossado ou patrocinado por eles.

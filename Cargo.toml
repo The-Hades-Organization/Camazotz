@@ -17,6 +17,7 @@ rust-version = "1.88"
 publish = false
 repository = "https://github.com/The-Hades-Organization/Camazotz"
 authors = ["Hadson Ramalho"]
+license = "MIT"
 
 [workspace.dependencies]
 camazotz-capture = { path = "crates/camazotz-capture" }
