@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- README banner (`assets/banner.svg`), with light and dark variants.
 - MIT license (`LICENSE`, `license` in every crate) and a disclaimer at the end of the README on authorised use and liability.
 - Hook `answer_unknown`: a request the specification cannot answer (unknown type, or no recorded exchange that fits) goes to the hook, which can reply with a `HookReply`. The generated `Handlers` trait forwards it. This is how a service the capture never saw, such as an event subscription, is added by hand.
 - Hooks can hold a reply: `ReplyEdit::delay` in `before_respond` and `HookReply::after` in `answer_unknown` wait that long before sending, instead of the timing model's response time, also with `--timing none` (long poll).
