@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - `Simulator::serve_incoming` and `Fleet::serve_incoming`: serve connections accepted elsewhere, received over a channel.
 - Multi-channel executables: TCP channels given the same `--listen` address (`--listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000`) share the port, per instance with `--instances`. Each connection goes to the channel whose specification recognises its first bytes as a request, or to the first of them in `--listen` order.
 - The generated `Handlers` trait has `respond_other`, called before a reply whose type has no method of its own.
+- `camazotz sims`: a manager for a folder of simulators made with `emit simulator` (new crate `camazotz-sims`). It lists packages and versions, builds the chosen ones in release, plans and starts fleets in the background with any simulator option (`--set`) or package option (`--env`, declared in an optional `sims.toml`), refuses a fleet whose addresses overlap a running one, shows CPU time and memory of each run, prints its output and logs, stops it, and saves run configurations under a name with a summary of what each changes from the defaults. The options offered are the ones the version's executable accepts. See `docs/sims-manager.md`.
+- `camazotz sims mcp`: the same manager as an MCP server over stdio (JSON-RPC 2.0, eleven tools). See `docs/sims-mcp.md`.
 - `simulate --stats <SECONDS>`: a `stats` entry in the session log every window, with messages received and sent, unanswered requests, errors, sessions opened, closed and open, and messages sent by type. The counts include what `--log-detail` leaves out.
 
 ### Changed

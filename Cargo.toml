@@ -7,6 +7,7 @@ members = [
     "crates/camazotz-sim",
     "crates/camazotz-emit",
     "crates/camazotz-review",
+    "crates/camazotz-sims",
     "crates/camazotz-cli",
 ]
 
@@ -26,6 +27,7 @@ camazotz-spec = { path = "crates/camazotz-spec" }
 camazotz-sim = { path = "crates/camazotz-sim" }
 camazotz-emit = { path = "crates/camazotz-emit" }
 camazotz-review = { path = "crates/camazotz-review" }
+camazotz-sims = { path = "crates/camazotz-sims" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
