@@ -1,5 +1,6 @@
 //! O gerenciador como servidor MCP (Model Context Protocol) no stdio: JSON-RPC 2.0, uma mensagem por linha. As
-//! ferramentas fazem o mesmo que a CLI `camazotz sims`.
+//! ferramentas fazem o mesmo que a CLI `camazotz sims`. Com a interface gráfica aberta, build e execução passam por
+//! ela (pelo socket de [`control`]): a fila, o formulário e a frota aparecem na tela enquanto o agente trabalha.
 
 use std::io::{BufRead, Write};
 
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 use crate::build;
 use crate::catalog::Catalog;
 use crate::configs;
+use crate::control;
 use crate::error::SimsError;
 use crate::monitor;
 use crate::options;
@@ -64,7 +66,8 @@ impl Server {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "camazotz-sims", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Build, run and watch the device simulators of a folder. Start with sims_list."
+                "instructions": "Build, run and watch the device simulators of a folder. Start with sims_list. When the \
+                    desktop interface is open (sims_ui_status), builds and runs go through it, so the person sees them."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
@@ -94,11 +97,45 @@ impl Server {
         }
     }
 
+    /// Manda o pedido à interface aberta, a menos que o chamador peça `"interface": false`.
+    fn interface(&self, arguments: &Value, request: Value) -> Result<Option<Value>, SimsError> {
+        if arguments.get("interface").and_then(Value::as_bool) == Some(false) {
+            return Ok(None);
+        }
+        control::request(&self.paths, &request)
+    }
+
     fn tool(&self, name: &str, arguments: &Value) -> Result<Value, SimsError> {
         let catalog = || Catalog::scan(&self.paths.root);
         let text = |key: &str| arguments.get(key).and_then(Value::as_str);
         let required = |key: &str| text(key).ok_or_else(|| SimsError::Invalid(format!("`{key}` is required")));
         match name {
+            "sims_ui_status" => Ok(match control::request(&self.paths, &json!({ "action": "status" }))? {
+                Some(state) => json!({ "connected": true, "interface": state }),
+                None => json!({ "connected": false }),
+            }),
+            "sims_ui_show" => {
+                let screen = required("screen")?;
+                self.interface(arguments, json!({ "action": "show", "screen": screen }))?
+                    .map(|state| json!({ "interface": state }))
+                    .ok_or_else(not_connected)
+            }
+            "sims_ui_form" => {
+                let catalog = catalog()?;
+                let (version_id, config, saved_as) = self.resolve_config(arguments)?;
+                let version = catalog.find_id(&version_id)?;
+                let common = options::for_version(version);
+                run::arguments(version, &config, &common, &[])?;
+                let request = json!({
+                    "action": "form",
+                    "version": version.id(),
+                    "config": config,
+                    "name": text("save_as").or(saved_as.as_deref()),
+                    "description": text("description"),
+                });
+                let state = self.interface(arguments, request)?.ok_or_else(not_connected)?;
+                Ok(json!({ "interface": state, "changes": configs::summary(&config, version, &common) }))
+            }
             "sims_list" => {
                 let catalog = catalog()?;
                 let packages: Vec<Value> = catalog
@@ -130,6 +167,15 @@ impl Server {
             "sims_build" => {
                 let catalog = catalog()?;
                 let version = catalog.find_id(required("version")?)?;
+                if let Some(state) =
+                    self.interface(arguments, json!({ "action": "build", "versions": [version.id()] }))?
+                {
+                    return Ok(json!({
+                        "queued_in_interface": version.id(),
+                        "interface": state,
+                        "next": "the interface builds it in its queue; follow it with sims_ui_status"
+                    }));
+                }
                 let jobs = arguments
                     .get("jobs")
                     .and_then(Value::as_u64)
@@ -141,6 +187,14 @@ impl Server {
                     Ok(executable) => Ok(json!({ "executable": executable, "output": tail })),
                     Err(err) => Err(SimsError::Failed(format!("{err}\n{}", tail.join("\n")))),
                 }
+            }
+            "sims_build_delete" => {
+                let catalog = catalog()?;
+                let version = catalog.find_id(required("version")?)?;
+                let freed = build::remove(&self.paths, version)?;
+                // A interface aberta relê a pasta para tirar a marca de compilado na hora.
+                let _ = control::request(&self.paths, &json!({ "action": "rescan" }));
+                Ok(json!({ "deleted": version.id(), "freed_bytes": freed }))
             }
             "sims_plan" | "sims_run" => {
                 let catalog = catalog()?;
@@ -160,6 +214,27 @@ impl Server {
                     }));
                 }
                 run::arguments(version, &config, &common, &[])?;
+                let build_first = arguments.get("build").and_then(Value::as_bool) == Some(true);
+                let request = json!({
+                    "action": "run",
+                    "version": version.id(),
+                    "config": config,
+                    "name": text("save_as").or(saved_as.as_deref()),
+                    "description": text("description"),
+                    "save": text("save_as").is_some(),
+                    "build": build_first,
+                });
+                if let Some(state) = self.interface(arguments, request)? {
+                    return Ok(json!({ "through_interface": true, "interface": state }));
+                }
+                let rebuilt;
+                let version = if build_first && version.crate_dir.is_some() {
+                    build::build(version, None, |_| {})?;
+                    rebuilt = Catalog::scan(&self.paths.root)?;
+                    rebuilt.find_id(&version.id())?
+                } else {
+                    version
+                };
                 if let Some(save_as) = text("save_as") {
                     configs::save(
                         &self.paths,
@@ -324,6 +399,10 @@ fn parse_config(value: Option<&Value>) -> Result<RunConfig, SimsError> {
     merge(RunConfig::default(), value)
 }
 
+fn not_connected() -> SimsError {
+    SimsError::Invalid("the desktop interface is not open (start camazotz-sims-gui)".to_owned())
+}
+
 fn error_reply(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
@@ -342,6 +421,10 @@ fn tools() -> Vec<Value> {
             "env": { "type": "object", "description": "package options (environment variables) from sims_options" }
         }
     });
+    let interface = json!({
+        "type": "boolean",
+        "description": "false to act here even when the desktop interface is open"
+    });
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({
             "name": name,
@@ -350,6 +433,32 @@ fn tools() -> Vec<Value> {
         })
     };
     vec![
+        tool(
+            "sims_ui_status",
+            "Whether the desktop interface is open, and what it shows: screen, the version and form on the Run \
+             screen, the build queue and runs waiting for a build.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "sims_ui_show",
+            "Switch the desktop interface to a screen: build, run, saved or running.",
+            json!({ "screen": { "type": "string", "enum": ["build", "run", "saved", "running"] } }),
+            &["screen"],
+        ),
+        tool(
+            "sims_ui_form",
+            "Fill the Run form of the desktop interface with a version and configuration, without starting it, so \
+             the person can review it. Same arguments as sims_plan; `save_as` fills the name field.",
+            json!({
+                "version": version,
+                "config": config,
+                "saved": { "type": "string" },
+                "save_as": { "type": "string" },
+                "description": { "type": "string" }
+            }),
+            &[],
+        ),
         tool(
             "sims_list",
             "List the simulator packages and versions of the folder, and which are built.",
@@ -364,8 +473,16 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "sims_build",
-            "Build a version in release (cargo). Returns the executable and the last lines of the output.",
-            json!({ "version": version, "jobs": { "type": "integer", "minimum": 1 } }),
+            "Build a version in release (cargo). Returns the executable and the last lines of the output. With the \
+             desktop interface open it joins the interface's build queue instead and returns at once.",
+            json!({ "version": version, "jobs": { "type": "integer", "minimum": 1 }, "interface": interface }),
+            &["version"],
+        ),
+        tool(
+            "sims_build_delete",
+            "Delete the build of a version (its crate's target folder) to free disk space; a ready executable in bin/ \
+             stays. Refused while a running fleet uses the built executable. Ask the person before calling it.",
+            json!({ "version": version }),
             &["version"],
         ),
         tool(
@@ -378,13 +495,17 @@ fn tools() -> Vec<Value> {
         tool(
             "sims_run",
             "Start a fleet of a version in the background. Takes a saved configuration (`saved`), a `config`, or both \
-             (the config on top). `save_as` also saves it under that name.",
+             (the config on top). `save_as` also saves it under that name. `build` builds the version first. With the \
+             desktop interface open the run goes through it: the form shows the configuration and the fleet appears \
+             under Running (after the build, when one is needed).",
             json!({
                 "version": version,
                 "config": config,
                 "saved": { "type": "string" },
                 "save_as": { "type": "string" },
-                "description": { "type": "string" }
+                "description": { "type": "string" },
+                "build": { "type": "boolean" },
+                "interface": interface
             }),
             &[],
         ),
@@ -466,6 +587,42 @@ mod tests {
         reply["result"].clone()
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn given_an_open_interface_when_running_then_the_run_goes_through_it_and_without_it_the_ui_tools_say_so() {
+        let (server, dir) = server("interface");
+        let closed = call(&server, "sims_ui_status", json!({}));
+        assert_eq!(closed["structuredContent"]["connected"], false);
+        let refused = call(&server, "sims_ui_show", json!({ "screen": "run" }));
+        assert_eq!(refused["isError"], true);
+
+        let inbox = control::serve(&server.paths).unwrap();
+        let interface = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            while seen.len() < 2 {
+                if let Some(pending) = inbox.try_next() {
+                    seen.push(pending.request.clone());
+                    pending.answer(Ok(json!({ "screen": "running" })));
+                }
+                std::thread::yield_now();
+            }
+            seen
+        });
+        let open = call(&server, "sims_ui_status", json!({}));
+        assert_eq!(open["structuredContent"]["connected"], true);
+        let started = call(
+            &server,
+            "sims_run",
+            json!({ "version": "sensor", "config": { "instances": 1000, "options": { "seed": 7 } }, "build": true }),
+        );
+        assert_eq!(started["structuredContent"]["through_interface"], true, "{started}");
+        let seen = interface.join().unwrap();
+        assert_eq!(seen[1]["action"], "run");
+        assert_eq!(seen[1]["config"]["instances"], 1000);
+        assert_eq!(seen[1]["build"], true);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn given_the_handshake_when_initializing_and_listing_tools_then_every_tool_has_a_schema() {
         let (server, dir) = server("handshake");
@@ -482,7 +639,7 @@ mod tests {
             .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 15);
         assert!(tools.iter().all(|tool| tool["inputSchema"]["type"] == "object"));
         let unknown = server
             .handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }))

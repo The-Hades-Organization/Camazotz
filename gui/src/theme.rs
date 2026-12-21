@@ -35,9 +35,9 @@ const LIGHT: &str = r##"{
     "list.hover.background": "#ECE7DC",
     "list.active.background": "#0E7A621F",
     "list.active.border": "#0E7A62",
-    "group_box.background": "#EFEBE2",
+    "group_box.background": "#EFEBE2D9",
     "group_box.foreground": "#16201D",
-    "sidebar.background": "#EDE8DE",
+    "sidebar.background": "#EDE8DECC",
     "sidebar.foreground": "#16201D",
     "sidebar.border": "#E2DCCF",
     "sidebar.accent.background": "#0E7A621F",
@@ -89,9 +89,9 @@ const DARK: &str = r##"{
     "list.hover.background": "#141C1A",
     "list.active.background": "#4FD1AE1F",
     "list.active.border": "#4FD1AE",
-    "group_box.background": "#111816",
+    "group_box.background": "#111816D9",
     "group_box.foreground": "#EEF2EF",
-    "sidebar.background": "#101614",
+    "sidebar.background": "#101614CC",
     "sidebar.foreground": "#EEF2EF",
     "sidebar.border": "#1F2A27",
     "sidebar.accent.background": "#4FD1AE1F",
@@ -118,20 +118,29 @@ fn config(json: &str) -> Rc<ThemeConfig> {
     Rc::new(serde_json::from_str(json).expect("o tema embutido é JSON válido"))
 }
 
-/// Registra os dois temas e escolhe o da aparência do sistema.
-pub fn apply(cx: &mut App) {
-    let (light, dark) = (config(LIGHT), config(DARK));
+/// Registra os dois temas e escolhe o escuro ou o claro; sem escolha, o da aparência do sistema.
+pub fn apply(dark: Option<bool>, cx: &mut App) {
+    let (light, dark_config) = (config(LIGHT), config(DARK));
     Theme::update(cx, |theme| {
         theme.apply_config(&light);
-        theme.apply_config(&dark);
+        theme.apply_config(&dark_config);
     });
-    Theme::sync_system_appearance(None, cx);
-    let mode = if Theme::global_mut(cx).mode.is_dark() {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
+    let dark = dark.unwrap_or_else(|| {
+        Theme::sync_system_appearance(None, cx);
+        Theme::global_mut(cx).mode.is_dark()
+    });
+    set(dark, cx);
+}
+
+/// Troca para o tema escuro ou o claro.
+pub fn set(dark: bool, cx: &mut App) {
+    let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
     Theme::change(mode, None, cx);
+}
+
+/// O tema atual é o escuro.
+pub fn is_dark(cx: &App) -> bool {
+    Theme::global(cx).mode.is_dark()
 }
 
 #[cfg(test)]

@@ -28,6 +28,18 @@ pub enum BuildState {
     Failed(String),
 }
 
+impl BuildState {
+    /// O nome curto do estado.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Building => "building",
+            Self::Done => "done",
+            Self::Failed(_) => "failed",
+        }
+    }
+}
+
 /// Uma versão na fila de compilação.
 #[derive(Debug, Clone)]
 pub struct BuildJob {
@@ -328,7 +340,11 @@ pub fn count(value: u64) -> String {
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
+            out.push(if crate::i18n::current() == crate::i18n::Lang::Pt {
+                '.'
+            } else {
+                ','
+            });
         }
         out.push(digit);
     }

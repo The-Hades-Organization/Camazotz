@@ -74,6 +74,9 @@ pub struct BuildArgs {
     /// Parallel compiler jobs.
     #[arg(long, value_name = "N")]
     pub jobs: Option<u32>,
+    /// Delete the build instead (the crate's `target` folder); a ready executable in `bin/` stays.
+    #[arg(long, conflicts_with = "jobs")]
+    pub delete: bool,
 }
 
 #[derive(Debug, Args)]
@@ -275,6 +278,13 @@ fn build_versions(paths: &Paths, args: &BuildArgs) -> Result<(), CliError> {
         .map(|id| catalog.find_id(id))
         .collect::<Result<_, _>>()
         .map_err(error)?;
+    if args.delete {
+        for version in versions {
+            let freed = build::remove(paths, version).map_err(error)?;
+            println!("{}: build deleted, {} MiB freed", version.id(), freed / (1024 * 1024));
+        }
+        return Ok(());
+    }
     for version in versions {
         eprintln!("building {}", version.id());
         let executable = build::build(version, args.jobs, |line| eprintln!("  {line}")).map_err(error)?;

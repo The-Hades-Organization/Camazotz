@@ -1,6 +1,7 @@
 //! O gerenciador global dos simuladores gerados: o catálogo de pacotes e versões de uma pasta, o build de cada versão,
 //! as opções que um simulador aceita, a execução de frotas com o plano de endereços, as configurações salvas com nome
-//! e o consumo de cada processo. A CLI (`camazotz sims`), o servidor MCP e a interface gráfica usam esta biblioteca.
+//! e o consumo de cada processo. A CLI (`camazotz sims`), o servidor MCP e a interface gráfica usam esta biblioteca;
+//! com a interface aberta, o MCP age por ela ([`control`]).
 //!
 //! A pasta de simuladores tem um diretório por pacote e, nele, um por versão:
 //!
@@ -15,6 +16,7 @@
 pub mod build;
 pub mod catalog;
 pub mod configs;
+pub mod control;
 pub mod error;
 pub mod mcp;
 pub mod monitor;

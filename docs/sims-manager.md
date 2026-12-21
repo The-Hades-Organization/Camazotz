@@ -4,7 +4,7 @@
 
 ## The desktop interface
 
-`gui/` holds a desktop interface over the same crate, built with [GPUI Kit](https://gpui-kit.com/) in the colours of the README banner (light or dark, following the system). It is a workspace of its own because GPUI Kit needs Rust 1.100 while the rest of the project keeps the 1.88 minimum:
+`gui/` holds a desktop interface over the same crate, built with [GPUI Kit](https://gpui-kit.com/) in the colours of the README banner, with the bat of the banner in the sidebar. It is a workspace of its own because GPUI Kit needs Rust 1.100 while the rest of the project keeps the 1.88 minimum:
 
 ```sh
 cd gui && cargo run --release -- /path/to/simulators   # or CAMAZOTZ_SIMS_ROOT, or the current directory
@@ -19,7 +19,17 @@ A sidebar holds the four flows, one screen at a time:
 | Saved configurations | each configuration with what it changes from the defaults (default struck through, value next to it); *Edit* loads it into Run, *Run* starts it |
 | Running | the runs with CPU (share of one core over the last second), resident memory, time up and state; *Stop*, *Stop all*, *Remove exited*, and the output of the selected run |
 
-The footer of the sidebar adds up the instances, CPU and memory of everything running. The interface keeps nothing of its own: it reads and writes the same configurations and run records as the CLI and the MCP server, so the three can be used side by side.
+The interface speaks English and Portuguese (the first start follows `LANG`), and opens with a four-step introduction that comes back on every start until *Don't show this again* is ticked; *Introduction* in the sidebar shows it again.
+
+On Run the options come in groups, each with a line saying what it is for: Fleet (instances, first address, separate ports), Timing and repetition, How requests are answered, Device identity, State and logs, Network, options the simulator adds, and Package options. Every field has a plain name, the command-line option on its right, a short hint under it (the default, or the expected format) and a **?** that shows the whole explanation on hover. Simple mode says how many more options Advanced would show.
+
+Right-click a version on Build for *Mark for build*, *Build now*, *Open in Run*, *Copy folder path* and *Delete build…*. Deleting asks first, naming the folder and its size: it removes the crate's `target` folder (the compiled executable and cargo's intermediate files) and keeps the source and any ready executable in `bin/`. It is refused while a running fleet uses that executable. Deleting a saved configuration and *Stop all* ask too.
+
+### Driving the interface from an agent
+
+While the interface is open it listens on a Unix socket, `~/.local/state/camazotz/sims/gui.sock` (one JSON request per line, one JSON reply per line), and the sidebar shows *Agent link on*. The MCP server (`camazotz sims mcp`, see [sims-mcp.md](sims-mcp.md)) uses it: with the window open, `sims_build` joins the window's build queue, `sims_run` loads the configuration into the Run form and starts it from there (building first when asked or when the version has no executable), and `sims_ui_status`, `sims_ui_show` and `sims_ui_form` read the window, switch screens and fill the form for review. So a Claude agent in a terminal can be asked to "build the cameras of v0.5.0 and run 1,000 of them from 127.0.0.1:41000 with seed 42", and the queue, the form and the fleet show in the window as it works. With the window closed, the same tools act on their own as before. A second window does not take the socket and works without the link.
+
+The footer of the sidebar adds up the instances, CPU and memory of everything running, and holds two switches: **Light**/**Dark** flips the theme (the first start follows the system) and **Still**/**Animate** stops or resumes the background, sonar arcs rising faintly from the bottom of the window that brighten under the pointer. The background is drawn on the CPU at a seventh of the window's resolution, 20 times a second, and only while the window has focus: in a release build that is about 5% of one core with the window focused and under 1% with it in the background or the animation stopped. The theme, the background, the language and the introduction choice are kept in `gui.json`, next to the saved configurations folder (`~/.config/camazotz/sims/`). Every button carries an icon, and screens, notices and state tags fade in when they change. The interface keeps nothing of its own: it reads and writes the same configurations and run records as the CLI and the MCP server, so the three can be used side by side.
 
 ## The folder
 
@@ -61,6 +71,7 @@ Unknown keys are refused, so a typo does not go unnoticed.
 | `sims list [--json]` | packages, versions and whether each is built, prebuilt or not built yet, with its channels |
 | `sims options <version> [--json]` | every option the version accepts: the simulator's own (`--set`) and the package's (`--env`) |
 | `sims build <version>... [--jobs N]` | `cargo build --release` in each generated crate; prints the executable |
+| `sims build <version>... --delete` | deletes each version's build (the crate's `target` folder) and prints the space freed; refused while a running fleet uses it |
 | `sims plan <version> [run flags]` | what `run` would do, without starting anything: addresses per channel, conflicts with running fleets, the command line and what differs from the defaults |
 | `sims run <version> [run flags] [--save NAME [--description TEXT]]` | starts the fleet in the background and records the run |
 | `sims ps [--json]` | the runs: alive or exited, pid, instances, CPU time, resident memory, threads |
