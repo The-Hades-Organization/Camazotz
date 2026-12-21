@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use camazotz_spec::{
@@ -137,6 +137,14 @@ struct Exchange {
     selector: Option<SelectorValues>,
     /// A resposta é a recusa que o dispositivo deu a uma prova de senha que não confere.
     refusal: bool,
+    /// O pedido sem o que muda sozinho, como `content_candidates` o compara; calculado na primeira busca e dividido por
+    /// todas as sessões, para a busca não decodificar a gravação inteira a cada pedido.
+    content_key: OnceLock<Option<Vec<u8>>>,
+    /// O mesmo para o último recurso antes do replay, que também deixa o corpo de fora.
+    header_key: OnceLock<Option<Vec<u8>>>,
+    /// Os blocos que a resposta gravada copia do pedido e o conteúdo do pedido sem eles; `None` quando a resposta não
+    /// copia nada.
+    copying_key: OnceLock<Option<(Vec<String>, Vec<u8>)>>,
 }
 
 /// A troca escolhida para um pedido e por que a escolha saiu assim.
@@ -1035,7 +1043,9 @@ impl Plan {
             let wanted = comparable(request);
             let same_header: Vec<(usize, &Exchange)> = of_kind
                 .iter()
-                .filter(|exchange| wanted.is_some() && comparable(&exchange.request) == wanted)
+                .filter(|exchange| {
+                    wanted.is_some() && *exchange.header_key.get_or_init(|| comparable(&exchange.request)) == wanted
+                })
                 .map(|exchange| (shared_fields(ty, request, &exchange.request), *exchange))
                 .collect();
             let overlap = same_header.iter().map(|(score, _)| *score).max().unwrap_or(0);
@@ -1145,19 +1155,33 @@ impl Plan {
     /// conteúdo de `request`.
     fn copying_candidates<'a>(&self, kind: usize, request: &[u8], of_kind: &[&'a Exchange]) -> Vec<&'a Exchange> {
         let echoed = self.echoed_request_fields(&self.spec.messages[kind].id);
+        // O conteúdo do pedido recebido depende só dos blocos deixados de fora, que se repetem de troca para troca.
+        let mut wanted: Vec<(&[String], Option<Vec<u8>>)> = Vec::new();
         of_kind
             .iter()
             .copied()
             .filter(|exchange| {
-                let Some(plan) = &self.types[exchange.response_type].tlv else {
+                let key = exchange.copying_key.get_or_init(|| {
+                    let plan = self.types[exchange.response_type].tlv.as_ref()?;
+                    let copied = plan.copied_blocks(&exchange.request, &exchange.response);
+                    if copied.is_empty() {
+                        return None;
+                    }
+                    let recorded = self
+                        .tlv_request_content(kind, &exchange.request, &echoed, &copied)
+                        .flatten()?;
+                    Some((copied, recorded))
+                });
+                let Some((copied, recorded)) = key else {
                     return false;
                 };
-                let copied = plan.copied_blocks(&exchange.request, &exchange.response);
-                if copied.is_empty() {
-                    return false;
-                }
-                let content = |bytes: &[u8]| self.tlv_request_content(kind, bytes, &echoed, &copied).flatten();
-                content(request).is_some_and(|wanted| content(&exchange.request) == Some(wanted))
+                let position = wanted.iter().position(|(blank, _)| *blank == copied.as_slice());
+                let position = position.unwrap_or_else(|| {
+                    let content = self.tlv_request_content(kind, request, &echoed, copied).flatten();
+                    wanted.push((copied, content));
+                    wanted.len() - 1
+                });
+                wanted[position].1.as_ref() == Some(recorded)
             })
             .collect()
     }
@@ -1185,24 +1209,23 @@ impl Plan {
             without_dynamic_and(layout, bytes, &echoed, &written)
         };
         let tlv = self.types[kind].request_key.is_some();
-        let wanted = if tlv {
-            self.tlv_request_content(kind, request, &echoed, &[]).flatten()
-        } else {
-            ty.resolved(request).map(|layout| comparable(&layout, request))
+        let key = |bytes: &[u8]| {
+            if tlv {
+                self.tlv_request_content(kind, bytes, &echoed, &[]).flatten()
+            } else {
+                ty.resolved(bytes).map(|layout| comparable(&layout, bytes))
+            }
+        };
+        let Some(wanted) = key(request) else {
+            return Vec::new();
         };
         pool.filter(|exchange| {
             exchange.request_type == kind
-                && wanted.as_ref().is_some_and(|wanted| {
-                    if tlv {
-                        self.tlv_request_content(kind, &exchange.request, &echoed, &[])
-                            .flatten()
-                            .as_ref()
-                            == Some(wanted)
-                    } else {
-                        ty.resolved(&exchange.request)
-                            .is_some_and(|layout| &comparable(&layout, &exchange.request) == wanted)
-                    }
-                })
+                && exchange
+                    .content_key
+                    .get_or_init(|| key(&exchange.request))
+                    .as_ref()
+                    .is_some_and(|recorded| *recorded == wanted)
         })
         .collect()
     }
@@ -2170,6 +2193,9 @@ fn pair_up(
                         response: message.bytes.clone(),
                         selector: None,
                         refusal: false,
+                        content_key: OnceLock::new(),
+                        header_key: OnceLock::new(),
+                        copying_key: OnceLock::new(),
                     });
                 }
             }
@@ -2295,6 +2321,9 @@ mod tests {
             response: response.as_bytes().to_vec(),
             selector: None,
             refusal: false,
+            content_key: OnceLock::new(),
+            header_key: OnceLock::new(),
+            copying_key: OnceLock::new(),
         }
     }
 
