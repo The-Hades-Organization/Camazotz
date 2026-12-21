@@ -109,6 +109,14 @@ camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-si
 # Vários canais numa porta: cada conexão vai para o canal que reconhece o primeiro pedido dela
 ./device-sim/bin/device-simulator --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000 --instances 50
 
+# Gerencia uma pasta de simuladores gerados: compila versões, roda frotas em segundo plano, salva configurações com nome
+# (ver docs/sims-manager.md; o mesmo por MCP com `camazotz sims mcp`, ver docs/sims-mcp.md)
+camazotz sims --root ./simuladores list
+camazotz sims build sensor@v1.1.0
+camazotz sims run sensor --instances 500 --set timing=none --save noite
+camazotz sims ps
+camazotz sims stop --all
+
 # Dissector Lua para o Wireshark, com remontagem TCP (veja docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Descrição Kaitai Struct, crate Rust com parser `nom` e gramática de fuzzing (ver docs/emit.md)
@@ -139,7 +147,7 @@ Capture só o tráfego que você tem autorização para capturar. Em dispositivo
 
 ## Desenvolvimento
 
-Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). A documentação detalhada, em inglês, está em [`docs/`](docs).
+Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). O gerenciador de simuladores está em [docs/sims-manager.md](docs/sims-manager.md) (CLI e interface gráfica em `gui/`) e [docs/sims-mcp.md](docs/sims-mcp.md) (MCP). A documentação detalhada, em inglês, está em [`docs/`](docs).
 
 ## Licença
 

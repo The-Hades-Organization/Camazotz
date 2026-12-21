@@ -2,7 +2,9 @@
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{capture, compare, emit, fidelity, infer, mark, mask, relay, review, simulate, state, validate};
+use crate::commands::{
+    capture, compare, emit, fidelity, infer, mark, mask, relay, review, sims, simulate, state, validate,
+};
 use crate::error::CliError;
 
 /// Protocol reverse engineering from traffic, and simulators from the result.
@@ -55,6 +57,9 @@ pub enum Command {
     State(state::StateCommand),
     /// Export a capture in another form (currently: a sanitized `pcap`).
     Export(mask::ExportArgs),
+    /// Manage the generated simulators of a folder: build versions, run fleets, save configurations, watch usage;
+    /// `sims mcp` serves the same as an MCP server.
+    Sims(sims::SimsArgs),
 }
 
 pub async fn dispatch(command: &Command) -> Result<(), CliError> {
@@ -75,5 +80,6 @@ pub async fn dispatch(command: &Command) -> Result<(), CliError> {
         Command::Mask(args) => mask::mask(args),
         Command::State(command) => state::run(command),
         Command::Export(args) => mask::export(args),
+        Command::Sims(args) => sims::run(args),
     }
 }

@@ -131,25 +131,11 @@ pub(super) async fn run_fleet(
     }
 }
 
-/// O endereço de cada instância: a porta base mais o índice (porta 0 fica 0, o sistema escolhe cada uma).
+/// O endereço de cada instância: a porta base mais o índice e, quando as portas acabam, o próximo IP (porta 0 fica
+/// 0, o sistema escolhe cada uma).
 pub(super) fn instance_addresses(base: SocketAddr, count: usize) -> Result<Vec<SocketAddr>, CliError> {
-    (0..count)
-        .map(|index| {
-            let port = u16::try_from(index)
-                .ok()
-                .and_then(|offset| {
-                    if base.port() == 0 {
-                        Some(0)
-                    } else {
-                        base.port().checked_add(offset)
-                    }
-                })
-                .ok_or_else(|| CliError::usage(format!("{count} instances do not fit in the ports from {base} up")))?;
-            let mut address = base;
-            address.set_port(port);
-            Ok(address)
-        })
-        .collect()
+    let count = u32::try_from(count).map_err(|_| CliError::usage(format!("{count} instances are too many")))?;
+    crate::addresses::instance_addresses(base, count).map_err(|err| CliError::usage(err.to_string()))
 }
 
 pub(super) async fn bind_tcp(address: SocketAddr) -> Result<TcpListener, CliError> {

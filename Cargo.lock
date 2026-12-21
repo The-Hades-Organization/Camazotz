@@ -188,6 +188,7 @@ dependencies = [
  "camazotz-infer",
  "camazotz-review",
  "camazotz-sim",
+ "camazotz-sims",
  "camazotz-spec",
  "clap",
  "nom",
@@ -236,6 +237,17 @@ dependencies = [
  "sha1",
  "sha2",
  "tokio",
+ "toml",
+]
+
+[[package]]
+name = "camazotz-sims"
+version = "0.4.0"
+dependencies = [
+ "camazotz-sim",
+ "clap",
+ "serde",
+ "serde_json",
  "toml",
 ]
 
