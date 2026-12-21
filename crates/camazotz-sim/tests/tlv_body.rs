@@ -212,3 +212,15 @@ fn given_two_requests_when_responding_then_the_counter_leaf_advances() {
     assert_eq!(first, response(&[7], 5));
     assert_eq!(second, response(&[7], 6));
 }
+
+#[test]
+fn given_requests_that_alternate_after_the_first_search_when_responding_then_each_keeps_its_own_echo() {
+    let plan = plan();
+    for round in 0..3 {
+        for id in [vec![1, 2, 3], vec![9; 130]] {
+            let mut state = plan.new_session();
+            let bytes = answer(&plan, &mut state, &request(&id));
+            assert_eq!(bytes, response(&id, 5), "volta {round}, id de {} bytes", id.len());
+        }
+    }
+}

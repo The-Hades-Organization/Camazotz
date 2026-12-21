@@ -193,7 +193,7 @@ struct Marked {
 pub(crate) struct IdentitySwap {
     identity: Identity,
     spec: std::sync::Arc<Spec>,
-    marked: Vec<Vec<Marked>>,
+    marked: std::sync::Arc<Vec<Vec<Marked>>>,
     /// Pares (gravado, novo) de valores com bytes suficientes para procurar no resto da mensagem.
     literals: Vec<Literal>,
 }
@@ -201,37 +201,110 @@ pub(crate) struct IdentitySwap {
 /// Valor gravado e o que o substitui, com a classe para a mensagem de erro.
 type Literal = (SensitiveKind, Vec<u8>, Vec<u8>);
 
-impl IdentitySwap {
-    /// Prepara a troca sobre as mensagens gravadas (índice do tipo, bytes). Recusa a identidade configurada que
-    /// aparece na captura, a menos que `allow_captured`.
-    pub(crate) fn build<'a>(
-        spec: &std::sync::Arc<Spec>,
-        recorded: impl Iterator<Item = (usize, &'a [u8])>,
-        identity: &Identity,
-        allow_captured: bool,
-    ) -> Result<Self, IdentityError> {
-        let marked = marked_fields(spec);
-        let mut swap = Self {
-            identity: identity.clone(),
+/// O que a troca lê da gravação e não depende da identidade: montado uma vez por plano e dividido pelas instâncias,
+/// para que cada uma não decodifique a gravação inteira de novo ao subir.
+#[derive(Debug)]
+pub(crate) struct IdentityPrep {
+    marked: std::sync::Arc<Vec<Vec<Marked>>>,
+    captured: Captured,
+    /// Cada valor marcado distinto da gravação (tipo, índice da marca no tipo, valor), na ordem em que aparece.
+    occurrences: Vec<(usize, usize, Vec<u8>)>,
+}
+
+impl IdentityPrep {
+    pub(crate) fn build<'a>(spec: &std::sync::Arc<Spec>, recorded: impl Iterator<Item = (usize, &'a [u8])>) -> Self {
+        let probe = IdentitySwap {
+            identity: Identity {
+                serial: None,
+                mac: None,
+                stream: 0,
+            },
             spec: std::sync::Arc::clone(spec),
-            marked,
+            marked: std::sync::Arc::new(marked_fields(spec)),
             literals: Vec::new(),
         };
         let recorded: Vec<(usize, &[u8])> = recorded.collect();
-        let captured = swap.capture(&recorded);
-        if !allow_captured && let Some(kind) = identity.clashes(&captured) {
+        let captured = probe.capture(&recorded);
+        let mut seen = std::collections::HashSet::new();
+        let mut occurrences = Vec::new();
+        for (kind, message) in &recorded {
+            for (mark, current) in probe.marked_values(*kind, message) {
+                let index = probe.marked[*kind]
+                    .iter()
+                    .position(|known| std::ptr::eq(known, mark))
+                    .unwrap_or_default();
+                if seen.insert((*kind, index, current)) {
+                    occurrences.push((*kind, index, current.to_vec()));
+                }
+            }
+        }
+        Self {
+            marked: probe.marked,
+            captured,
+            occurrences,
+        }
+    }
+}
+
+impl IdentitySwap {
+    /// Prepara a troca sobre a gravação já lida em `prep`. Recusa a identidade configurada que aparece na captura, a
+    /// menos que `allow_captured`. `recorded` (índice do tipo, bytes) só é percorrida quando um valor muda de largura.
+    pub(crate) fn build<'a, I: Iterator<Item = (usize, &'a [u8])>>(
+        spec: &std::sync::Arc<Spec>,
+        prep: &IdentityPrep,
+        recorded: impl FnOnce() -> I,
+        identity: &Identity,
+        allow_captured: bool,
+    ) -> Result<Self, IdentityError> {
+        let mut swap = Self {
+            identity: identity.clone(),
+            spec: std::sync::Arc::clone(spec),
+            marked: std::sync::Arc::clone(&prep.marked),
+            literals: Vec::new(),
+        };
+        if !allow_captured && let Some(kind) = identity.clashes(&prep.captured) {
             return Err(IdentityError::CapturedIdentity(kind));
         }
-        swap.literals = swap.literal_pairs(&captured);
-        swap.check_layout(&recorded)?;
+        swap.literals = swap.literal_pairs(&prep.captured);
+        // Só um valor literal de largura nova pode sobrar na mensagem trocada: sem ele, a conferência das larguras
+        // sobre os valores distintos dá o mesmo que a passada pela gravação inteira.
+        if swap.literals.iter().any(|(_, from, to)| from.len() != to.len()) {
+            let recorded: Vec<(usize, &[u8])> = recorded().collect();
+            swap.check_layout(&recorded)?;
+        } else {
+            swap.check_widths(prep)?;
+        }
         Ok(swap)
+    }
+
+    fn check_widths(&self, prep: &IdentityPrep) -> Result<(), IdentityError> {
+        for (kind, index, current) in &prep.occurrences {
+            let mark = &self.marked[*kind][*index];
+            self.check_width(*kind, mark, current)?;
+        }
+        Ok(())
+    }
+
+    fn check_width(&self, kind: usize, mark: &Marked, current: &[u8]) -> Result<(), IdentityError> {
+        let Some(new) = self.new_value(mark.kind, current) else {
+            return Ok(());
+        };
+        let delimited = mark.leaf.is_none() && self.spec.messages[kind].fields[mark.field].delimiter.is_some();
+        if new.len() != current.len() && !delimited {
+            return Err(IdentityError::WidthMismatch {
+                kind: mark.kind,
+                recorded: current.len(),
+                configured: new.len(),
+            });
+        }
+        Ok(())
     }
 
     /// A mensagem do tipo `kind` com a identidade trocada. Sem campo marcado nem ocorrência, é a própria mensagem.
     pub(crate) fn apply<'a>(&self, kind: usize, message: &'a [u8]) -> Cow<'a, [u8]> {
         let mut bytes = Cow::Borrowed(message);
         if let Some(marks) = self.marked.get(kind).filter(|marks| !marks.is_empty())
-            && let Some(layout) = self.spec.messages[kind].resolved(message)
+            && let Some(layout) = self.spec.messages[kind].resolved_layout(message)
         {
             let mut spans: Vec<(usize, usize, Vec<u8>)> = marks
                 .iter()
@@ -313,7 +386,7 @@ impl IdentitySwap {
         let Some(marks) = self.marked.get(kind).filter(|marks| !marks.is_empty()) else {
             return Vec::new();
         };
-        let Some(layout) = self.spec.messages[kind].resolved(message) else {
+        let Some(layout) = self.spec.messages[kind].resolved_layout(message) else {
             return Vec::new();
         };
         marks
@@ -400,17 +473,7 @@ impl IdentitySwap {
     fn check_layout(&self, recorded: &[(usize, &[u8])]) -> Result<(), IdentityError> {
         for (kind, message) in recorded {
             for (mark, current) in self.marked_values(*kind, message) {
-                let Some(new) = self.new_value(mark.kind, current) else {
-                    continue;
-                };
-                let delimited = mark.leaf.is_none() && self.spec.messages[*kind].fields[mark.field].delimiter.is_some();
-                if new.len() != current.len() && !delimited {
-                    return Err(IdentityError::WidthMismatch {
-                        kind: mark.kind,
-                        recorded: current.len(),
-                        configured: new.len(),
-                    });
-                }
+                self.check_width(*kind, mark, current)?;
             }
             let swapped = self.apply(*kind, message);
             if let Some(leak) = self.leaked(&swapped) {

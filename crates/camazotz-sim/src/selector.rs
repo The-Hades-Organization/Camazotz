@@ -2,6 +2,7 @@
 //! qualquer outro critério, e dentro do mesmo seletor as gravações se alternam por sessão.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use camazotz_spec::{MessageBody, MessageType, SelectorSource, SemanticClass, Spec};
 
@@ -106,69 +107,120 @@ pub(crate) fn shared_tokens(ty: &MessageType, first: &[u8], second: &[u8]) -> us
         .count()
 }
 
+/// Os trechos dos campos que [`shared_spans`] compara, com a largura que cada um tem em `bytes`: `None` no campo que
+/// muda sozinho ou que não cabe. `None` quando a mensagem não cabe no layout. Calculado uma vez por mensagem gravada.
+pub(crate) fn field_spans(ty: &MessageType, bytes: &[u8]) -> Option<Vec<Option<Range<usize>>>> {
+    let layout = ty.resolved_layout(bytes)?;
+    Some(
+        layout
+            .fields
+            .iter()
+            .map(|field| {
+                let volatile = matches!(
+                    field.semantics,
+                    SemanticClass::Size
+                        | SemanticClass::Counter
+                        | SemanticClass::Timestamp
+                        | SemanticClass::Checksum
+                        | SemanticClass::SessionId
+                        | SemanticClass::Volatile
+                );
+                let end = field.offset.checked_add(field.width)?;
+                (!volatile && end <= bytes.len()).then_some(field.offset..end)
+            })
+            .collect(),
+    )
+}
+
 /// Quantos campos (já com a largura de cada pedido) os dois pedidos têm iguais, sem contar os que mudam sozinhos
 /// (tamanho, contador, horário, soma, sessão, valor volátil). O eco entra: o caminho do recurso é um campo ecoado e
-/// é o que separa um recurso de outro; o identificador da transação, diferente a cada pedido, só não soma. `0` quando
-/// algum dos pedidos não cabe no layout.
-pub(crate) fn shared_fields(ty: &MessageType, first: &[u8], second: &[u8]) -> usize {
-    let (Some(left), Some(right)) = (ty.resolved(first), ty.resolved(second)) else {
-        return 0;
-    };
-    let slice = |bytes: &'_ [u8], offset: usize, width: usize| {
-        bytes.get(offset..offset.checked_add(width)?).map(<[u8]>::to_vec)
-    };
-    left.fields
-        .iter()
-        .zip(&right.fields)
-        .filter(|(field, _)| {
-            !matches!(
-                field.semantics,
-                SemanticClass::Size
-                    | SemanticClass::Counter
-                    | SemanticClass::Timestamp
-                    | SemanticClass::Checksum
-                    | SemanticClass::SessionId
-                    | SemanticClass::Volatile
-            )
-        })
-        .filter(|(a, b)| {
-            let (a_bytes, b_bytes) = (slice(first, a.offset, a.width), slice(second, b.offset, b.width));
-            a_bytes.is_some() && a_bytes == b_bytes
+/// é o que separa um recurso de outro; o identificador da transação, diferente a cada pedido, só não soma. Os trechos
+/// vêm de [`field_spans`].
+pub(crate) fn shared_spans(
+    first: &[u8],
+    left: &[Option<Range<usize>>],
+    second: &[u8],
+    right: &[Option<Range<usize>>],
+) -> usize {
+    left.iter()
+        .zip(right)
+        .filter(|(a, b)| match (a, b) {
+            (Some(a), Some(b)) => first[a.clone()] == second[b.clone()],
+            _ => false,
         })
         .count()
 }
 
+#[cfg(test)]
+fn similarity(first: &[u8], second: &[u8]) -> f32 {
+    bag_similarity(first, &TokenBag::of(first), second, &TokenBag::of(second))
+}
+
+/// Os tokens de uma mensagem como [`bag_similarity`] os conta: cada trecho distinto, em ordem de bytes, com quantas vezes
+/// aparece, e o total. Montado uma vez por mensagem gravada, a comparação com o pedido é uma intercalação sem hash.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TokenBag {
+    total: usize,
+    counts: Vec<(Range<usize>, usize)>,
+}
+
+impl TokenBag {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        let mut spans = similarity_spans(bytes);
+        let total = spans.len();
+        spans.sort_unstable_by(|a, b| bytes[a.clone()].cmp(&bytes[b.clone()]));
+        let mut counts: Vec<(Range<usize>, usize)> = Vec::new();
+        for span in spans {
+            match counts.last_mut() {
+                Some((last, count)) if bytes[last.clone()] == bytes[span.clone()] => *count += 1,
+                _ => counts.push((span, 1)),
+            }
+        }
+        Self { total, counts }
+    }
+}
+
 /// Fração dos tokens (separados por espaço, fim de linha, `<`, `>`, aspas e `=`) do maior dos dois pedidos que os dois
 /// têm em comum, contando repetições. `1.0` para pedidos iguais, `0.0` sem token em comum ou sem token algum.
-pub(crate) fn similarity(first: &[u8], second: &[u8]) -> f32 {
-    let (left, right) = (similarity_tokens(first), similarity_tokens(second));
-    let largest = left.len().max(right.len());
+/// Os tokens de cada mensagem vêm de [`TokenBag::of`].
+pub(crate) fn bag_similarity(first: &[u8], left: &TokenBag, second: &[u8], right: &TokenBag) -> f32 {
+    let largest = left.total.max(right.total);
     if largest == 0 {
         return 0.0;
     }
-    let mut remaining: HashMap<&[u8], usize> = HashMap::new();
-    for token in &left {
-        *remaining.entry(token).or_default() += 1;
-    }
-    let shared = right
-        .iter()
-        .filter(|token| match remaining.get_mut(*token) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                true
+    let (mut l, mut r, mut shared) = (0, 0, 0);
+    while let (Some((a, a_count)), Some((b, b_count))) = (left.counts.get(l), right.counts.get(r)) {
+        match first[a.clone()].cmp(&second[b.clone()]) {
+            std::cmp::Ordering::Less => l += 1,
+            std::cmp::Ordering::Greater => r += 1,
+            std::cmp::Ordering::Equal => {
+                shared += a_count.min(b_count);
+                l += 1;
+                r += 1;
             }
-            _ => false,
-        })
-        .count();
+        }
+    }
     shared as f32 / largest as f32
 }
 
-fn similarity_tokens(bytes: &[u8]) -> Vec<&[u8]> {
-    bytes
-        .split(|byte| matches!(byte, b' ' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b'='))
-        .filter(|token| !token.is_empty())
-        .take(MAX_SIMILARITY_TOKENS)
-        .collect()
+fn similarity_spans(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        if matches!(byte, b' ' | b'\r' | b'\n' | b'<' | b'>' | b'"' | b'=') {
+            if index > start {
+                spans.push(start..index);
+                if spans.len() == MAX_SIMILARITY_TOKENS {
+                    return spans;
+                }
+            }
+            start = index + 1;
+        }
+    }
+    if bytes.len() > start {
+        spans.push(start..bytes.len());
+    }
+    spans
 }
 
 fn token_separator(ty: &MessageType) -> Option<u8> {
@@ -229,6 +281,12 @@ mod tests {
     #[test]
     fn given_equal_requests_when_scoring_similarity_then_it_is_one() {
         assert!((similarity(b"POST /a HTTP/1.1\r\nX: 1", b"POST /a HTTP/1.1\r\nX: 1") - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn given_repeated_tokens_when_scoring_similarity_then_each_repeat_matches_once() {
+        let score = similarity(b"a a b x", b"a b b");
+        assert!((score - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]
