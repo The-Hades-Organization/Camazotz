@@ -8,7 +8,7 @@ use camazotz_sims::configs::{self, Change};
 use camazotz_sims::mcp::Server;
 use camazotz_sims::options::{self, OptionKind};
 use camazotz_sims::run::{self, ChannelPorts, RunConfig};
-use camazotz_sims::{Catalog, Paths, SimsError, Version, build, monitor};
+use camazotz_sims::{Catalog, Paths, SimsError, Version, build, monitor, ports};
 use clap::{Args, Subcommand};
 
 use crate::error::CliError;
@@ -373,12 +373,14 @@ fn plan(paths: &Paths, args: &RunArgs) -> Result<(), CliError> {
     let version = catalog.find_id(&version_id).map_err(error)?;
     let common = options::for_version(version);
     let planned = run::plan(version, &config).map_err(error)?;
-    let busy = run::conflicts(&planned, &run::list(paths).map_err(error)?);
+    let running = run::list(paths).map_err(error)?;
+    let busy = run::conflicts(&planned, &running);
+    let free = ports::availability(version, &config, &running).map_err(error)?;
     let arguments = run::arguments(version, &config, &common, &[]).map_err(error)?;
     let changes = configs::summary(&config, version, &common);
     if args.json {
         return print_json(&serde_json::json!({
-            "version": version.id(), "plan": planned, "conflicts": busy, "arguments": arguments,
+            "version": version.id(), "plan": planned, "conflicts": busy, "ports": free, "arguments": arguments,
             "env": config.env, "changes": changes, "executable": version.binary()
         }));
     }
@@ -397,6 +399,17 @@ fn plan(paths: &Paths, args: &RunArgs) -> Result<(), CliError> {
     }
     for conflict in &busy {
         println!("conflict: {conflict}");
+    }
+    if !free.clear() {
+        println!("in use: {}", free.explain());
+    }
+    if let Some((low, high)) = free.ephemeral {
+        println!(
+            "warning: the plan enters the system's ephemeral port range {low}-{high}; outgoing connections may take ports in it"
+        );
+    }
+    if let Some(listen) = free.suggestion {
+        println!("suggestion: --listen {listen}");
     }
     Ok(())
 }
