@@ -16,7 +16,10 @@ pub(super) enum Identities {
 
 pub(super) fn identities(args: &SimulateOptions) -> Result<Identities, CliError> {
     let seed = args.identity_seed;
-    let wanted = args.instances.map(usize::from);
+    let wanted = args
+        .instances
+        .map(|count| usize::try_from(count).map_err(|_| CliError::usage(format!("--instances {count} is too many"))))
+        .transpose()?;
     if let Some(path) = &args.identity_file {
         let text = std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?;
         let list = Identity::from_json(&text, seed).map_err(|err| CliError::context(path.display(), err))?;

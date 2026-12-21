@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- `--instances` takes up to 4 294 967 295 devices (`u32`, was `u16`). When the ports from the listen port up run out, the fleet continues on the next IP address from the same port; a fleet that needs more than one address must listen on a specific address. The plan is public as `camazotz_sim::addresses`.
 - With `--instances`, the instances share the specification, the recorded exchanges and the type plans instead of each holding a copy: 2000 instances of a 230 KB specification with a 530 KB recording drop from about 1.3 GB to about 40 MB.
 - With `--instances`, the instances also share the plans derived from the specification (data links, selectors, timing) and the recorded values. Cloning the plan for an instance no longer copies them: 2000 instances of a 95 KB specification drop from about 122 MB to about 33 MB idle, and from about 133 MB to about 44 MB under polling, with less CPU. The shared plans that every reply reads sit on cache lines of their own.
 

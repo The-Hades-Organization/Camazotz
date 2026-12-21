@@ -102,9 +102,9 @@ pub struct SimulateOptions {
     #[arg(long)]
     pub allow_captured_identity: bool,
     /// Simulate N devices in this process, each with its own identity and state (server role: one port per instance,
-    /// from the listen port up).
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
-    pub instances: Option<u16>,
+    /// from the listen port up; when the ports run out, the next IP address from the same port).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub instances: Option<u32>,
     /// UDP server role: an identical request within this many milliseconds of the previous one is a retransmission
     /// and gets the same response (1 to 3600000). Only request types whose responses echo the request id count.
     /// Without it the window is twice the recorded response time, and never under 1 s.

@@ -11,6 +11,7 @@
 //! tempo entram no v0.2.0.
 
 mod acceptance;
+pub mod addresses;
 mod checksum;
 #[cfg(feature = "cli")]
 pub mod cli;
