@@ -1,4 +1,5 @@
 /target
+/gui/target
 
 # Alvos de teste locais: capturas, binários de referência e resultados nunca entram no repositório.
 /targets/

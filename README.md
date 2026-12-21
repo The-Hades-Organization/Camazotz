@@ -130,6 +130,14 @@ camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-si
 # Several channels on one port: each connection goes to the channel that recognises its first request
 ./device-sim/bin/device-simulator --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000 --instances 50
 
+# Manage a folder of generated simulators: build versions, run fleets in the background, save named configurations
+# (see docs/sims-manager.md; the same over MCP with `camazotz sims mcp`, see docs/sims-mcp.md)
+camazotz sims --root ./simulators list
+camazotz sims build sensor@v1.1.0
+camazotz sims run sensor --instances 500 --set timing=none --save night
+camazotz sims ps
+camazotz sims stop --all
+
 # Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
 camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 # Kaitai Struct description, Rust `nom` parser crate and fuzzing grammar (see docs/emit.md)
@@ -169,6 +177,7 @@ Test targets (reference simulators, captures, results) live outside the reposito
 - [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0 to v0.4.0).
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
+- [docs/sims-manager.md](docs/sims-manager.md) and [docs/sims-mcp.md](docs/sims-mcp.md): the simulator manager, from the CLI, over MCP and as a desktop interface (`gui/`).
 - [docs/sanitizing.md](docs/sanitizing.md): masking sensitive values in captures and specifications.
 - [docs/targets.md](docs/targets.md): test targets, target manifest and validation routine.
 - [docs/decisions.md](docs/decisions.md): decisions taken and open questions.

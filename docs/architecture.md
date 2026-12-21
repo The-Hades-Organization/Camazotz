@@ -18,7 +18,7 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 | Simulation | Specification | Fake device or client; session log; `diff` | `camazotz-sim` |
 | Outputs | Specification | Report, diagram, dissector, generated simulator crate | `camazotz-emit` |
 
-`camazotz-cli` wires the stages into commands (`infer`, `relay`, `simulate`, `diff`, `emit`) and hosts the terminal UI.
+`camazotz-cli` wires the stages into commands (`infer`, `relay`, `simulate`, `diff`, `emit`, `sims`) and hosts the terminal UI. `camazotz-sims` manages folders of generated simulators (catalogue, builds, runs, saved configurations, MCP server); see [sims-manager.md](sims-manager.md). Its desktop interface lives in `gui/`, a workspace of its own (Rust 1.100).
 
 ## Principles
 
@@ -50,7 +50,7 @@ In the client role (`--connect`) the simulator dials again whenever the connecti
 
 - **What is replaced.** The fields marked `sensitive` with class `serial` or `mac`, and every literal occurrence of the same values elsewhere in the message (a JSON body, for example; a MAC is also found in the usual text notations). The swap runs on the recorded message before the assembly order (JSON body, echo and widths, size, counter and session id, checksum), so sizes and checksums follow the new values. A value of another width is accepted only in a delimited field with no other occurrence of the recorded value; elsewhere the simulator refuses to start.
 - **Refusal.** A configured serial or MAC that is an identifier seen in the capture stops the simulator at start, unless `--allow-captured-identity` is given. With that flag and no identity, the recorded one is served as is. A request that carries the device identity (an addressed request) is matched as recorded: a client has to use the recorded identifier in it.
-- **Instances.** `--instances N`, or a list in the identity file, makes one process serve N devices. Each has its own copy of the plan (own identity and session numbering) and every log line carries `instance`. Server role: one port per instance, from the listen port up (`--listen 127.0.0.1:5020 --instances 3` opens 5020, 5021 and 5022). Client role: one connection per instance to the same server. `Fleet::with_setup` is the per-instance extension point (for storage). One port with the identity chosen per connection is not implemented.
+- **Instances.** `--instances N`, or a list in the identity file, makes one process serve N devices. Each has its own copy of the plan (own identity and session numbering) and every log line carries `instance`. Server role: one port per instance, from the listen port up (`--listen 127.0.0.1:5020 --instances 3` opens 5020, 5021 and 5022); when the ports run out, the fleet continues on the next IP address from the same port (`--listen 127.0.0.1:65000 --instances 1000` opens 127.0.0.1:65000–65535 and 127.0.0.2:65000–65463), so the count (`u32`) is not limited to one address. A fleet that needs more than one address must listen on a specific one, not `0.0.0.0`. The plan is `camazotz_sim::addresses`. Client role: one connection per instance to the same server. `Fleet::with_setup` is the per-instance extension point (for storage). One port with the identity chosen per connection is not implemented.
 
 ## Planned dependencies
 

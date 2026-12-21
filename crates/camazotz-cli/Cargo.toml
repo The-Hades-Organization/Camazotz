@@ -34,6 +34,7 @@ camazotz-spec.workspace = true
 camazotz-sim = { workspace = true, features = ["cli"] }
 camazotz-emit.workspace = true
 camazotz-review.workspace = true
+camazotz-sims.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -7,8 +7,11 @@ members = [
     "crates/camazotz-sim",
     "crates/camazotz-emit",
     "crates/camazotz-review",
+    "crates/camazotz-sims",
     "crates/camazotz-cli",
 ]
+# A interface gráfica (gpui-kit, Rust 1.100) tem workspace próprio.
+exclude = ["gui"]
 
 [workspace.package]
 version = "0.4.0"
@@ -26,6 +29,7 @@ camazotz-spec = { path = "crates/camazotz-spec" }
 camazotz-sim = { path = "crates/camazotz-sim" }
 camazotz-emit = { path = "crates/camazotz-emit" }
 camazotz-review = { path = "crates/camazotz-review" }
+camazotz-sims = { path = "crates/camazotz-sims" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
