@@ -241,6 +241,16 @@ impl MessageType {
         self.resolved_until(message, self.fields.len())
     }
 
+    /// Como [`MessageType::resolved`], sem copiar o tipo quando nenhum campo tem largura variável: aí o layout de toda
+    /// mensagem é o próprio tipo. É o que o caminho de cada pedido usa.
+    pub fn resolved_layout(&self, message: &[u8]) -> Option<std::borrow::Cow<'_, MessageType>> {
+        if self.has_variable_fields() {
+            self.resolved(message).map(std::borrow::Cow::Owned)
+        } else {
+            Some(std::borrow::Cow::Borrowed(self))
+        }
+    }
+
     /// Como [`MessageType::resolved`], mas só até o campo `index` (inclusive): um pedido com mais ou menos tokens
     /// opcionais depois dele não impede achar o campo. `None` quando `index` não existe ou o trecho não comporta.
     pub fn field_span(&self, message: &[u8], index: usize) -> Option<std::ops::Range<usize>> {

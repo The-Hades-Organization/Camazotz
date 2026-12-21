@@ -291,11 +291,14 @@ pub(crate) fn shift_rules(rules: &[Rule], boundary: usize, delta: isize) -> Resu
         .collect()
 }
 
-/// Intervalo (aspas incluídas) do escalar de `path` no corpo JSON de `bytes`; `None` sem corpo legível ou sem o caminho.
-pub(crate) fn scalar_span(message: &MessageType, field: usize, bytes: &[u8], path: &str) -> Option<Range<usize>> {
-    let BodyScan { start, scan } = scan_body(message, field, bytes)?;
-    let node = scan.nodes.iter().find(|node| is_scalar(node) && node.path == path)?;
-    Some(shifted(&node.span, start))
+/// O trecho do escalar em `path` num corpo já varrido.
+pub(crate) fn scalar_in(body: &BodyScan, path: &str) -> Option<Range<usize>> {
+    let node = body
+        .scan
+        .nodes
+        .iter()
+        .find(|node| is_scalar(node) && node.path == path)?;
+    Some(shifted(&node.span, body.start))
 }
 
 /// Troca o texto dos escalares indicados (caminho, texto novo) no corpo JSON de `recorded`. `None` quando o corpo não é
@@ -327,7 +330,7 @@ pub(crate) fn replace_scalars(
 
 /// Onde o corpo começa em `bytes` e o que há nele; `None` quando o campo não existe ou o corpo não é JSON.
 pub(crate) fn scan_body(message: &MessageType, field: usize, bytes: &[u8]) -> Option<BodyScan> {
-    let layout = message.resolved(bytes)?;
+    let layout = message.resolved_layout(bytes)?;
     let start = layout.fields.get(field)?.offset;
     let scan = scan_json_prefix(bytes.get(start..)?)?;
     Some(BodyScan { start, scan })

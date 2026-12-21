@@ -65,7 +65,7 @@ fn edited_bytes(plan: &Plan, response: &Response, edit: &ReplyEdit) -> Result<Ve
         return Ok(bytes);
     }
     let layout = message
-        .resolved(&bytes)
+        .resolved_layout(&bytes)
         .ok_or_else(|| "the response does not fit the layout of its type".to_owned())?;
     for (name, value) in &edit.fields {
         let field = layout

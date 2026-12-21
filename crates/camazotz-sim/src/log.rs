@@ -117,6 +117,16 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// Bytes que a linha do log mostra em hexadecimal: codificados só ao serializar, para a entrada que o nível de detalhe
+/// descarta não pagar a codificação.
+struct Hex<'a>(&'a [u8]);
+
+impl Serialize for Hex<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex::encode(self.0))
+    }
+}
+
 #[derive(Serialize)]
 struct Entry<'a> {
     timestamp: String,
@@ -127,7 +137,7 @@ struct Entry<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     message_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hex: Option<String>,
+    hex: Option<Hex<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<FidelityLevel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,7 +333,7 @@ impl SessionLog {
             session,
             event: Event::Received,
             message_type,
-            hex: Some(hex::encode(bytes)),
+            hex: Some(Hex(bytes)),
             level: fidelity.map(|f| f.level),
             fallback_reason: fidelity.and_then(|f| f.fallback_reason),
             detail: fidelity.map(|_| "no recorded response for this request"),
@@ -352,7 +362,7 @@ impl SessionLog {
             session,
             event: if refused { Event::Refused } else { Event::Received },
             message_type,
-            hex: Some(hex::encode(bytes)),
+            hex: Some(Hex(bytes)),
             level: fidelity.map(|f| f.level),
             fallback_reason: fidelity.and_then(|f| f.fallback_reason),
             detail: detail.as_deref(),
@@ -377,7 +387,7 @@ impl SessionLog {
             instance: self.instance,
             event: Event::Refused,
             message_type,
-            hex: Some(hex::encode(bytes)),
+            hex: Some(Hex(bytes)),
             detail: Some(&detail),
             ..Entry::default()
         })
@@ -421,7 +431,7 @@ impl SessionLog {
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
-            hex: Some(hex::encode(&response.bytes)),
+            hex: Some(Hex(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: Some(&detail),
@@ -442,7 +452,7 @@ impl SessionLog {
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
-            hex: Some(hex::encode(&response.bytes)),
+            hex: Some(Hex(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: Some(&detail),
@@ -512,7 +522,7 @@ impl SessionLog {
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
-            hex: Some(hex::encode(&response.bytes)),
+            hex: Some(Hex(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: detail.as_deref(),
@@ -531,7 +541,7 @@ impl SessionLog {
             session,
             event: Event::Received,
             message_type: None,
-            hex: Some(hex::encode(request)),
+            hex: Some(Hex(request)),
             level: None,
             fallback_reason: None,
             detail: Some(RETRANSMISSION),
@@ -543,7 +553,7 @@ impl SessionLog {
             session,
             event: Event::Sent,
             message_type: Some(&response.type_id),
-            hex: Some(hex::encode(&response.bytes)),
+            hex: Some(Hex(&response.bytes)),
             level: Some(response.fidelity.level),
             fallback_reason: response.fidelity.fallback_reason,
             detail: Some(RETRANSMISSION),
