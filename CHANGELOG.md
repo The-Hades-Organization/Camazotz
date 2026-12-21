@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `docs/simulator-performance.md`: what a simulator and its hooks should avoid with thousands of instances (work per request that grows with the recording or the fleet, copies of shared data, linear walks, timers per instance, full rewrites of persisted state, logging every message, repeated request ids) and the cycle to check a change.
 - README banner (`assets/banner.svg`), with light and dark variants.
 - MIT license (`LICENSE`, `license` in every crate) and a disclaimer at the end of the README on authorised use and liability.
 - Hook `answer_unknown`: a request the specification cannot answer (unknown type, or no recorded exchange that fits) goes to the hook, which can reply with a `HookReply`. The generated `Handlers` trait forwards it. This is how a service the capture never saw, such as an event subscription, is added by hand.
