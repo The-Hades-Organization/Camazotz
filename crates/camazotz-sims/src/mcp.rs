@@ -14,6 +14,7 @@ use crate::error::SimsError;
 use crate::monitor;
 use crate::options;
 use crate::paths::Paths;
+use crate::ports;
 use crate::run::{self, RunConfig};
 
 /// A versão do protocolo MCP que o servidor fala.
@@ -203,12 +204,15 @@ impl Server {
                 let common = options::for_version(version);
                 if name == "sims_plan" {
                     let planned = run::plan(version, &config)?;
-                    let busy = run::conflicts(&planned, &run::list(&self.paths)?);
+                    let running = run::list(&self.paths)?;
+                    let busy = run::conflicts(&planned, &running);
+                    let ports = ports::availability(version, &config, &running)?;
                     let invocation = run::invocation(version, &config, &common, &[]).ok();
                     return Ok(json!({
                         "version": version.id(),
                         "plan": planned,
                         "conflicts": busy,
+                        "ports": ports,
                         "changes": configs::summary(&config, version, &common),
                         "invocation": invocation,
                     }));
@@ -488,7 +492,9 @@ fn tools() -> Vec<Value> {
         tool(
             "sims_plan",
             "Show what a run would do without starting it: addresses per channel (continuing on the next IP when the \
-             ports run out), conflicts with running fleets, the command line and what differs from the defaults.",
+             ports run out), conflicts with running fleets, `ports` (addresses other programs already hold, whether \
+             the plan enters the system's ephemeral port range, and a `suggestion`: a first address where the whole \
+             fleet is free), the command line and what differs from the defaults.",
             json!({ "version": version, "config": config, "saved": { "type": "string" } }),
             &[],
         ),

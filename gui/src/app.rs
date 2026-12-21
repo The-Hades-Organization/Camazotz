@@ -2,12 +2,14 @@
 //! trabalho por vez.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use camazotz_sims::configs::{self, Change};
 use camazotz_sims::control::{self, Inbox};
 use camazotz_sims::options::{self, OptionKind, OptionSpec};
-use camazotz_sims::run::{self, ChannelPlan, RunRecord};
+use camazotz_sims::run::{self, ChannelPlan, RunRecord, RunStatus};
 use camazotz_sims::{Catalog, Paths, RunConfig, SavedConfig, Version, build as builds};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -18,7 +20,6 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,16 +28,19 @@ use serde_json::{Value, json};
 
 use crate::assets::LOGO;
 use crate::background::Background;
+use crate::badge::{Status, badge};
 use crate::i18n::{self, Lang, tr, trf};
+use crate::intro;
 use crate::model::{self, BuildQueue, BuildState, RunForm, RunRow, RunsMonitor};
 use crate::settings::Settings;
 use crate::theme;
+use camazotz_sims::ports::{self, Availability};
 
-/// De quanto em quanto tempo a janela atende os pedidos do agente.
-const TICK: Duration = Duration::from_millis(100);
+/// De quanto em quanto tempo a janela atende os pedidos do agente e anda a cena da introdução.
+const TICK: Duration = Duration::from_millis(50);
 
 /// A cada quantos `TICK` a janela relê as execuções e a fila (1 s).
-const REFRESH_TICKS: u32 = 10;
+const REFRESH_TICKS: u32 = 20;
 
 /// Linhas da saída da execução escolhida.
 const OUTPUT_LINES: usize = 300;
@@ -50,6 +54,7 @@ enum Screen {
     Run,
     Saved,
     Running,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,14 +74,6 @@ struct Field<'a> {
     placeholder: &'a str,
     choices: &'a [String],
 }
-
-/// Os passos da introdução: título e texto de cada um.
-const INTRO: [(&str, &str); 4] = [
-    ("intro.1.title", "intro.1.body"),
-    ("intro.2.title", "intro.2.body"),
-    ("intro.3.title", "intro.3.body"),
-    ("intro.4.title", "intro.4.body"),
-];
 
 /// Uma execução pedida que espera o build da versão terminar.
 #[derive(Debug, Clone)]
@@ -105,6 +102,10 @@ pub struct Manager {
     queue: BuildQueue,
     queue_was_busy: bool,
     version: Option<String>,
+    /// O simulador escolhido na tela Executar, mesmo sem versão pronta.
+    package: Option<String>,
+    /// A verificação das portas do plano do formulário, feita fora da thread da janela.
+    ports_check: Arc<PortsCheck>,
     options: HashMap<String, Vec<OptionSpec>>,
     inputs: BTreeMap<String, Entity<InputState>>,
     flags: BTreeMap<String, bool>,
@@ -124,6 +125,8 @@ pub struct Manager {
     intro: Option<usize>,
     /// A caixa "não mostrar novamente" marcada.
     intro_never: bool,
+    /// O passo que a introdução mostrava no último quadro e desde quando: a cena anda a partir daí.
+    intro_shown: Option<(usize, Instant)>,
 }
 
 impl Manager {
@@ -166,6 +169,9 @@ impl Manager {
             waiting: Vec::new(),
             intro: None,
             intro_never: false,
+            intro_shown: None,
+            package: None,
+            ports_check: Arc::default(),
         };
         manager.intro = manager.settings.intro.then_some(0);
         manager.version = manager.runnable().first().map(|version| version.id());
@@ -178,6 +184,9 @@ impl Manager {
                 ticks = ticks.wrapping_add(1);
                 let alive = this.update_in(cx, |manager, window, cx| {
                     manager.answer_agent(window, cx);
+                    if manager.intro.is_some() || manager.ports_check.ready.swap(false, Ordering::Relaxed) {
+                        cx.notify();
+                    }
                     if ticks.is_multiple_of(REFRESH_TICKS) {
                         manager.refresh();
                         manager.start_waiting(window, cx);
@@ -318,6 +327,22 @@ impl Manager {
         self.flags.clear();
         self.separate_ports = false;
         self.loaded_from = None;
+    }
+
+    /// Escolhe o simulador e, nele, a versão mais nova que já tem executável.
+    fn choose_package(&mut self, name: &str) {
+        self.package = Some(name.to_owned());
+        let newest = self
+            .catalog
+            .packages
+            .iter()
+            .find(|entry| entry.name == name)
+            .and_then(|entry| entry.versions.iter().rev().find(|version| version.binary().is_some()))
+            .map(Version::id);
+        match newest {
+            Some(id) => self.choose_version(id),
+            None => self.version = None,
+        }
     }
 
     fn choose_version(&mut self, id: String) {
@@ -514,7 +539,12 @@ impl Manager {
                     "run" => Screen::Run,
                     "saved" => Screen::Saved,
                     "running" => Screen::Running,
-                    other => return Err(format!("unknown screen `{other}` (build, run, saved, running)")),
+                    "settings" => Screen::Settings,
+                    other => {
+                        return Err(format!(
+                            "unknown screen `{other}` (build, run, saved, running, settings)"
+                        ));
+                    }
                 };
             }
             "build" => {
@@ -585,6 +615,7 @@ impl Manager {
             Screen::Run => "run",
             Screen::Saved => "saved",
             Screen::Running => "running",
+            Screen::Settings => "settings",
         };
         let form = self
             .version
@@ -745,27 +776,29 @@ impl Manager {
         cx.notify();
     }
 
-    fn intro_overlay(&self, step: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn intro_overlay(&mut self, step: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let since = match self.intro_shown {
+            Some((shown, since)) if shown == step => since,
+            _ => {
+                let now = Instant::now();
+                self.intro_shown = Some((step, now));
+                now
+            }
+        };
+        let elapsed = since.elapsed().as_secs_f32();
         let theme = cx.theme().clone();
-        let total = INTRO.len();
+        let total = intro::STEPS;
         let last = step + 1 == total;
-        let (title_key, body_key) = INTRO[step];
+        let (title_key, body_key) = intro::TEXT[step];
         let dots = h_flex().gap_1p5().children((0..total).map(|index| {
             div()
-                .size(px(7.0))
+                .h(px(6.0))
+                .w(px(if index == step { 22.0 } else { 6.0 }))
                 .rounded_full()
                 .bg(if index == step { theme.primary } else { theme.border })
         }));
         let buttons = h_flex()
             .gap_2()
-            .child(
-                Button::new("intro-skip")
-                    .ghost()
-                    .icon(IconName::X)
-                    .label(tr("intro.skip"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_intro(false, cx))),
-            )
-            .child(div().flex_1())
             .child(
                 Button::new("intro-back")
                     .outline()
@@ -791,40 +824,53 @@ impl Manager {
                         }
                     })),
             );
-        let card = v_flex()
-            .id("intro-card")
-            .w(px(540.0))
-            .max_w_full()
-            .gap_4()
-            .p_6()
-            .rounded_xl()
-            .bg(theme.background)
-            .border_1()
-            .border_color(theme.border)
-            .shadow_lg()
+        let text = v_flex()
+            .gap_5()
             .child(
                 h_flex()
                     .gap_2()
-                    .child(svg().path(LOGO).size(px(28.0)).text_color(theme.primary))
+                    .child(svg().path(LOGO).size(px(30.0)).text_color(theme.primary))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Camazotz"))
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(trf(
-                        "intro.step",
-                        &[("step", &(step + 1).to_string()), ("total", &total.to_string())],
-                    ))),
+                    .child(
+                        Button::new("intro-skip")
+                            .ghost()
+                            .small()
+                            .icon(IconName::X)
+                            .label(tr("intro.skip"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_intro(false, cx))),
+                    ),
             )
             .child(
                 v_flex()
-                    .gap_2()
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(tr(title_key)))
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.primary)
+                            .child(trf(
+                                "intro.step",
+                                &[("step", &(step + 1).to_string()), ("total", &total.to_string())],
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_3xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(rems(2.4))
+                            .child(tr(title_key)),
+                    )
                     .child(
                         div()
                             .text_base()
-                            .line_height(rems(1.55))
+                            .line_height(rems(1.6))
                             .text_color(theme.muted_foreground)
                             .child(tr(body_key)),
                     ),
             )
             .child(dots)
+            .child(buttons)
             .child(
                 Checkbox::new("intro-never")
                     .checked(self.intro_never)
@@ -834,12 +880,47 @@ impl Manager {
                         cx.notify();
                     })),
             )
-            .child(buttons)
+            .relative()
             .with_animation(
-                SharedString::from(format!("intro-{step}")),
+                SharedString::from(format!("intro-text-{step}")),
                 Animation::new(TRANSITION).with_easing(ease_out_quint()),
-                |card, delta| card.opacity(delta).top(px(8.0 * (1.0 - delta))),
+                |text, delta| text.opacity(delta).left(px(-12.0 * (1.0 - delta))),
             );
+        let stage = div()
+            .size_full()
+            .relative()
+            .child(intro::stage(step, elapsed, &theme))
+            .with_animation(
+                SharedString::from(format!("intro-stage-{step}")),
+                Animation::new(TRANSITION).with_easing(ease_out_quint()),
+                |stage, delta| stage.opacity(delta).top(px(12.0 * (1.0 - delta))),
+            );
+        let size = window.viewport_size();
+        let wide = f32::from(size.width) >= 1000.0;
+        let layout = if wide {
+            h_flex()
+                .size_full()
+                .gap_10()
+                .px_12()
+                .py_10()
+                .child(div().w(px(400.0)).flex_none().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(f32::from(size.height).min(640.0) - 80.0))
+                        .child(stage),
+                )
+                .into_any_element()
+        } else {
+            v_flex()
+                .size_full()
+                .gap_6()
+                .p_6()
+                .child(div().w_full().h(px(320.0)).flex_none().child(stage))
+                .child(text)
+                .into_any_element()
+        };
         div()
             .id("intro-overlay")
             .absolute()
@@ -847,11 +928,195 @@ impl Manager {
             .flex()
             .items_center()
             .justify_center()
-            .p_6()
-            .bg(hsla(0.0, 0.0, 0.0, 0.45))
+            .bg(theme.background.opacity(0.94))
             .occlude()
-            .child(card)
+            .child(layout)
             .into_any_element()
+    }
+
+    // ---- ajustes ------------------------------------------------------------------------------------------------
+
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = !theme::is_dark(cx);
+        theme::set(dark, cx);
+        self.settings.dark = Some(dark);
+        self.settings.save(&self.paths);
+        window.refresh();
+        cx.notify();
+    }
+
+    fn set_language(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<Self>) {
+        i18n::set(lang);
+        self.settings.lang = Some(lang);
+        self.settings.save(&self.paths);
+        self.relabel_inputs(window, cx);
+        window.refresh();
+        cx.notify();
+    }
+
+    fn set_motion(&mut self, motion: bool, cx: &mut Context<Self>) {
+        self.settings.motion = motion;
+        self.settings.save(&self.paths);
+        self.background
+            .update(cx, |background, _| background.set_motion(motion));
+        cx.notify();
+    }
+
+    fn settings_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let lang = i18n::current();
+        let dark = theme::is_dark(cx);
+        let choice = |id: &'static str, label: &'static str, icon: IconName, selected: bool| {
+            Button::new(id)
+                .small()
+                .outline()
+                .icon(icon)
+                .label(label)
+                .selected(selected)
+        };
+        let row = |title: &str, note: &str, control: AnyElement| {
+            h_flex()
+                .gap_6()
+                .py_3()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title.to_owned()))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(note.to_owned()),
+                        ),
+                )
+                .child(div().flex_none().child(control))
+        };
+        let language = h_flex()
+            .gap_1()
+            .child(
+                choice("lang-en", "English", IconName::Languages, lang == Lang::En)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.set_language(Lang::En, window, cx))),
+            )
+            .child(
+                choice("lang-pt", "Português", IconName::Languages, lang == Lang::Pt)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.set_language(Lang::Pt, window, cx))),
+            )
+            .into_any_element();
+        let appearance = h_flex()
+            .gap_1()
+            .child(
+                choice("theme-light", tr("toggle.light"), IconName::Sun, !dark).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        if dark {
+                            this.toggle_theme(window, cx);
+                        }
+                    },
+                )),
+            )
+            .child(
+                choice("theme-dark", tr("toggle.dark"), IconName::Moon, dark).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        if !dark {
+                            this.toggle_theme(window, cx);
+                        }
+                    },
+                )),
+            )
+            .into_any_element();
+        let motion = Switch::new("setting-motion")
+            .checked(self.settings.motion)
+            .label(tr(if self.settings.motion {
+                "switch.on"
+            } else {
+                "switch.off"
+            }))
+            .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_motion(*checked, cx)))
+            .into_any_element();
+        let intro = h_flex()
+            .gap_3()
+            .child(
+                Switch::new("setting-intro")
+                    .checked(self.settings.intro)
+                    .label(tr(if self.settings.intro { "switch.on" } else { "switch.off" }))
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.settings.intro = *checked;
+                        this.settings.save(&this.paths);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("show-intro")
+                    .small()
+                    .outline()
+                    .icon(IconName::CircleQuestionMark)
+                    .label(tr("settings.intro.show"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.intro = Some(0);
+                        this.intro_never = !this.settings.intro;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
+        let socket = control::socket(&self.paths).display().to_string();
+        let command = format!(
+            "claude mcp add camazotz-sims -e CAMAZOTZ_SIMS_ROOT={} -- camazotz sims mcp",
+            self.paths.root.display()
+        );
+        let connected = self.control.is_some();
+        let agent = v_flex()
+            .gap_2()
+            .items_end()
+            .child(badge(
+                if connected {
+                    Status::Connected
+                } else {
+                    Status::Disconnected
+                },
+                "agent",
+            ))
+            .child(
+                Button::new("copy-mcp")
+                    .small()
+                    .outline()
+                    .icon(IconName::ClipboardCopy)
+                    .label(tr("settings.agent.copy"))
+                    .tooltip(command.clone())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                        this.notice = Some(Notice {
+                            error: false,
+                            text: tr("settings.agent.copied").to_owned(),
+                        });
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
+        let body = v_flex()
+            .gap_4()
+            .max_w(px(820.0))
+            .child(title(tr("settings.title"), tr("settings.subtitle"), &theme))
+            .child(
+                v_flex()
+                    .px_4()
+                    .rounded_lg()
+                    .bg(theme.group_box)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(row(tr("settings.language"), tr("settings.language.note"), language))
+                    .child(row(tr("settings.theme"), tr("settings.theme.note"), appearance))
+                    .child(row(tr("settings.motion"), tr("settings.motion.note"), motion))
+                    .child(row(tr("settings.intro"), tr("settings.intro.note"), intro))
+                    .child(row(
+                        tr("settings.agent"),
+                        &trf("settings.agent.note", &[("socket", &socket)]),
+                        agent,
+                    )),
+            );
+        scroll("settings-screen", body)
     }
 
     // ---- telas -------------------------------------------------------------------------------------------------
@@ -886,73 +1151,14 @@ impl Manager {
         let saved = (!self.configs.is_empty()).then(|| self.configs.len().to_string());
         let running = (!live.is_empty()).then(|| live.len().to_string());
         let dark = theme::is_dark(cx);
-        let motion = self.settings.motion;
-        let switches = h_flex()
-            .gap_1()
-            .child(
-                Button::new("toggle-theme")
-                    .ghost()
-                    .small()
-                    .icon(if dark { IconName::Sun } else { IconName::Moon })
-                    .label(tr(if dark { "toggle.light" } else { "toggle.dark" }))
-                    .tooltip(tr("toggle.theme.tip"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        let dark = !theme::is_dark(cx);
-                        theme::set(dark, cx);
-                        this.settings.dark = Some(dark);
-                        this.settings.save(&this.paths);
-                        window.refresh();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("toggle-motion")
-                    .ghost()
-                    .small()
-                    .icon(if motion { IconName::Pause } else { IconName::Play })
-                    .label(tr(if motion { "toggle.still" } else { "toggle.animate" }))
-                    .tooltip(tr("toggle.motion.tip"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.settings.motion = !this.settings.motion;
-                        this.settings.save(&this.paths);
-                        let motion = this.settings.motion;
-                        this.background
-                            .update(cx, |background, _| background.set_motion(motion));
-                        cx.notify();
-                    })),
-            );
-        let language = Button::new("toggle-language")
+        let theme_toggle = Button::new("toggle-theme")
             .ghost()
-            .small()
-            .icon(IconName::Languages)
-            .label(tr("toggle.lang"))
-            .tooltip(tr("toggle.lang.tip"))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                let lang = if i18n::current() == Lang::Pt {
-                    Lang::En
-                } else {
-                    Lang::Pt
-                };
-                i18n::set(lang);
-                this.settings.lang = Some(lang);
-                this.settings.save(&this.paths);
-                this.relabel_inputs(window, cx);
-                window.refresh();
-                cx.notify();
-            }));
-        let agent = if self.control.is_some() {
-            (IconName::Bot, tr("agent.connected"))
-        } else {
-            (IconName::BotOff, tr("agent.off"))
-        };
+            .xsmall()
+            .icon(if dark { IconName::Sun } else { IconName::Moon })
+            .label(tr(if dark { "toggle.light" } else { "toggle.dark" }))
+            .tooltip(tr("toggle.theme.tip"))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_theme(window, cx)));
         let theme = cx.theme();
-        let agent = h_flex()
-            .id("agent-link")
-            .gap_1()
-            .text_color(theme.muted_foreground)
-            .child(Icon::new(agent.0).xsmall())
-            .child(agent.1.to_owned())
-            .tooltip(|window, cx| Tooltip::new(tr("agent.tip").to_owned()).build(window, cx));
         let footer = v_flex()
             .gap_1()
             .p_3()
@@ -960,9 +1166,14 @@ impl Manager {
             .bg(theme.group_box)
             .text_xs()
             .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(tr("machine.title").to_owned()),
+                h_flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(theme.muted_foreground)
+                            .child(tr("machine.title")),
+                    )
+                    .child(theme_toggle),
             )
             .child(trf(
                 "machine.instances",
@@ -972,23 +1183,7 @@ impl Manager {
                 ],
             ))
             .child(trf("machine.cpu", &[("cpu", &format!("{cpu:.1}"))]))
-            .child(trf("machine.ram", &[("ram", &model::bytes(rss))]))
-            .child(div().pt_1().child(agent))
-            .child(
-                v_flex().pt_1().items_start().child(switches).child(language).child(
-                    Button::new("open-intro")
-                        .ghost()
-                        .small()
-                        .icon(IconName::CircleQuestionMark)
-                        .label(tr("intro.open"))
-                        .tooltip(tr("intro.open.tip"))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.intro = Some(0);
-                            this.intro_never = !this.settings.intro;
-                            cx.notify();
-                        })),
-                ),
-            );
+            .child(trf("machine.ram", &[("ram", &model::bytes(rss))]));
         let root = self.paths.root.display().to_string();
         let header = v_flex()
             .gap_0p5()
@@ -1020,21 +1215,31 @@ impl Manager {
                     .truncate()
                     .child(root),
             );
-        Sidebar::new("navigation").header(header).footer(footer).child(
-            SidebarGroup::new(tr("nav.group")).child(
-                SidebarMenu::new()
-                    .child(item(tr("nav.build"), IconName::Hammer, Screen::Build, marked, cx))
-                    .child(item(tr("nav.run"), IconName::Rocket, Screen::Run, None, cx))
-                    .child(item(tr("nav.saved"), IconName::Bookmark, Screen::Saved, saved, cx))
-                    .child(item(
-                        tr("nav.running"),
-                        IconName::Activity,
-                        Screen::Running,
-                        running,
-                        cx,
-                    )),
-            ),
-        )
+        Sidebar::new("navigation")
+            .header(header)
+            .footer(footer)
+            .child(
+                SidebarGroup::new(tr("nav.group")).child(
+                    SidebarMenu::new()
+                        .child(item(tr("nav.build"), IconName::Hammer, Screen::Build, marked, cx))
+                        .child(item(tr("nav.run"), IconName::Rocket, Screen::Run, None, cx))
+                        .child(item(tr("nav.saved"), IconName::Bookmark, Screen::Saved, saved, cx))
+                        .child(item(
+                            tr("nav.running"),
+                            IconName::Activity,
+                            Screen::Running,
+                            running,
+                            cx,
+                        )),
+                ),
+            )
+            .child(SidebarGroup::new("Camazotz").child(SidebarMenu::new().child(item(
+                tr("nav.settings"),
+                IconName::Settings2,
+                Screen::Settings,
+                None,
+                cx,
+            ))))
     }
 
     fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1089,8 +1294,10 @@ impl Manager {
         );
         for package in &self.catalog.packages {
             let mut chips = h_flex().flex_wrap().gap_1();
+            let newest = package.versions.last().map(Version::id);
             for version in &package.versions {
                 let id = version.id();
+                let latest = newest.as_ref() == Some(&id);
                 let job = jobs.iter().find(|job| job.version == id).map(|job| job.state.clone());
                 let mark = match (&job, version.built().is_some(), version.prebuilt.is_some()) {
                     (Some(BuildState::Building), ..) => " …",
@@ -1129,9 +1336,11 @@ impl Manager {
                         cx.notify();
                     }));
                 chips = chips.child(
-                    div()
+                    h_flex()
+                        .gap_1()
                         .id(SharedString::from(format!("chip-{id}")))
                         .child(chip)
+                        .when(latest, |chip| chip.child(latest_mark(&id, &theme)))
                         .context_menu(move |menu, _, _| {
                             let act = |action: fn(&mut Manager, &str, &mut Window, &mut Context<Manager>)| {
                                 let manager = manager.clone();
@@ -1298,12 +1507,15 @@ impl Manager {
                     ),
             );
             for job in &jobs {
-                let tag = match &job.state {
-                    BuildState::Queued => Tag::secondary().child(tr("build.state.queued").to_owned()),
-                    BuildState::Building => Tag::info().child(tr("build.state.building").to_owned()),
-                    BuildState::Done => Tag::success().child(tr("build.state.done").to_owned()),
-                    BuildState::Failed(_) => Tag::danger().child(tr("build.state.failed").to_owned()),
-                };
+                let tag = badge(
+                    match &job.state {
+                        BuildState::Queued => Status::Queued,
+                        BuildState::Building => Status::Building,
+                        BuildState::Done => Status::Done,
+                        BuildState::Failed(_) => Status::Failed,
+                    },
+                    &job.version,
+                );
                 let detail = match &job.state {
                     BuildState::Failed(reason) => reason.clone(),
                     _ => job.lines.last().cloned().unwrap_or_default(),
@@ -1484,29 +1696,99 @@ impl Manager {
 
     fn run_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let versions: Vec<(String, String, bool)> = self
-            .catalog
-            .packages
-            .iter()
-            .flat_map(|package| package.versions.iter().rev())
-            .map(|version| (version.id(), version.package.clone(), version.binary().is_some()))
-            .collect();
-        let mut picker = h_flex().flex_wrap().gap_1();
-        for (id, _, runnable) in &versions {
-            let key = id.clone();
-            picker = picker.child(
-                Button::new(SharedString::from(format!("pick-{id}")))
+        // Primeiro o simulador, depois só as versões dele, da mais nova para a mais antiga.
+        let package = self
+            .current_version()
+            .map(|version| version.package.clone())
+            .or_else(|| self.package.clone());
+        let mut packages = h_flex().flex_wrap().gap_1();
+        for entry in &self.catalog.packages {
+            let name = entry.name.clone();
+            let ready = entry
+                .versions
+                .iter()
+                .filter(|version| version.binary().is_some())
+                .count();
+            packages = packages.child(
+                Button::new(SharedString::from(format!("package-{name}")))
                     .small()
-                    .icon(IconName::Package)
-                    .label(id.clone())
-                    .selected(self.version.as_ref() == Some(id))
-                    .disabled(!runnable)
+                    .outline()
+                    .icon(IconName::Boxes)
+                    .label(name.clone())
+                    .selected(package.as_deref() == Some(name.as_str()))
+                    .tooltip(trf(
+                        "run.package.tip",
+                        &[
+                            ("ready", &ready.to_string()),
+                            ("total", &entry.versions.len().to_string()),
+                        ],
+                    ))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.choose_version(key.clone());
+                        this.choose_package(&name);
                         cx.notify();
                     })),
             );
         }
+        let mut versions = h_flex().flex_wrap().gap_1();
+        let chosen = self
+            .catalog
+            .packages
+            .iter()
+            .find(|entry| package.as_deref() == Some(entry.name.as_str()));
+        if let Some(entry) = chosen {
+            for (index, version) in entry.versions.iter().rev().enumerate() {
+                let id = version.id();
+                let key = id.clone();
+                let runnable = version.binary().is_some();
+                let tip = match (index == 0, runnable) {
+                    (true, true) => tr("version.latest.tip"),
+                    (true, false) => tr("version.latest.unbuilt"),
+                    (false, true) => tr("version.ready"),
+                    (false, false) => tr("version.unbuilt"),
+                };
+                versions = versions.child(
+                    Button::new(SharedString::from(format!("pick-{id}")))
+                        .small()
+                        .icon(if index == 0 { IconName::Sparkles } else { IconName::Tag })
+                        .label(version.name.clone())
+                        .selected(self.version.as_ref() == Some(&id))
+                        .disabled(!runnable)
+                        .tooltip(tip)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.choose_version(key.clone());
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        let label = |text: &str| {
+            div()
+                .w(px(84.0))
+                .flex_none()
+                .pt_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(text.to_owned())
+        };
+        let picker = v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(label(tr("run.simulator")))
+                    .child(packages),
+            )
+            .when(chosen.is_some(), |picker| {
+                picker.child(
+                    h_flex()
+                        .items_start()
+                        .gap_3()
+                        .child(label(tr("run.version")))
+                        .child(versions),
+                )
+            });
         let mode = h_flex()
             .gap_1()
             .child(
@@ -1772,6 +2054,41 @@ impl Manager {
             .into_any_element()
     }
 
+    /// As portas do plano diante da máquina; `None` enquanto a verificação roda no fundo.
+    fn ports_of(&self, version: &Version, config: &RunConfig) -> Option<Availability> {
+        let running: Vec<RunStatus> = self.runs.iter().map(|row| row.status.clone()).collect();
+        let alive: Vec<&str> = running
+            .iter()
+            .filter(|status| status.alive)
+            .map(|status| status.record.id.as_str())
+            .collect();
+        let key = format!(
+            "{}|{}|{}",
+            version.id(),
+            serde_json::to_string(config).unwrap_or_default(),
+            alive.join(",")
+        );
+        let check = self.ports_check.clone();
+        let mut state = check.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.0 == key {
+            return state.1.clone();
+        }
+        *state = (key.clone(), None);
+        drop(state);
+        let (version, config) = (version.clone(), config.clone());
+        std::thread::spawn(move || {
+            let Ok(found) = ports::availability(&version, &config, &running) else {
+                return;
+            };
+            let mut state = check.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.0 == key {
+                state.1 = Some(found);
+                check.ready.store(true, Ordering::Relaxed);
+            }
+        });
+        None
+    }
+
     /// O plano de endereços, os conflitos e o que muda do padrão, do jeito que o formulário está.
     fn preview(&self, version: &Version, options: &[OptionSpec], cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
@@ -1794,6 +2111,7 @@ impl Manager {
                 for conflict in conflicts {
                     addresses = addresses.child(div().text_sm().text_color(theme.danger).child(conflict));
                 }
+                addresses = addresses.child(self.ports_notice(version, &config, cx));
                 column = column.child(panel(tr("preview.addresses"), addresses, &theme));
             }
             Err(err) => {
@@ -1809,6 +2127,85 @@ impl Manager {
         }
         let changes = configs::summary(&config, version, options);
         column = column.child(panel(tr("preview.changes"), changes_table(&changes, &theme), &theme));
+        column.into_any_element()
+    }
+
+    /// O que a verificação de portas achou e, havendo problema, o botão que aplica a faixa livre.
+    fn ports_notice(&self, version: &Version, config: &RunConfig, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let Some(found) = self.ports_of(version, config) else {
+            return h_flex()
+                .gap_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(IconName::LoaderCircle).xsmall())
+                .child(tr("ports.checking"))
+                .into_any_element();
+        };
+        let line = |icon: IconName, color: Hsla, text: String| {
+            h_flex()
+                .gap_1p5()
+                .items_start()
+                .text_sm()
+                .text_color(color)
+                .child(div().pt_0p5().child(Icon::new(icon).xsmall()))
+                .child(div().flex_1().min_w_0().child(text))
+        };
+        let mut column = v_flex().gap_2();
+        if found.in_use_count > 0 {
+            let first = found.in_use.first().map(ToString::to_string).unwrap_or_default();
+            column = column.child(line(
+                IconName::CircleX,
+                theme.danger,
+                trf(
+                    "ports.in_use",
+                    &[("count", &model::count(found.in_use_count.into())), ("first", &first)],
+                ),
+            ));
+        }
+        if let Some((low, high)) = found.ephemeral {
+            column = column.child(line(
+                IconName::TriangleAlert,
+                theme.warning,
+                trf(
+                    "ports.ephemeral",
+                    &[("low", &low.to_string()), ("high", &high.to_string())],
+                ),
+            ));
+        }
+        match found.suggestion {
+            Some(listen) => {
+                let address = listen.to_string();
+                column = column.child(
+                    h_flex().child(
+                        Button::new("ports-fix")
+                            .small()
+                            .primary()
+                            .icon(IconName::Wand)
+                            .label(trf("ports.use", &[("listen", &address)]))
+                            .tooltip(tr("ports.use.tip"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.set_text("listen", &address, window, cx);
+                                this.notice = Some(Notice {
+                                    error: false,
+                                    text: trf("ports.applied", &[("listen", &address)]),
+                                });
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            None if found.in_use_count > 0 => {
+                column = column.child(line(
+                    IconName::Info,
+                    theme.muted_foreground,
+                    tr("ports.no_fix").to_owned(),
+                ));
+            }
+            None => {
+                column = column.child(line(IconName::CircleCheck, theme.success, tr("ports.free").to_owned()));
+            }
+        }
         column.into_any_element()
     }
 
@@ -2030,16 +2427,24 @@ impl Manager {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(div().flex_1().min_w(px(90.0)).child(tr("running.col.run")))
-                .child(div().w(px(170.0)).child(tr("saved.col.simulator")))
-                .child(div().w(px(70.0)).text_right().child(tr("running.col.instances")))
+                .child(div().flex_none().w(px(170.0)).child(tr("saved.col.simulator")))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(70.0))
+                        .text_right()
+                        .child(tr("running.col.instances")),
+                )
                 .when(wide, |row| {
-                    row.child(div().w(px(190.0)).child(tr("running.col.addresses")))
+                    row.child(div().flex_none().w(px(190.0)).child(tr("running.col.addresses")))
                 })
-                .child(div().w(px(60.0)).text_right().child("CPU"))
-                .child(div().w(px(80.0)).text_right().child("RAM"))
-                .when(wide, |row| row.child(div().w(px(80.0)).child(tr("running.col.up"))))
-                .child(div().w(px(76.0)).child(tr("running.col.state")))
-                .child(div().w(px(64.0))),
+                .child(div().flex_none().w(px(60.0)).text_right().child("CPU"))
+                .child(div().flex_none().w(px(80.0)).text_right().child("RAM"))
+                .when(wide, |row| {
+                    row.child(div().flex_none().w(px(80.0)).child(tr("running.col.up")))
+                })
+                .child(div().flex_none().w(px(76.0)).child(tr("running.col.state")))
+                .child(div().flex_none().w(px(84.0))),
         );
         for row in &self.runs {
             let record = &row.status.record;
@@ -2059,11 +2464,14 @@ impl Manager {
                     }
                 })
                 .unwrap_or_default();
-            let state = if row.status.alive {
-                Tag::success().child(tr("running.alive"))
-            } else {
-                Tag::secondary().child(tr("running.exited"))
-            };
+            let state = badge(
+                if row.status.alive {
+                    Status::Running
+                } else {
+                    Status::Exited
+                },
+                &id,
+            );
             let state = appear(format!("state-{id}-{}", row.status.alive), state);
             table = table.child(
                 h_flex()
@@ -2092,6 +2500,7 @@ impl Manager {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .w(px(170.0))
                             .truncate()
                             .font_family(theme.mono_font_family.clone())
@@ -2099,6 +2508,7 @@ impl Manager {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .w(px(70.0))
                             .text_right()
                             .child(model::count(record.config.instances.into())),
@@ -2106,6 +2516,7 @@ impl Manager {
                     .when(wide, |row| {
                         row.child(
                             div()
+                                .flex_none()
                                 .w(px(190.0))
                                 .truncate()
                                 .font_family(theme.mono_font_family.clone())
@@ -2113,14 +2524,14 @@ impl Manager {
                         )
                     })
                     .child(
-                        div().w(px(60.0)).text_right().child(
+                        div().flex_none().w(px(60.0)).text_right().child(
                             row.cpu_percent
                                 .map(|cpu| format!("{cpu:.1}%"))
                                 .unwrap_or_else(|| "—".to_owned()),
                         ),
                     )
                     .child(
-                        div().w(px(80.0)).text_right().child(
+                        div().flex_none().w(px(80.0)).text_right().child(
                             row.usage
                                 .map(|usage| model::bytes(usage.rss_bytes))
                                 .unwrap_or_else(|| "—".to_owned()),
@@ -2129,14 +2540,15 @@ impl Manager {
                     .when(wide, |row| {
                         row.child(
                             div()
+                                .flex_none()
                                 .w(px(80.0))
                                 .font_family(theme.mono_font_family.clone())
                                 .child(model::uptime(record.started)),
                         )
                     })
-                    .child(div().w(px(76.0)).child(state))
+                    .child(div().flex_none().w(px(76.0)).child(state))
                     .child(
-                        div().w(px(84.0)).child(
+                        div().flex_none().w(px(84.0)).child(
                             Button::new(SharedString::from(format!("stop-{stop_id}")))
                                 .ghost()
                                 .xsmall()
@@ -2226,11 +2638,28 @@ impl Manager {
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("running.output")))
                         .child(
                             div()
+                                .min_w_0()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
                                 .truncate()
                                 .child(row.status.record.output.display().to_string()),
-                        ),
+                        )
+                        .child({
+                            let path = row.status.record.output.display().to_string();
+                            Button::new("copy-output-path")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::ClipboardCopy)
+                                .tooltip(tr("running.copy_path"))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                                    this.notice = Some(Notice {
+                                        error: false,
+                                        text: tr("running.path_copied").to_owned(),
+                                    });
+                                    cx.notify();
+                                }))
+                        }),
                 )
                 .child(plan_lines(&row.status.record.plan, &theme))
                 .child(log_box("run-output", &self.output, 300.0, &theme))
@@ -2255,10 +2684,11 @@ impl Render for Manager {
             Screen::Run => self.run_screen(window, cx),
             Screen::Saved => self.saved_screen(window, cx),
             Screen::Running => self.running_screen(window, cx),
+            Screen::Settings => self.settings_screen(cx),
         };
         let notice = self.notice(cx);
         let key = SharedString::from(format!("screen-{:?}-{:?}", self.screen, self.mode));
-        let intro = self.intro.map(|step| self.intro_overlay(step, cx));
+        let intro = self.intro.map(|step| self.intro_overlay(step, window, cx));
         let theme = cx.theme();
         h_flex()
             .size_full()
@@ -2420,6 +2850,25 @@ fn group_panel(
 
 fn grid(columns: u16) -> Div {
     div().grid().grid_cols(columns).gap_x_5().gap_y_4()
+}
+
+/// A última verificação de portas: para qual plano ela vale e o resultado, quando já saiu.
+#[derive(Default)]
+struct PortsCheck {
+    state: Mutex<(String, Option<Availability>)>,
+    /// Um resultado novo chegou e a janela ainda não redesenhou.
+    ready: AtomicBool,
+}
+
+/// A marca discreta da versão mais nova de um pacote: um ícone com a explicação no tooltip.
+fn latest_mark(id: &str, theme: &gpui_kit::component::theme::Theme) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("latest-{id}")))
+        .flex()
+        .text_color(theme.primary)
+        .child(Icon::new(IconName::Sparkles).xsmall())
+        .tooltip(|window, cx| Tooltip::new(tr("version.latest.tip")).build(window, cx))
+        .into_any_element()
 }
 
 fn panel(label: &str, body: impl IntoElement, theme: &gpui_kit::component::theme::Theme) -> AnyElement {

@@ -14,6 +14,7 @@ use crate::catalog::Version;
 use crate::error::SimsError;
 use crate::options::{OptionKind, OptionSpec};
 use crate::paths::Paths;
+use crate::ports;
 
 /// Quanto esperar o simulador sair depois do pedido de parada, antes de encerrá-lo à força.
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -326,6 +327,12 @@ pub fn start(
     let busy = conflicts(&planned, &list(paths)?);
     if !busy.is_empty() {
         return Err(SimsError::Invalid(busy.join("; ")));
+    }
+    if ports::taken(&planned).1 > 0 {
+        let check = ports::availability(version, config, &list(paths)?)?;
+        if !check.clear() {
+            return Err(SimsError::Invalid(check.explain()));
+        }
     }
     fs::create_dir_all(&paths.runs).map_err(|err| SimsError::io(&paths.runs, err))?;
     let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();

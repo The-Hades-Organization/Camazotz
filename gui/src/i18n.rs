@@ -145,28 +145,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Switch between the light and the dark theme",
         "Alterna entre o tema claro e o escuro",
     ),
-    ("toggle.still", "Still", "Parar fundo"),
-    ("toggle.animate", "Animate", "Animar fundo"),
-    (
-        "toggle.motion.tip",
-        "Stop or resume the moving background. It already pauses when the window is not in focus.",
-        "Para ou retoma o fundo animado. Ele já pausa quando a janela não está em foco.",
-    ),
-    ("toggle.lang", "Português", "English"),
-    (
-        "toggle.lang.tip",
-        "Mudar o idioma para português",
-        "Switch the language to English",
-    ),
     ("notice.dismiss", "Dismiss", "Fechar"),
     ("agent.connected", "Agent link on", "Agente conectado"),
-    (
-        "agent.tip",
-        "A Claude agent in a terminal can drive this window through the MCP server (camazotz sims mcp): builds, runs \
-         and the Run form show here as it works.",
-        "Um agente Claude no terminal pode conduzir esta janela pelo servidor MCP (camazotz sims mcp): builds, \
-         execuções e o formulário de execução aparecem aqui enquanto ele trabalha.",
-    ),
     (
         "agent.off",
         "Agent link off: another window has it",
@@ -446,6 +426,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Escolha uma execução para ver a saída.",
     ),
     ("running.output", "Output", "Saída"),
+    ("running.copy_path", "Copy the folder path", "Copiar o caminho da pasta"),
+    ("running.path_copied", "Folder path copied", "Caminho da pasta copiado"),
     ("running.remove_exited", "Remove exited", "Remover encerradas"),
     ("running.stop_all", "Stop all", "Parar todas"),
     ("running.stop", "Stop", "Parar"),
@@ -493,12 +475,6 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("saved.col.simulator", "Simulator", "Simulador"),
     ("saved.col.changes", "Changes", "Mudanças"),
     // Introdução.
-    ("intro.open", "Introduction", "Introdução"),
-    (
-        "intro.open.tip",
-        "Show the introduction again",
-        "Mostra a introdução de novo",
-    ),
     ("intro.step", "Step {step} of {total}", "Passo {step} de {total}"),
     ("intro.skip", "Skip", "Pular"),
     ("intro.back", "Back", "Voltar"),
@@ -544,6 +520,127 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Salve uma configuração com um nome para rodar de novo depois em Configurações salvas. Em execução lista cada \
          frota com CPU e memória, a saída e o botão Parar. Um agente Claude no terminal pode fazer tudo isso pelo \
          servidor MCP (camazotz sims mcp), e você acompanha aqui.",
+    ),
+    ("nav.settings", "Settings", "Ajustes"),
+    ("settings.title", "Settings", "Ajustes"),
+    (
+        "settings.subtitle",
+        "How this window looks and behaves. Kept for the next time it opens.",
+        "Como esta janela aparece e se comporta. Fica guardado para a próxima vez que ela abrir.",
+    ),
+    ("settings.language", "Language", "Idioma"),
+    (
+        "settings.language.note",
+        "The language of every screen.",
+        "O idioma de todas as telas.",
+    ),
+    ("settings.theme", "Theme", "Tema"),
+    (
+        "settings.theme.note",
+        "Light or dark. The quick switch in the sidebar does the same.",
+        "Claro ou escuro. A troca rápida na barra lateral faz o mesmo.",
+    ),
+    ("settings.motion", "Moving background", "Fundo animado"),
+    (
+        "settings.motion.note",
+        "The sonar arcs behind the screens. It already pauses when the window is not in focus; off, it uses no CPU at all.",
+        "Os arcos de sonar atrás das telas. Ele já pausa quando a janela não está em foco; desligado, não usa CPU nenhuma.",
+    ),
+    ("settings.intro", "Introduction at startup", "Introdução ao abrir"),
+    (
+        "settings.intro.note",
+        "Shows the four-step tour each time the window opens.",
+        "Mostra o passo a passo de quatro etapas toda vez que a janela abre.",
+    ),
+    ("settings.intro.show", "Show now", "Mostrar agora"),
+    ("settings.agent", "Agent link", "Ligação com o agente"),
+    (
+        "settings.agent.note",
+        "A Claude agent in a terminal drives this window through the MCP server: builds, runs and the Run form show here as it works. Socket: {socket}",
+        "Um agente Claude no terminal conduz esta janela pelo servidor MCP: builds, execuções e o formulário de Executar aparecem aqui enquanto ele trabalha. Socket: {socket}",
+    ),
+    (
+        "settings.agent.copy",
+        "Copy setup command",
+        "Copiar comando de configuração",
+    ),
+    (
+        "settings.agent.copied",
+        "Command copied: paste it in a terminal to register the MCP server with Claude Code",
+        "Comando copiado: cole num terminal para registrar o servidor MCP no Claude Code",
+    ),
+    (
+        "version.latest.unbuilt",
+        "The newest version of this package; build it on Build to run it",
+        "A versão mais nova deste pacote; compile em Compilar para executá-la",
+    ),
+    (
+        "version.ready",
+        "Built and ready to run",
+        "Compilada e pronta para executar",
+    ),
+    (
+        "version.unbuilt",
+        "Not built yet: build it on Build to run it",
+        "Ainda não compilada: compile em Compilar para executá-la",
+    ),
+    ("run.simulator", "Simulator", "Simulador"),
+    (
+        "ports.checking",
+        "Checking the ports on this machine…",
+        "Verificando as portas desta máquina…",
+    ),
+    (
+        "ports.free",
+        "Every address is free on this machine",
+        "Todos os endereços estão livres nesta máquina",
+    ),
+    (
+        "ports.in_use",
+        "{count} address(es) already taken by other programs on this machine, starting at {first}. The fleet would fail with \"address already in use\".",
+        "{count} endereço(s) já ocupado(s) por outros programas nesta máquina, a partir de {first}. A frota falharia com \"address already in use\".",
+    ),
+    (
+        "ports.ephemeral",
+        "The range enters the system's ephemeral ports ({low}–{high}): outgoing connections can take any of them at any moment. Prefer a range below {low}.",
+        "A faixa entra nas portas efêmeras do sistema ({low}–{high}): conexões de saída podem tomar qualquer uma delas a qualquer momento. Prefira uma faixa abaixo de {low}.",
+    ),
+    ("ports.use", "Start at {listen}", "Começar em {listen}"),
+    (
+        "ports.use.tip",
+        "Moves the first address to a range where the whole fleet is free",
+        "Move o primeiro endereço para uma faixa em que a frota inteira está livre",
+    ),
+    (
+        "ports.applied",
+        "First address changed to {listen}",
+        "Primeiro endereço trocado para {listen}",
+    ),
+    (
+        "ports.no_fix",
+        "No free range fits this fleet: choose another first address or fewer instances.",
+        "Nenhuma faixa livre comporta esta frota: escolha outro primeiro endereço ou menos instâncias.",
+    ),
+    ("run.version", "Version", "Versão"),
+    (
+        "run.package.tip",
+        "{ready} of {total} version(s) built",
+        "{ready} de {total} versão(ões) compilada(s)",
+    ),
+    (
+        "version.latest.tip",
+        "The newest version of this package",
+        "A versão mais nova deste pacote",
+    ),
+    (
+        "intro.demo.prompt",
+        "build the cameras of v0.5.0 and run 1,000 from 127.0.0.1:41000 with seed 42",
+        "compila as câmeras da v0.5.0 e roda 1.000 a partir de 127.0.0.1:41000 com semente 42",
+    ),
+    (
+        "intro.demo.done",
+        "cameras-1k running · 1,000 instances",
+        "cameras-1k rodando · 1.000 instâncias",
     ),
     // Opções do simulador: nome e ajuda.
     ("opt.timing", "Timing", "Ritmo"),

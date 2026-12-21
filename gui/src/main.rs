@@ -4,7 +4,9 @@
 mod app;
 mod assets;
 mod background;
+mod badge;
 mod i18n;
+mod intro;
 mod model;
 mod settings;
 mod sonar;

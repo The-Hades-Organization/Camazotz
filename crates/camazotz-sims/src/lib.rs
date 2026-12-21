@@ -22,6 +22,7 @@ pub mod mcp;
 pub mod monitor;
 pub mod options;
 pub mod paths;
+pub mod ports;
 pub mod run;
 
 pub use catalog::{Catalog, ExtraOption, Package, Version};
