@@ -155,4 +155,6 @@ the upgrade is ignored.
 
 A reply a hook changed or built is logged with `level` `behavior` and `detail` `hook: <hook name>`; a refused write is logged as
 `refused` with the reason. Hooks run inside the session loop: keep them fast, and keep your own state behind a `Mutex`
-or atomics, because one instance serves every session.
+or atomics, because one instance serves every session. [simulator-performance.md](simulator-performance.md) lists what
+makes a hook slow with thousands of instances (work that grows with the fleet or the recording, copies of shared data,
+timers per instance) and the cycle to check a change.

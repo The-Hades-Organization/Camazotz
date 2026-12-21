@@ -57,10 +57,38 @@ pub fn tr(key: &str) -> &'static str {
 }
 
 /// O texto de `key` com cada `{nome}` trocado pelo valor.
+///
+/// `{name|singular|plural}` escolhe a forma pelo valor de `name`: a singular quando ele é 1, a plural nos outros
+/// casos (0 inclusive, nos dois idiomas). Assim o texto se ajusta ao número sem "(s)" nem condição em quem chama.
 pub fn trf(key: &str, values: &[(&str, &str)]) -> String {
-    values.iter().fold(tr(key).to_owned(), |text, (name, value)| {
-        text.replace(&format!("{{{name}}}"), value)
+    fill(tr(key), values)
+}
+
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    values.iter().fold(template.to_owned(), |text, (name, value)| {
+        plural(&text, name, value).replace(&format!("{{{name}}}"), value)
     })
+}
+
+/// Troca cada `{name|singular|plural}` de `text` pela forma que `value` pede.
+fn plural(text: &str, name: &str, value: &str) -> String {
+    let open = format!("{{{name}|");
+    let digits: String = value.chars().filter(char::is_ascii_digit).collect();
+    let one = digits == "1";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(&open) {
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        let forms = &rest[start + open.len()..start + end];
+        let (singular, plural) = forms.split_once('|').unwrap_or((forms, forms));
+        out.push_str(&rest[..start]);
+        out.push_str(if one { singular } else { plural });
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn lookup(key: &str, lang: Lang) -> Option<&'static str> {
@@ -133,8 +161,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("machine.title", "This machine", "Esta máquina"),
     (
         "machine.instances",
-        "{instances} instance(s) in {runs} run(s)",
-        "{instances} instância(s) em {runs} execução(ões)",
+        "{instances} {instances|instance|instances} in {runs} {runs|run|runs}",
+        "{instances} {instances|instância|instâncias} em {runs} {runs|execução|execuções}",
     ),
     ("machine.cpu", "CPU {cpu}% of one core", "CPU {cpu}% de um núcleo"),
     ("machine.ram", "RAM {ram}", "RAM {ram}"),
@@ -180,8 +208,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("build.clear", "Clear selection", "Limpar seleção"),
     (
         "build.start",
-        "Build {count} version(s)",
-        "Compilar {count} versão(ões)",
+        "Build {count} {count|version|versions}",
+        "Compilar {count} {count|versão|versões}",
     ),
     ("build.queue", "Build queue", "Fila de builds"),
     (
@@ -247,14 +275,18 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "run.more",
-        "Advanced shows {count} more option(s).",
-        "O modo Avançado mostra mais {count} opção(ões).",
+        "Advanced shows {count} more {count|option|options}.",
+        "O modo Avançado mostra mais {count} {count|opção|opções}.",
     ),
     ("run.copy", "Copy as command", "Copiar como comando"),
     ("run.name", "configuration name", "nome da configuração"),
     ("run.note", "note (optional)", "nota (opcional)"),
     ("run.save", "Save", "Salvar"),
-    ("run.start", "Run {count} instance(s)", "Executar {count} instância(s)"),
+    (
+        "run.start",
+        "Run {count} {count|instance|instances}",
+        "Executar {count} {count|instância|instâncias}",
+    ),
     (
         "run.no_version",
         "Choose a simulator version first.",
@@ -446,18 +478,18 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "running.stopped",
-        "Stopped {count} run(s)",
-        "{count} execução(ões) parada(s)",
+        "Stopped {count} {count|run|runs}",
+        "{count} {count|execução parada|execuções paradas}",
     ),
     (
         "running.removed",
-        "Removed {count} exited run(s)",
-        "{count} execução(ões) encerrada(s) removida(s)",
+        "Removed {count} exited {count|run|runs}",
+        "{count} {count|execução encerrada removida|execuções encerradas removidas}",
     ),
     (
         "running.stop_all.title",
-        "Stop all {count} running fleet(s)?",
-        "Parar todas as {count} frotas em execução?",
+        "Stop {count} running {count|fleet|fleets}?",
+        "Parar {count} {count|frota em execução|frotas em execução}?",
     ),
     (
         "running.stop_all.body",
@@ -597,8 +629,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "ports.in_use",
-        "{count} address(es) already taken by other programs on this machine, starting at {first}. The fleet would fail with \"address already in use\".",
-        "{count} endereço(s) já ocupado(s) por outros programas nesta máquina, a partir de {first}. A frota falharia com \"address already in use\".",
+        "{count} {count|address is|addresses are} already taken by other programs on this machine, starting at {first}. The fleet would fail with \"address already in use\".",
+        "{count} {count|endereço já ocupado|endereços já ocupados} por outros programas nesta máquina, a partir de {first}. A frota falharia com \"address already in use\".",
     ),
     (
         "ports.ephemeral",
@@ -624,8 +656,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("run.version", "Version", "Versão"),
     (
         "run.package.tip",
-        "{ready} of {total} version(s) built",
-        "{ready} de {total} versão(ões) compilada(s)",
+        "{ready} of {total} {total|version|versions} built",
+        "{ready} de {total} {total|versão compilada|versões compiladas}",
     ),
     (
         "version.latest.tip",
@@ -808,6 +840,7 @@ mod tests {
             .split('{')
             .skip(1)
             .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+            .map(|name| name.split('|').next().unwrap_or(name))
             .filter(|name| name.chars().all(|c| c.is_ascii_lowercase()))
             .collect();
         found.sort_unstable();
@@ -856,10 +889,32 @@ mod tests {
     }
 
     #[test]
+    fn given_a_plural_marker_when_filling_then_the_form_follows_the_number() {
+        let template = "{count} {count|instância|instâncias} em {runs} {runs|execução|execuções}";
+        assert_eq!(
+            fill(template, &[("count", "1"), ("runs", "2")]),
+            "1 instância em 2 execuções"
+        );
+        assert_eq!(
+            fill(template, &[("count", "10.000"), ("runs", "1")]),
+            "10.000 instâncias em 1 execução"
+        );
+        assert_eq!(
+            fill("Parar {count} {count|frota|frotas}?", &[("count", "3")]),
+            "Parar 3 frotas?"
+        );
+    }
+
+    #[test]
     fn given_a_template_when_filling_then_values_go_in_and_unknown_options_get_a_readable_name() {
-        assert_eq!(lookup("build.start", Lang::Pt), Some("Compilar {count} versão(ões)"));
+        assert_eq!(
+            lookup("build.start", Lang::Pt),
+            Some("Compilar {count} {count|versão|versões}")
+        );
         set(Lang::En);
-        assert_eq!(trf("build.start", &[("count", "3")]), "Build 3 version(s)");
+        assert_eq!(trf("build.start", &[("count", "3")]), "Build 3 versions");
+        assert_eq!(trf("build.start", &[("count", "1")]), "Build 1 version");
+        assert_eq!(trf("build.start", &[("count", "0")]), "Build 0 versions");
         assert_eq!(option_label("udp-idle-ms-x"), "Udp idle ms x");
         assert_eq!(group_of("seed"), "timing");
         assert_eq!(group_of("brand-new"), "other");

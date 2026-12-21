@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `docs/simulator-performance.md`: what a simulator and its hooks should avoid with thousands of instances (work per request that grows with the recording or the fleet, copies of shared data, linear walks, timers per instance, full rewrites of persisted state, logging every message, repeated request ids) and the cycle to check a change.
 - README banner (`assets/banner.svg`), with light and dark variants.
 - MIT license (`LICENSE`, `license` in every crate) and a disclaimer at the end of the README on authorised use and liability.
 - Hook `answer_unknown`: a request the specification cannot answer (unknown type, or no recorded exchange that fits) goes to the hook, which can reply with a `HookReply`. The generated `Handlers` trait forwards it. This is how a service the capture never saw, such as an event subscription, is added by hand.
@@ -31,6 +32,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - `--instances` takes up to 4 294 967 295 devices (`u32`, was `u16`). When the ports from the listen port up run out, the fleet continues on the next IP address from the same port; a fleet that needs more than one address must listen on a specific address. The plan is public as `camazotz_sim::addresses`.
+- Less CPU and memory per request and per instance: an instance of a fleet prepares its identity swap from a preparation shared by all of them (starting 10 000 instances: 14.5 s of CPU to 0.4 s); the search keeps, per recorded exchange, the field ranges and the token counts it scores a request with, and reads the incoming request once per search (an HTTP fleet at 10 000 instances: 147% of a core to 61% while reading); a layout of a type without variable-width fields is borrowed, not copied (`MessageType::resolved_layout`); a body bound to several state values is scanned once; a TLV request is parsed once for every set of copied blocks; the session log encodes a message in hex only when it writes the line; a connection on a shared port is classified without a fixed 4 KB read array in its task.
+- The replay search keeps, per recorded exchange, the keys it compares a request against (content, header without the body, and the blocks a reply copies), computed on the first search and shared by every session and instance, instead of decoding the whole recording again for each request. The exchange chosen does not change, so no fidelity level moves. On an SNMP recording of 2252 exchanges, `Plan::respond` fell from about 4.4 ms to about 55 µs per request.
 - With `--instances`, the instances share the specification, the recorded exchanges and the type plans instead of each holding a copy: 2000 instances of a 230 KB specification with a 530 KB recording drop from about 1.3 GB to about 40 MB.
 - With `--instances`, the instances also share the plans derived from the specification (data links, selectors, timing) and the recorded values. Cloning the plan for an instance no longer copies them: 2000 instances of a 95 KB specification drop from about 122 MB to about 33 MB idle, and from about 133 MB to about 44 MB under polling, with less CPU. The shared plans that every reply reads sit on cache lines of their own.
 

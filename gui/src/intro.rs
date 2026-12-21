@@ -217,7 +217,7 @@ fn fleets_table(fleets: &[Fleet], t: f32, theme: &Theme) -> Div {
         .child(div().w(px(64.0)).text_right().child(tr("running.col.instances")))
         .child(div().w(px(48.0)).text_right().child("CPU"))
         .child(div().w(px(64.0)).text_right().child("RAM"))
-        .child(div().w(px(70.0)).child(tr("running.col.state")));
+        .child(div().flex_none().w(px(100.0)).child(tr("running.col.state")));
     let rows = fleets.iter().enumerate().map(|(index, fleet)| {
         let cpu = wobble(t, fleet.cpu, fleet.cpu * 0.35, index as f32);
         let ram = wobble(t, fleet.ram, 1.5, index as f32 + 1.0);
@@ -245,7 +245,7 @@ fn fleets_table(fleets: &[Fleet], t: f32, theme: &Theme) -> Div {
             .child(div().w(px(64.0)).text_right().child(model::count(fleet.instances)))
             .child(div().w(px(48.0)).text_right().child(format!("{cpu:.1}%")))
             .child(div().w(px(64.0)).text_right().child(format!("{ram:.1} MiB")))
-            .child(div().w(px(70.0)).child(badge(Status::Running, fleet.name)))
+            .child(div().flex_none().w(px(100.0)).child(badge(Status::Running, fleet.name)))
     });
     v_flex()
         .rounded_lg()

@@ -1097,7 +1097,6 @@ impl Manager {
             .into_any_element();
         let body = v_flex()
             .gap_4()
-            .max_w(px(820.0))
             .child(title(tr("settings.title"), tr("settings.subtitle"), &theme))
             .child(
                 v_flex()
@@ -2443,7 +2442,7 @@ impl Manager {
                 .when(wide, |row| {
                     row.child(div().flex_none().w(px(80.0)).child(tr("running.col.up")))
                 })
-                .child(div().flex_none().w(px(76.0)).child(tr("running.col.state")))
+                .child(div().flex_none().w(px(112.0)).child(tr("running.col.state")))
                 .child(div().flex_none().w(px(84.0))),
         );
         for row in &self.runs {
@@ -2546,7 +2545,7 @@ impl Manager {
                                 .child(model::uptime(record.started)),
                         )
                     })
-                    .child(div().flex_none().w(px(76.0)).child(state))
+                    .child(div().flex_none().w(px(112.0)).child(state))
                     .child(
                         div().flex_none().w(px(84.0)).child(
                             Button::new(SharedString::from(format!("stop-{stop_id}")))
