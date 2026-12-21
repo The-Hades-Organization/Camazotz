@@ -84,7 +84,7 @@ impl CoverageReport {
 /// Violações das regras dos campos, medidas no layout desta mensagem: campos de largura variável mudam o lugar dos
 /// seguintes, e uma mensagem que não cabe nos campos do tipo é uma violação.
 fn layout_violations(message_type: &MessageType, bytes: &[u8], counters: &mut CounterTracker) -> Vec<RuleViolation> {
-    match message_type.resolved(bytes) {
+    match message_type.resolved_layout(bytes) {
         Some(resolved) => rule_violations(&resolved, bytes, counters),
         None => vec![RuleViolation {
             field: MESSAGE_FIELD.to_string(),

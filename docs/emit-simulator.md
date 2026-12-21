@@ -66,7 +66,8 @@ request, or to the first channel given ([emit.md](emit.md#one-port-for-several-c
 
 Hooks are Rust methods on a `Behavior` type, one per message type, called around each reply. With several channels
 each channel has its own module. See [hooks.md](hooks.md) for the hook points, the `Call` type and what the log shows.
-Regenerating the crate keeps the hooks files you wrote.
+Regenerating the crate keeps the hooks files you wrote. Before serving a large fleet, read
+[simulator-performance.md](simulator-performance.md).
 
 ## Build
 

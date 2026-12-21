@@ -58,6 +58,14 @@ pub fn badge(status: Status, key: &str) -> AnyElement {
             .into_any_element(),
         _ => icon.into_any_element(),
     };
-    tag.child(h_flex().gap_1().items_center().child(icon).child(tr(label)))
+    tag.flex_none()
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .whitespace_nowrap()
+                .child(icon)
+                .child(tr(label)),
+        )
         .into_any_element()
 }
