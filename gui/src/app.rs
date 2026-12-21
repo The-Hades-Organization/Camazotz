@@ -5,26 +5,44 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use camazotz_sims::configs::{self, Change};
+use camazotz_sims::control::{self, Inbox};
 use camazotz_sims::options::{self, OptionKind, OptionSpec};
-use camazotz_sims::run::{self, ChannelPlan};
-use camazotz_sims::{Catalog, Paths, RunConfig, SavedConfig, Version};
-use gpui_kit::component::button::{Button, ButtonVariants};
+use camazotz_sims::run::{self, ChannelPlan, RunRecord};
+use camazotz_sims::{Catalog, Paths, RunConfig, SavedConfig, Version, build as builds};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde_json::{Value, json};
 
+use crate::assets::LOGO;
+use crate::background::Background;
+use crate::i18n::{self, Lang, tr, trf};
 use crate::model::{self, BuildQueue, BuildState, RunForm, RunRow, RunsMonitor};
+use crate::settings::Settings;
+use crate::theme;
 
-/// De quanto em quanto tempo a janela relê as execuções e a fila.
-const REFRESH: Duration = Duration::from_millis(1000);
+/// De quanto em quanto tempo a janela atende os pedidos do agente.
+const TICK: Duration = Duration::from_millis(100);
+
+/// A cada quantos `TICK` a janela relê as execuções e a fila (1 s).
+const REFRESH_TICKS: u32 = 10;
 
 /// Linhas da saída da execução escolhida.
 const OUTPUT_LINES: usize = 300;
+
+/// Duração das transições: troca de tela, aviso e mudança de estado.
+const TRANSITION: Duration = Duration::from_millis(280);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -40,13 +58,33 @@ enum Mode {
     Advanced,
 }
 
-/// Um campo de texto do formulário.
+/// Um campo de texto do formulário: o rótulo, o nome da opção na linha de comando, a ajuda do (?) e a dica curta sob o
+/// campo.
 struct Field<'a> {
     key: &'a str,
     label: &'a str,
+    flag: Option<&'a str>,
     help: &'a str,
+    hint: &'a str,
     placeholder: &'a str,
     choices: &'a [String],
+}
+
+/// Os passos da introdução: título e texto de cada um.
+const INTRO: [(&str, &str); 4] = [
+    ("intro.1.title", "intro.1.body"),
+    ("intro.2.title", "intro.2.body"),
+    ("intro.3.title", "intro.3.body"),
+    ("intro.4.title", "intro.4.body"),
+];
+
+/// Uma execução pedida que espera o build da versão terminar.
+#[derive(Debug, Clone)]
+struct WaitingRun {
+    version: String,
+    config: RunConfig,
+    name: String,
+    description: String,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +95,8 @@ struct Notice {
 
 pub struct Manager {
     paths: Paths,
+    settings: Settings,
+    background: Entity<Background>,
     catalog: Catalog,
     catalog_error: Option<String>,
     screen: Screen,
@@ -78,13 +118,29 @@ pub struct Manager {
     monitor: RunsMonitor,
     notice: Option<Notice>,
     subscriptions: Vec<Subscription>,
+    control: Option<Inbox>,
+    waiting: Vec<WaitingRun>,
+    /// O passo da introdução aberta.
+    intro: Option<usize>,
+    /// A caixa "não mostrar novamente" marcada.
+    intro_never: bool,
 }
 
 impl Manager {
-    pub fn new(paths: Paths, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        paths: Paths,
+        settings: Settings,
+        background: Entity<Background>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (catalog, catalog_error) = scan(&paths);
+        // Sem o socket (outra janela já o tem), a interface segue sem a ligação com o agente.
+        let control = control::serve(&paths).ok();
         let mut manager = Self {
             paths,
+            settings,
+            background,
             catalog,
             catalog_error,
             screen: Screen::Run,
@@ -106,20 +162,29 @@ impl Manager {
             monitor: RunsMonitor::default(),
             notice: None,
             subscriptions: Vec::new(),
+            control,
+            waiting: Vec::new(),
+            intro: None,
+            intro_never: false,
         };
+        manager.intro = manager.settings.intro.then_some(0);
         manager.version = manager.runnable().first().map(|version| version.id());
         manager.reload_configs();
         manager.refresh();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut ticks = 0u32;
             loop {
-                cx.background_executor().timer(REFRESH).await;
-                if this
-                    .update(cx, |manager, cx| {
+                cx.background_executor().timer(TICK).await;
+                ticks = ticks.wrapping_add(1);
+                let alive = this.update_in(cx, |manager, window, cx| {
+                    manager.answer_agent(window, cx);
+                    if ticks.is_multiple_of(REFRESH_TICKS) {
                         manager.refresh();
+                        manager.start_waiting(window, cx);
                         cx.notify();
-                    })
-                    .is_err()
-                {
+                    }
+                });
+                if alive.is_err() {
                     break;
                 }
             }
@@ -263,15 +328,29 @@ impl Manager {
     }
 
     fn load_config(&mut self, saved: &SavedConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_run(&saved.version, &saved.run, &saved.name, &saved.description, window, cx);
+        self.loaded_from = Some(saved.name.clone());
+    }
+
+    /// Põe no formulário uma versão e uma configuração; `name` e `description` vão para os campos de salvar.
+    fn load_run(
+        &mut self,
+        version: &str,
+        run: &RunConfig,
+        name: &str,
+        description: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self
             .catalog
-            .find_id(&saved.version)
+            .find_id(version)
             .map(Version::id)
-            .unwrap_or_else(|_| saved.version.clone());
+            .unwrap_or_else(|_| version.to_owned());
         self.version = Some(id.clone());
         self.reset_form();
         let options = self.options_of(&id);
-        let form = RunForm::from_config(&saved.run, &options);
+        let form = RunForm::from_config(run, &options);
         self.set_text("instances", &form.instances, window, cx);
         self.set_text("listen", &form.listen, window, cx);
         for (name, value) in &form.values {
@@ -282,10 +361,9 @@ impl Manager {
         }
         self.flags = form.flags;
         self.separate_ports = form.separate_ports;
-        self.loaded_from = Some(saved.name.clone());
-        self.set_text("save:name", &saved.name, window, cx);
-        self.set_text("save:note", &saved.description, window, cx);
-        if saved.run.options.keys().any(|name| {
+        self.set_text("save:name", name, window, cx);
+        self.set_text("save:note", description, window, cx);
+        if run.options.keys().any(|name| {
             options
                 .iter()
                 .find(|option| option.name == *name)
@@ -297,35 +375,38 @@ impl Manager {
 
     /// A versão, as opções e a configuração do formulário.
     fn prepared(&mut self, cx: &App) -> Result<(Version, Vec<OptionSpec>, RunConfig), String> {
-        let id = self.version.clone().ok_or("choose a simulator version first")?;
+        let id = self.version.clone().ok_or_else(|| tr("run.no_version").to_owned())?;
         let version = self.catalog.find_id(&id).map_err(|err| err.to_string())?.clone();
         let options = self.options_of(&id);
         let config = self.form(cx).to_config(&options)?;
         Ok((version, options, config))
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(&mut self, cx: &mut Context<Self>) -> Result<RunRecord, String> {
         let outcome = self.prepared(cx).and_then(|(version, options, config)| {
             run::start(&self.paths, &version, &config, &options, self.loaded_from.as_deref())
                 .map_err(|err| err.to_string())
         });
-        match outcome {
+        match &outcome {
             Ok(record) => {
                 self.notice = Some(Notice {
                     error: false,
-                    text: format!(
-                        "Started {} ({} instances)",
-                        record.id,
-                        model::count(record.config.instances.into())
+                    text: trf(
+                        "running.started",
+                        &[
+                            ("id", &record.id),
+                            ("count", &model::count(record.config.instances.into())),
+                        ],
                     ),
                 });
-                self.selected_run = Some(record.id);
+                self.selected_run = Some(record.id.clone());
                 self.screen = Screen::Running;
                 self.refresh();
             }
-            Err(err) => self.notice = Some(error(err)),
+            Err(err) => self.notice = Some(error(err.clone())),
         }
         cx.notify();
+        outcome
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -339,7 +420,7 @@ impl Manager {
             Ok(saved) => {
                 self.notice = Some(Notice {
                     error: false,
-                    text: format!("Saved “{}”", saved.name),
+                    text: trf("saved.saved", &[("name", &saved.name)]),
                 });
                 self.loaded_from = Some(saved.name.clone());
                 self.selected_config = Some(saved.name);
@@ -359,7 +440,7 @@ impl Manager {
                 cx.write_to_clipboard(ClipboardItem::new_string(model::shell_line(&invocation)));
                 self.notice = Some(Notice {
                     error: false,
-                    text: "Command copied".to_owned(),
+                    text: tr("common.copied").to_owned(),
                 });
             }
             Err(err) => self.notice = Some(error(err)),
@@ -384,7 +465,7 @@ impl Manager {
                 manager.notice = Some(match result {
                     Ok(count) => Notice {
                         error: false,
-                        text: format!("Stopped {count} run(s)"),
+                        text: trf("running.stopped", &[("count", &count.to_string())]),
                     },
                     Err(err) => error(err),
                 });
@@ -396,11 +477,389 @@ impl Manager {
         .detach();
     }
 
+    // ---- agente ------------------------------------------------------------------------------------------------
+
+    /// Atende os pedidos que chegaram pelo socket (do servidor MCP, a mando de um agente).
+    fn answer_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut pending = Vec::new();
+        if let Some(inbox) = &self.control {
+            while let Some(request) = inbox.try_next() {
+                pending.push(request);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        for request in pending {
+            let result = self.agent_request(&request.request, window, cx);
+            request.answer(result);
+        }
+        cx.notify();
+    }
+
+    fn agent_request(&mut self, request: &Value, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
+        let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        // O agente agindo, a introdução sai da frente (sem contar como "não mostrar novamente").
+        if !matches!(text("action").as_str(), "status" | "rescan") {
+            self.intro = None;
+        }
+        // O agente pode ter parado ou iniciado algo por fora: a resposta parte do estado atual.
+        self.refresh();
+        match text("action").as_str() {
+            "status" => {}
+            "rescan" => self.rescan(),
+            "show" => {
+                self.screen = match text("screen").as_str() {
+                    "build" => Screen::Build,
+                    "run" => Screen::Run,
+                    "saved" => Screen::Saved,
+                    "running" => Screen::Running,
+                    other => return Err(format!("unknown screen `{other}` (build, run, saved, running)")),
+                };
+            }
+            "build" => {
+                let ids = request
+                    .get("versions")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                for id in &ids {
+                    self.catalog.find_id(id).map_err(|err| err.to_string())?;
+                }
+                self.queue.enqueue(&self.paths.root, ids);
+                self.queue_was_busy = true;
+                self.screen = Screen::Build;
+            }
+            "form" | "run" => {
+                let config: RunConfig = serde_json::from_value(request.get("config").cloned().unwrap_or(json!({})))
+                    .map_err(|err| format!("invalid config: {err}"))?;
+                let version = self
+                    .catalog
+                    .find_id(&text("version"))
+                    .map_err(|err| err.to_string())?
+                    .clone();
+                let (name, description) = (text("name"), text("description"));
+                self.load_run(&version.id(), &config, &name, &description, window, cx);
+                self.screen = Screen::Run;
+                if text("action") == "run" {
+                    if request.get("save").and_then(Value::as_bool) == Some(true) {
+                        self.save(cx);
+                    }
+                    let build_first = request.get("build").and_then(Value::as_bool) == Some(true);
+                    let missing = version.binary().is_none();
+                    if (build_first || missing) && version.crate_dir.is_some() {
+                        self.queue.enqueue(&self.paths.root, vec![version.id()]);
+                        self.queue_was_busy = true;
+                        self.waiting.push(WaitingRun {
+                            version: version.id(),
+                            config,
+                            name,
+                            description,
+                        });
+                        self.screen = Screen::Build;
+                        self.notice = Some(Notice {
+                            error: false,
+                            text: trf("run.waiting", &[("version", &version.id())]),
+                        });
+                        return Ok(json!({ "waiting_for_build": version.id(), "interface": self.agent_state(cx) }));
+                    }
+                    let record = self.start(cx)?;
+                    return Ok(json!({ "started": record, "interface": self.agent_state(cx) }));
+                }
+            }
+            other => return Err(format!("unknown action `{other}`")),
+        }
+        cx.notify();
+        Ok(self.agent_state(cx))
+    }
+
+    /// O que a janela mostra, para o agente: tela, formulário, fila e execuções à espera de build.
+    fn agent_state(&mut self, cx: &App) -> Value {
+        let screen = match self.screen {
+            Screen::Build => "build",
+            Screen::Run => "run",
+            Screen::Saved => "saved",
+            Screen::Running => "running",
+        };
+        let form = self
+            .version
+            .clone()
+            .map(|id| {
+                let options = self.options_of(&id);
+                match self.form(cx).to_config(&options) {
+                    Ok(config) => json!({ "version": id, "config": config }),
+                    Err(err) => json!({ "version": id, "error": err }),
+                }
+            })
+            .unwrap_or(Value::Null);
+        let queue: Vec<Value> = self
+            .queue
+            .jobs()
+            .iter()
+            .map(|job| {
+                let failure = match &job.state {
+                    BuildState::Failed(reason) => Some(reason.clone()),
+                    _ => None,
+                };
+                json!({ "version": job.version, "state": job.state.label(), "error": failure })
+            })
+            .collect();
+        let waiting: Vec<&str> = self.waiting.iter().map(|run| run.version.as_str()).collect();
+        let runs: Vec<Value> = self
+            .runs
+            .iter()
+            .map(|row| json!({ "id": row.status.record.id, "alive": row.status.alive, "version": row.status.record.version }))
+            .collect();
+        json!({
+            "screen": screen,
+            "mode": if self.mode == Mode::Advanced { "advanced" } else { "simple" },
+            "language": i18n::current().code(),
+            "form": form,
+            "build_queue": queue,
+            "waiting_for_build": waiting,
+            "runs": runs,
+        })
+    }
+
+    /// Começa as execuções cujo build terminou; as de build que falhou saem com um aviso.
+    fn start_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        let jobs = self.queue.jobs();
+        let waiting = std::mem::take(&mut self.waiting);
+        for run in waiting {
+            match jobs.iter().find(|job| job.version == run.version).map(|job| &job.state) {
+                Some(BuildState::Done) => {
+                    self.rescan();
+                    self.load_run(&run.version, &run.config, &run.name, &run.description, window, cx);
+                    let _ = self.start(cx);
+                }
+                Some(BuildState::Failed(reason)) => self.notice = Some(error(reason.clone())),
+                _ => self.waiting.push(run),
+            }
+        }
+    }
+
+    // ---- builds ------------------------------------------------------------------------------------------------
+
+    /// Pergunta antes de apagar o build de uma versão, dizendo o que sai e o que fica.
+    fn confirm_delete_build(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(version) = self.catalog.find_id(&id) else {
+            return;
+        };
+        let size = builds::footprint(version)
+            .map(model::bytes)
+            .unwrap_or_else(|| "0 B".to_owned());
+        let path = version
+            .crate_dir
+            .as_ref()
+            .map(|dir| dir.join("target").display().to_string())
+            .unwrap_or_default();
+        let title = trf("delete.title", &[("version", &id)]);
+        let body = trf("delete.body", &[("path", &path), ("size", &size)]);
+        let manager = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let manager = manager.clone();
+            let id = id.clone();
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .show_cancel(true)
+                .ok_text(tr("delete.confirm").to_owned())
+                .ok_variant(ButtonVariant::Danger)
+                .cancel_text(tr("delete.cancel").to_owned())
+                .on_ok(move |_, _, cx| {
+                    manager.update(cx, |manager, cx| manager.delete_build(&id, cx)).ok();
+                    true
+                })
+        });
+    }
+
+    fn delete_build(&mut self, id: &str, cx: &mut Context<Self>) {
+        let outcome = self
+            .catalog
+            .find_id(id)
+            .map_err(|err| err.to_string())
+            .and_then(|version| builds::remove(&self.paths, version).map_err(|err| err.to_string()));
+        self.notice = Some(match outcome {
+            Ok(freed) => Notice {
+                error: false,
+                text: trf("delete.done", &[("version", id), ("size", &model::bytes(freed))]),
+            },
+            Err(err) => error(err),
+        });
+        self.marked.remove(id);
+        self.rescan();
+        cx.notify();
+    }
+
+    /// Pergunta antes de uma ação que não se desfaz; `act` roda no OK.
+    fn confirm(
+        &mut self,
+        title: String,
+        body: String,
+        ok: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let manager = cx.entity().downgrade();
+        let ok = ok.to_owned();
+        let act = std::rc::Rc::new(act);
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let manager = manager.clone();
+            let act = act.clone();
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .show_cancel(true)
+                .ok_text(ok.clone())
+                .ok_variant(ButtonVariant::Danger)
+                .cancel_text(tr("common.cancel").to_owned())
+                .on_ok(move |_, _, cx| {
+                    let act = act.clone();
+                    manager.update(cx, move |manager, cx| act(manager, cx)).ok();
+                    true
+                })
+        });
+    }
+
+    // ---- introdução --------------------------------------------------------------------------------------------
+
+    /// Fecha a introdução; com a caixa marcada, ela não volta a abrir sozinha.
+    fn close_intro(&mut self, finished: bool, cx: &mut Context<Self>) {
+        self.intro = None;
+        if self.intro_never && self.settings.intro {
+            self.settings.intro = false;
+            self.settings.save(&self.paths);
+        }
+        if finished {
+            self.screen = Screen::Build;
+        }
+        cx.notify();
+    }
+
+    fn intro_overlay(&self, step: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let total = INTRO.len();
+        let last = step + 1 == total;
+        let (title_key, body_key) = INTRO[step];
+        let dots = h_flex().gap_1p5().children((0..total).map(|index| {
+            div()
+                .size(px(7.0))
+                .rounded_full()
+                .bg(if index == step { theme.primary } else { theme.border })
+        }));
+        let buttons = h_flex()
+            .gap_2()
+            .child(
+                Button::new("intro-skip")
+                    .ghost()
+                    .icon(IconName::X)
+                    .label(tr("intro.skip"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_intro(false, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("intro-back")
+                    .outline()
+                    .icon(IconName::ArrowLeft)
+                    .label(tr("intro.back"))
+                    .disabled(step == 0)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.intro = Some(step.saturating_sub(1));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("intro-next")
+                    .primary()
+                    .icon(if last { IconName::Hammer } else { IconName::ArrowRight })
+                    .label(tr(if last { "intro.done" } else { "intro.next" }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if last {
+                            this.close_intro(true, cx);
+                        } else {
+                            this.intro = Some(step + 1);
+                            cx.notify();
+                        }
+                    })),
+            );
+        let card = v_flex()
+            .id("intro-card")
+            .w(px(540.0))
+            .max_w_full()
+            .gap_4()
+            .p_6()
+            .rounded_xl()
+            .bg(theme.background)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(svg().path(LOGO).size(px(28.0)).text_color(theme.primary))
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(trf(
+                        "intro.step",
+                        &[("step", &(step + 1).to_string()), ("total", &total.to_string())],
+                    ))),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(tr(title_key)))
+                    .child(
+                        div()
+                            .text_base()
+                            .line_height(rems(1.55))
+                            .text_color(theme.muted_foreground)
+                            .child(tr(body_key)),
+                    ),
+            )
+            .child(dots)
+            .child(
+                Checkbox::new("intro-never")
+                    .checked(self.intro_never)
+                    .label(tr("intro.never"))
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.intro_never = *checked;
+                        cx.notify();
+                    })),
+            )
+            .child(buttons)
+            .with_animation(
+                SharedString::from(format!("intro-{step}")),
+                Animation::new(TRANSITION).with_easing(ease_out_quint()),
+                |card, delta| card.opacity(delta).top(px(8.0 * (1.0 - delta))),
+            );
+        div()
+            .id("intro-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .bg(hsla(0.0, 0.0, 0.0, 0.45))
+            .occlude()
+            .child(card)
+            .into_any_element()
+    }
+
     // ---- telas -------------------------------------------------------------------------------------------------
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |label: &str, screen: Screen, suffix: Option<String>, cx: &mut Context<Self>| {
+        let item = |label: &str, icon: IconName, screen: Screen, suffix: Option<String>, cx: &mut Context<Self>| {
             let mut item = SidebarMenuItem::new(SharedString::from(label.to_owned()))
+                .icon(icon)
                 .active(self.screen == screen)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.screen = screen;
@@ -413,7 +872,8 @@ impl Manager {
             item
         };
         let live: Vec<&RunRow> = self.runs.iter().filter(|row| row.status.alive).collect();
-        let cpu: f64 = live.iter().filter_map(|row| row.cpu_percent).sum();
+        // Somar 0.0 tira o sinal de -0.0, que a soma vazia devolve.
+        let cpu: f64 = live.iter().filter_map(|row| row.cpu_percent).sum::<f64>() + 0.0;
         let rss: u64 = live
             .iter()
             .filter_map(|row| row.usage.map(|usage| usage.rss_bytes))
@@ -425,30 +885,133 @@ impl Manager {
         let marked = (!self.marked.is_empty()).then(|| self.marked.len().to_string());
         let saved = (!self.configs.is_empty()).then(|| self.configs.len().to_string());
         let running = (!live.is_empty()).then(|| live.len().to_string());
+        let dark = theme::is_dark(cx);
+        let motion = self.settings.motion;
+        let switches = h_flex()
+            .gap_1()
+            .child(
+                Button::new("toggle-theme")
+                    .ghost()
+                    .small()
+                    .icon(if dark { IconName::Sun } else { IconName::Moon })
+                    .label(tr(if dark { "toggle.light" } else { "toggle.dark" }))
+                    .tooltip(tr("toggle.theme.tip"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        let dark = !theme::is_dark(cx);
+                        theme::set(dark, cx);
+                        this.settings.dark = Some(dark);
+                        this.settings.save(&this.paths);
+                        window.refresh();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("toggle-motion")
+                    .ghost()
+                    .small()
+                    .icon(if motion { IconName::Pause } else { IconName::Play })
+                    .label(tr(if motion { "toggle.still" } else { "toggle.animate" }))
+                    .tooltip(tr("toggle.motion.tip"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.settings.motion = !this.settings.motion;
+                        this.settings.save(&this.paths);
+                        let motion = this.settings.motion;
+                        this.background
+                            .update(cx, |background, _| background.set_motion(motion));
+                        cx.notify();
+                    })),
+            );
+        let language = Button::new("toggle-language")
+            .ghost()
+            .small()
+            .icon(IconName::Languages)
+            .label(tr("toggle.lang"))
+            .tooltip(tr("toggle.lang.tip"))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                let lang = if i18n::current() == Lang::Pt {
+                    Lang::En
+                } else {
+                    Lang::Pt
+                };
+                i18n::set(lang);
+                this.settings.lang = Some(lang);
+                this.settings.save(&this.paths);
+                this.relabel_inputs(window, cx);
+                window.refresh();
+                cx.notify();
+            }));
+        let agent = if self.control.is_some() {
+            (IconName::Bot, tr("agent.connected"))
+        } else {
+            (IconName::BotOff, tr("agent.off"))
+        };
         let theme = cx.theme();
+        let agent = h_flex()
+            .id("agent-link")
+            .gap_1()
+            .text_color(theme.muted_foreground)
+            .child(Icon::new(agent.0).xsmall())
+            .child(agent.1.to_owned())
+            .tooltip(|window, cx| Tooltip::new(tr("agent.tip").to_owned()).build(window, cx));
         let footer = v_flex()
             .gap_1()
             .p_3()
             .rounded_md()
             .bg(theme.group_box)
             .text_xs()
-            .child(div().text_color(theme.muted_foreground).child("This machine"))
-            .child(format!(
-                "{} instance(s) in {} run(s)",
-                model::count(instances),
-                live.len()
+            .child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child(tr("machine.title").to_owned()),
+            )
+            .child(trf(
+                "machine.instances",
+                &[
+                    ("instances", &model::count(instances)),
+                    ("runs", &live.len().to_string()),
+                ],
             ))
-            .child(format!("CPU {cpu:.1}% of one core"))
-            .child(format!("RAM {}", model::bytes(rss)));
+            .child(trf("machine.cpu", &[("cpu", &format!("{cpu:.1}"))]))
+            .child(trf("machine.ram", &[("ram", &model::bytes(rss))]))
+            .child(div().pt_1().child(agent))
+            .child(
+                v_flex().pt_1().items_start().child(switches).child(language).child(
+                    Button::new("open-intro")
+                        .ghost()
+                        .small()
+                        .icon(IconName::CircleQuestionMark)
+                        .label(tr("intro.open"))
+                        .tooltip(tr("intro.open.tip"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.intro = Some(0);
+                            this.intro_never = !this.settings.intro;
+                            cx.notify();
+                        })),
+                ),
+            );
         let root = self.paths.root.display().to_string();
         let header = v_flex()
             .gap_0p5()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Camazotz"))
             .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("simulator manager"),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        svg()
+                            .path(LOGO)
+                            .size(px(30.0))
+                            .flex_shrink_0()
+                            .text_color(theme.primary),
+                    )
+                    .child(
+                        v_flex()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Camazotz"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(tr("app.subtitle").to_owned()),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -458,12 +1021,18 @@ impl Manager {
                     .child(root),
             );
         Sidebar::new("navigation").header(header).footer(footer).child(
-            SidebarGroup::new("Simulators").child(
+            SidebarGroup::new(tr("nav.group")).child(
                 SidebarMenu::new()
-                    .child(item("Build", Screen::Build, marked, cx))
-                    .child(item("Run", Screen::Run, None, cx))
-                    .child(item("Saved configurations", Screen::Saved, saved, cx))
-                    .child(item("Running", Screen::Running, running, cx)),
+                    .child(item(tr("nav.build"), IconName::Hammer, Screen::Build, marked, cx))
+                    .child(item(tr("nav.run"), IconName::Rocket, Screen::Run, None, cx))
+                    .child(item(tr("nav.saved"), IconName::Bookmark, Screen::Saved, saved, cx))
+                    .child(item(
+                        tr("nav.running"),
+                        IconName::Activity,
+                        Screen::Running,
+                        running,
+                        cx,
+                    )),
             ),
         )
     }
@@ -475,21 +1044,28 @@ impl Manager {
         Some(
             h_flex()
                 .gap_2()
+                .relative()
                 .px_3()
                 .py_2()
                 .rounded_md()
                 .border_1()
                 .border_color(color)
-                .child(div().flex_1().text_sm().child(notice.text))
+                .child(div().flex_1().text_sm().child(notice.text.clone()))
                 .child(
                     Button::new("dismiss")
                         .ghost()
                         .small()
-                        .label("Dismiss")
+                        .icon(IconName::X)
+                        .label(tr("notice.dismiss"))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.notice = None;
                             cx.notify();
                         })),
+                )
+                .with_animation(
+                    SharedString::from(format!("notice-{}", notice.text)),
+                    Animation::new(TRANSITION).with_easing(ease_out_quint()),
+                    |notice, delta| notice.opacity(delta).top(px(-6.0 * (1.0 - delta))),
                 )
                 .into_any_element(),
         )
@@ -507,9 +1083,9 @@ impl Manager {
                 .text_color(theme.muted_foreground)
                 .border_b_1()
                 .border_color(theme.border)
-                .child(div().w(px(220.0)).child("Package"))
-                .child(div().flex_1().child("Versions (click to mark)"))
-                .child(div().w(px(120.0)).child("Newest built")),
+                .child(div().w(px(220.0)).child(tr("build.package").to_owned()))
+                .child(div().flex_1().child(tr("build.versions").to_owned()))
+                .child(div().w(px(120.0)).child(tr("build.newest").to_owned())),
         );
         for package in &self.catalog.packages {
             let mut chips = h_flex().flex_wrap().gap_1();
@@ -526,24 +1102,108 @@ impl Manager {
                 };
                 let marked = self.marked.contains(&id);
                 let buildable = version.crate_dir.is_some();
+                let has_build = version
+                    .crate_dir
+                    .as_ref()
+                    .is_some_and(|dir| dir.join("target").exists());
+                let runnable = version.binary().is_some();
                 let key = id.clone();
+                let manager = cx.entity().downgrade();
+                let menu_id = id.clone();
+                let folder = version.dir.display().to_string();
+                let chip = Button::new(SharedString::from(format!("mark-{id}")))
+                    .small()
+                    .icon(if marked {
+                        IconName::SquareCheck
+                    } else {
+                        IconName::Square
+                    })
+                    .label(format!("{}{mark}", version.name))
+                    .selected(marked)
+                    .disabled(!buildable)
+                    .tooltip(tr(if buildable { "build.legend" } else { "build.no_source" }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !this.marked.remove(&key) {
+                            this.marked.insert(key.clone());
+                        }
+                        cx.notify();
+                    }));
                 chips = chips.child(
-                    Button::new(SharedString::from(format!("mark-{id}")))
-                        .small()
-                        .label(format!("{}{mark}", version.name))
-                        .selected(marked)
-                        .disabled(!buildable)
-                        .tooltip(if buildable {
-                            "✓ built · ◦ ready executable only · ✕ last build failed"
-                        } else {
-                            "No src/Cargo.toml: only the ready executable"
-                        })
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if !this.marked.remove(&key) {
-                                this.marked.insert(key.clone());
-                            }
-                            cx.notify();
-                        })),
+                    div()
+                        .id(SharedString::from(format!("chip-{id}")))
+                        .child(chip)
+                        .context_menu(move |menu, _, _| {
+                            let act = |action: fn(&mut Manager, &str, &mut Window, &mut Context<Manager>)| {
+                                let manager = manager.clone();
+                                let id = menu_id.clone();
+                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                    manager.update(cx, |this, cx| action(this, &id, window, cx)).ok();
+                                }
+                            };
+                            let path = folder.clone();
+                            let copier = manager.clone();
+                            menu.item(
+                                PopupMenuItem::new(tr(if marked { "menu.unmark" } else { "menu.mark" }).to_owned())
+                                    .icon(if marked {
+                                        IconName::Square
+                                    } else {
+                                        IconName::SquareCheck
+                                    })
+                                    .disabled(!buildable)
+                                    .on_click(act(|this, id, _, cx| {
+                                        if !this.marked.remove(id) {
+                                            this.marked.insert(id.to_owned());
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .item(
+                                PopupMenuItem::new(tr("menu.build_now").to_owned())
+                                    .icon(IconName::Hammer)
+                                    .disabled(!buildable)
+                                    .on_click(act(|this, id, _, cx| {
+                                        this.queue.enqueue(&this.paths.root, vec![id.to_owned()]);
+                                        this.queue_was_busy = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .item(
+                                PopupMenuItem::new(tr("menu.run").to_owned())
+                                    .icon(IconName::Rocket)
+                                    .disabled(!runnable)
+                                    .on_click(act(|this, id, _, cx| {
+                                        this.choose_version(id.to_owned());
+                                        this.screen = Screen::Run;
+                                        cx.notify();
+                                    })),
+                            )
+                            .item(
+                                PopupMenuItem::new(tr("menu.copy_path").to_owned())
+                                    .icon(IconName::ClipboardCopy)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                                        copier
+                                            .update(cx, |this, cx| {
+                                                this.notice = Some(Notice {
+                                                    error: false,
+                                                    text: tr("copied.path").to_owned(),
+                                                });
+                                                cx.notify();
+                                            })
+                                            .ok();
+                                    }),
+                            )
+                            .separator()
+                            .item(
+                                PopupMenuItem::new(tr("menu.delete_build").to_owned())
+                                    .icon(IconName::Trash)
+                                    .danger()
+                                    .disabled(!has_build)
+                                    .on_click(act(|this, id, window, cx| {
+                                        this.confirm_delete_build(id.to_owned(), window, cx);
+                                    })),
+                            )
+                        }),
                 );
             }
             let newest = package
@@ -576,7 +1236,8 @@ impl Manager {
             .child(
                 Button::new("rescan")
                     .ghost()
-                    .label("Rescan folder")
+                    .icon(IconName::RefreshCw)
+                    .label(tr("build.rescan"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.rescan();
                         cx.notify();
@@ -585,7 +1246,8 @@ impl Manager {
             .child(
                 Button::new("clear-marks")
                     .ghost()
-                    .label("Clear selection")
+                    .icon(IconName::Eraser)
+                    .label(tr("build.clear"))
                     .disabled(count == 0)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.marked.clear();
@@ -596,7 +1258,8 @@ impl Manager {
             .child(
                 Button::new("build")
                     .primary()
-                    .label(format!("Build {count} version(s)"))
+                    .icon(IconName::Hammer)
+                    .label(trf("build.start", &[("count", &count.to_string())]))
                     .disabled(count == 0)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         let marked: Vec<String> = std::mem::take(&mut this.marked).into_iter().collect();
@@ -610,19 +1273,24 @@ impl Manager {
             queue = queue.child(
                 h_flex()
                     .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Build queue"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr("build.queue").to_owned()),
+                    )
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("one at a time · cargo build --release"),
+                            .child(tr("build.queue.note").to_owned()),
                     )
                     .child(div().flex_1())
                     .child(
                         Button::new("clear-finished")
                             .ghost()
                             .small()
-                            .label("Clear finished")
+                            .icon(IconName::ListX)
+                            .label(tr("build.clear_finished"))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.queue.clear_finished();
                                 cx.notify();
@@ -631,10 +1299,10 @@ impl Manager {
             );
             for job in &jobs {
                 let tag = match &job.state {
-                    BuildState::Queued => Tag::secondary().child("Queued"),
-                    BuildState::Building => Tag::info().child("Building"),
-                    BuildState::Done => Tag::success().child("Built"),
-                    BuildState::Failed(_) => Tag::danger().child("Failed"),
+                    BuildState::Queued => Tag::secondary().child(tr("build.state.queued").to_owned()),
+                    BuildState::Building => Tag::info().child(tr("build.state.building").to_owned()),
+                    BuildState::Done => Tag::success().child(tr("build.state.done").to_owned()),
+                    BuildState::Failed(_) => Tag::danger().child(tr("build.state.failed").to_owned()),
                 };
                 let detail = match &job.state {
                     BuildState::Failed(reason) => reason.clone(),
@@ -650,7 +1318,7 @@ impl Manager {
                                 .font_family(theme.mono_font_family.clone())
                                 .child(job.version.clone()),
                         )
-                        .child(tag)
+                        .child(appear(format!("job-{}-{}", job.version, job.state.label()), tag))
                         .child(
                             div()
                                 .flex_1()
@@ -669,11 +1337,7 @@ impl Manager {
         }
         let mut body = v_flex()
             .gap_4()
-            .child(title(
-                "Build",
-                "Mark versions and build them in release. Building a version that is already built replaces its executable.",
-                &theme,
-            ))
+            .child(title(tr("build.title"), tr("build.subtitle"), &theme))
             .child(toolbar)
             .child(table)
             .child(queue);
@@ -681,10 +1345,11 @@ impl Manager {
             body = body.child(div().text_color(theme.danger).child(err.clone()));
         }
         if self.catalog.packages.is_empty() {
-            body = body.child(div().text_color(theme.muted_foreground).child(format!(
-                "No simulator packages in {}. Start the interface with the folder as argument, or set CAMAZOTZ_SIMS_ROOT.",
-                self.paths.root.display()
-            )));
+            body = body.child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child(trf("build.empty", &[("root", &self.paths.root.display().to_string())])),
+            );
         }
         scroll("build-screen", body)
     }
@@ -693,7 +1358,9 @@ impl Manager {
         let Field {
             key,
             label,
+            flag,
             help,
+            hint,
             placeholder,
             choices,
         } = field;
@@ -701,11 +1368,17 @@ impl Manager {
         let theme = cx.theme().clone();
         let mut column = v_flex()
             .gap_1()
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label.to_owned()))
+            .child(label_row(key, label, flag, help, &theme))
             .child(Input::new(&state).small());
         if !choices.is_empty() {
             let mut row = h_flex().gap_1().flex_wrap();
-            let current = state.read(cx).value().to_string();
+            // Vazio vale o padrão, que é o texto de exemplo do campo.
+            let typed = state.read(cx).value().to_string();
+            let current = if typed.is_empty() {
+                placeholder.to_owned()
+            } else {
+                typed
+            };
             for choice in choices {
                 let value = choice.clone();
                 let target = state.clone();
@@ -714,6 +1387,11 @@ impl Manager {
                         .xsmall()
                         .ghost()
                         .selected(current == *choice)
+                        .icon(if current == *choice {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::Circle
+                        })
                         .label(choice.clone())
                         .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
                             let value = value.clone();
@@ -723,39 +1401,85 @@ impl Manager {
             }
             column = column.child(row);
         }
-        if !help.is_empty() {
+        if !hint.is_empty() {
             column = column.child(
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(first_sentence(help)),
+                    .child(hint.to_owned()),
             );
         }
         column.into_any_element()
+    }
+
+    /// Uma opção do simulador: interruptor para as que só ligam, campo para as que recebem valor.
+    fn option_field(&mut self, option: &OptionSpec, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if option.kind == OptionKind::Flag {
+            return self.flag(option, cx);
+        }
+        let placeholder = option
+            .default
+            .clone()
+            .or_else(|| option.value_name.clone())
+            .unwrap_or_default();
+        let mut hint = match &option.default {
+            Some(default) => trf("run.default", &[("value", default)]),
+            None => tr("run.no_default").to_owned(),
+        };
+        if option.kind == OptionKind::Repeated {
+            hint = format!("{hint} · {}", tr("run.several"));
+        }
+        let help = i18n::option_help(&option.name, &option.help);
+        let label = i18n::option_label(&option.name);
+        self.field(
+            Field {
+                key: &format!("opt:{}", option.name),
+                label: &label,
+                flag: Some(&option.name),
+                help: &help,
+                hint: &hint,
+                placeholder: &placeholder,
+                choices: &option.choices,
+            },
+            window,
+            cx,
+        )
     }
 
     fn flag(&mut self, option: &OptionSpec, cx: &mut Context<Self>) -> AnyElement {
         let name = option.name.clone();
         let on = self.flags.get(&name).copied().unwrap_or(false);
         let theme = cx.theme().clone();
+        let help = i18n::option_help(&name, &option.help);
         v_flex()
             .gap_1()
+            .child(label_row(
+                &format!("opt:{name}"),
+                &i18n::option_label(&name),
+                Some(&name),
+                &help,
+                &theme,
+            ))
             .child(
                 Switch::new(SharedString::from(format!("flag-{name}")))
                     .checked(on)
-                    .label(format!("--{name}"))
+                    .label(tr(if on { "switch.on" } else { "switch.off" }))
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                         this.flags.insert(name.clone(), *checked);
                         cx.notify();
                     })),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(first_sentence(&option.help)),
-            )
             .into_any_element()
+    }
+
+    /// Troca o texto de exemplo dos campos de salvar para o idioma atual, mantendo o que já foi digitado.
+    fn relabel_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (key, placeholder) in [("save:name", tr("run.name")), ("save:note", tr("run.note"))] {
+            let value = self.text(key, cx);
+            self.inputs.remove(key);
+            let state = self.input(key, placeholder, window, cx);
+            state.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
     }
 
     fn run_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -773,6 +1497,7 @@ impl Manager {
             picker = picker.child(
                 Button::new(SharedString::from(format!("pick-{id}")))
                     .small()
+                    .icon(IconName::Package)
                     .label(id.clone())
                     .selected(self.version.as_ref() == Some(id))
                     .disabled(!runnable)
@@ -787,7 +1512,9 @@ impl Manager {
             .child(
                 Button::new("mode-simple")
                     .small()
-                    .label("Simple")
+                    .icon(IconName::Gauge)
+                    .label(tr("run.simple"))
+                    .tooltip(tr("run.simple.tip"))
                     .selected(self.mode == Mode::Simple)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.mode = Mode::Simple;
@@ -797,7 +1524,9 @@ impl Manager {
             .child(
                 Button::new("mode-advanced")
                     .small()
-                    .label("Advanced")
+                    .icon(IconName::SlidersHorizontal)
+                    .label(tr("run.advanced"))
+                    .tooltip(tr("run.advanced.tip"))
                     .selected(self.mode == Mode::Advanced)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.mode = Mode::Advanced;
@@ -807,11 +1536,7 @@ impl Manager {
         let Some(version) = self.current_version().cloned() else {
             let body = v_flex()
                 .gap_4()
-                .child(title(
-                    "Run",
-                    "Choose a version that has an executable (build it first).",
-                    &theme,
-                ))
+                .child(title(tr("run.title"), tr("run.pick"), &theme))
                 .child(picker);
             return scroll("run-screen", body);
         };
@@ -827,13 +1552,14 @@ impl Manager {
         };
         let columns = if form_width >= 600.0 { 2 } else { 1 };
 
-        let mut fleet = grid(columns);
-        fleet = fleet
+        let mut fleet = grid(columns)
             .child(self.field(
                 Field {
                     key: "instances",
-                    label: "Instances",
-                    help: "Devices in the process, 1 to 4294967295.",
+                    label: tr("field.instances"),
+                    flag: Some("instances"),
+                    help: tr("field.instances.help"),
+                    hint: tr("field.instances.hint"),
                     placeholder: "1",
                     choices: &[],
                 },
@@ -843,8 +1569,10 @@ impl Manager {
             .child(self.field(
                 Field {
                     key: "listen",
-                    label: "First address",
-                    help: "The others follow by port, then by IP when the ports run out.",
+                    label: tr("field.listen"),
+                    flag: Some("listen"),
+                    help: tr("field.listen.help"),
+                    hint: tr("field.listen.hint"),
                     placeholder: "127.0.0.1:20000",
                     choices: &[],
                 },
@@ -853,100 +1581,123 @@ impl Manager {
             ));
         if !version.channels.is_empty() {
             let separate = self.separate_ports;
+            let hint = trf("field.separate.hint", &[("channels", &version.channels.join(", "))]);
             fleet = fleet.child(
                 v_flex()
                     .gap_1()
+                    .child(label_row(
+                        "separate",
+                        tr("field.separate"),
+                        None,
+                        tr("field.separate.help"),
+                        &theme,
+                    ))
                     .child(
                         Switch::new("separate-ports")
                             .checked(separate)
-                            .label("Separate ports per channel")
+                            .label(tr(if separate { "switch.on" } else { "switch.off" }))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.separate_ports = *checked;
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
-                        "Channels: {}. Off: every channel answers on each instance's port.",
-                        version.channels.join(", ")
-                    ))),
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(hint)),
             );
         }
+        let mut form = v_flex()
+            .gap_4()
+            .child(group_panel(tr("group.fleet"), tr("group.fleet.note"), fleet, &theme));
 
-        let mut simulator = grid(columns);
-        let mut shown = 0;
-        for option in options.iter().filter(|option| advanced || option.simple) {
-            shown += 1;
-            let element = match option.kind {
-                OptionKind::Flag => self.flag(option, cx),
-                OptionKind::Value | OptionKind::Repeated => {
-                    let placeholder = option
-                        .default
-                        .clone()
-                        .or_else(|| option.value_name.clone())
-                        .unwrap_or_default();
-                    let label = if option.kind == OptionKind::Repeated {
-                        format!("--{} (several: separate with ;)", option.name)
-                    } else {
-                        format!("--{}", option.name)
-                    };
-                    self.field(
-                        Field {
-                            key: &format!("opt:{}", option.name),
-                            label: &label,
-                            help: &option.help,
-                            placeholder: &placeholder,
-                            choices: &option.choices,
-                        },
-                        window,
-                        cx,
-                    )
-                }
-            };
-            simulator = simulator.child(element);
+        // As opções do simulador, cada uma no grupo dela e na ordem que o grupo lista.
+        let mut groups: Vec<(&str, Vec<OptionSpec>)> =
+            i18n::GROUPS.iter().map(|(group, _)| (*group, Vec::new())).collect();
+        groups.push(("other", Vec::new()));
+        let mut hidden = 0;
+        for option in &options {
+            if !(advanced || option.simple) {
+                hidden += 1;
+                continue;
+            }
+            let group = i18n::group_of(&option.name);
+            if let Some((_, members)) = groups.iter_mut().find(|(name, _)| *name == group) {
+                members.push(option.clone());
+            }
         }
-
-        let mut package = grid(columns);
-        let extras: Vec<_> = version
-            .extra
-            .iter()
-            .filter(|option| advanced || option.simple)
-            .cloned()
-            .collect();
-        for option in &extras {
-            package = package.child(self.field(
-                Field {
-                    key: &format!("env:{}", option.name),
-                    label: &option.name,
-                    help: &option.help,
-                    placeholder: option.default.as_deref().unwrap_or(""),
-                    choices: &option.choices,
-                },
-                window,
-                cx,
+        for (group, mut members) in groups {
+            if members.is_empty() {
+                continue;
+            }
+            let order = i18n::GROUPS
+                .iter()
+                .find(|(name, _)| *name == group)
+                .map(|(_, names)| *names)
+                .unwrap_or(&[]);
+            members.sort_by_key(|option| order.iter().position(|name| *name == option.name).unwrap_or(usize::MAX));
+            let mut cells = grid(columns);
+            for option in &members {
+                cells = cells.child(self.option_field(option, window, cx));
+            }
+            form = form.child(group_panel(
+                tr(&format!("group.{group}")),
+                tr(&format!("group.{group}.note")),
+                cells,
+                &theme,
             ));
         }
 
-        let mut form = v_flex().gap_5().child(section("Fleet", fleet, &theme)).child(section(
-            if advanced {
-                "Simulator options"
-            } else {
-                "Simulator options (Advanced shows every one)"
-            },
-            if shown == 0 {
-                grid(1).child(div().text_sm().text_color(theme.muted_foreground).child("None"))
-            } else {
-                simulator
-            },
-            &theme,
-        ));
+        let extras: Vec<_> = version
+            .extra
+            .iter()
+            .filter(|option| {
+                let shown = advanced || option.simple;
+                if !shown {
+                    hidden += 1;
+                }
+                shown
+            })
+            .cloned()
+            .collect();
         if !extras.is_empty() {
-            form = form.child(section("Package options", package, &theme));
+            let mut cells = grid(columns);
+            for option in &extras {
+                let hint = match &option.default {
+                    Some(default) => trf("run.default", &[("value", default)]),
+                    None => tr("run.no_default").to_owned(),
+                };
+                cells = cells.child(self.field(
+                    Field {
+                        key: &format!("env:{}", option.name),
+                        label: &option.name,
+                        flag: None,
+                        help: &option.help,
+                        hint: &hint,
+                        placeholder: option.default.as_deref().unwrap_or(""),
+                        choices: &option.choices,
+                    },
+                    window,
+                    cx,
+                ));
+            }
+            form = form.child(group_panel(
+                tr("group.package"),
+                tr("group.package.note"),
+                cells,
+                &theme,
+            ));
         } else if advanced {
             form = form.child(
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("This package declares no options of its own (sims.toml)."),
+                    .child(tr("group.package.none")),
+            );
+        }
+        if hidden > 0 && !advanced {
+            form = form.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(trf("run.more", &[("count", &hidden.to_string())])),
             );
         }
 
@@ -956,8 +1707,8 @@ impl Manager {
             .to_config(&options)
             .map(|config| model::count(config.instances.into()))
             .unwrap_or_else(|_| "?".to_owned());
-        let name = self.input("save:name", "configuration name", window, cx);
-        let note = self.input("save:note", "note (optional)", window, cx);
+        let name = self.input("save:name", tr("run.name"), window, cx);
+        let note = self.input("save:note", tr("run.note"), window, cx);
         let footer = h_flex()
             .flex_wrap()
             .gap_2()
@@ -967,7 +1718,8 @@ impl Manager {
             .child(
                 Button::new("copy")
                     .ghost()
-                    .label("Copy as command")
+                    .icon(IconName::Copy)
+                    .label(tr("run.copy"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_command(cx))),
             )
             .child(div().flex_1())
@@ -976,27 +1728,30 @@ impl Manager {
             .child(
                 Button::new("save")
                     .outline()
-                    .label("Save")
+                    .icon(IconName::Save)
+                    .label(tr("run.save"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
             )
             .child(
                 Button::new("start")
                     .primary()
-                    .label(format!("Run {instances} instance(s)"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start(cx))),
+                    .icon(IconName::Play)
+                    .label(trf("run.start", &[("count", &instances)]))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        let _ = this.start(cx);
+                    })),
             );
-        let loaded = self
-            .loaded_from
-            .as_ref()
-            .map(|name| format!(" · from “{name}”"))
-            .unwrap_or_default();
+        let subtitle = match &self.loaded_from {
+            Some(name) => trf("run.from", &[("version", &id), ("name", name)]),
+            None => id.clone(),
+        };
         let head = h_flex()
             .gap_3()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(title("Run", &format!("{id}{loaded}"), &theme)),
+                    .child(title(tr("run.title"), &subtitle, &theme)),
             )
             .child(mode);
         let work = if side_preview {
@@ -1022,7 +1777,13 @@ impl Manager {
         let theme = cx.theme().clone();
         let config = match self.form(cx).to_config(options) {
             Ok(config) => config,
-            Err(err) => return panel("Addresses", div().text_sm().text_color(theme.danger).child(err), &theme),
+            Err(err) => {
+                return panel(
+                    tr("preview.addresses"),
+                    div().text_sm().text_color(theme.danger).child(err),
+                    &theme,
+                );
+            }
         };
         let mut column = v_flex().gap_4();
         match run::plan(version, &config) {
@@ -1033,11 +1794,11 @@ impl Manager {
                 for conflict in conflicts {
                     addresses = addresses.child(div().text_sm().text_color(theme.danger).child(conflict));
                 }
-                column = column.child(panel("Addresses", addresses, &theme));
+                column = column.child(panel(tr("preview.addresses"), addresses, &theme));
             }
             Err(err) => {
                 column = column.child(panel(
-                    "Addresses",
+                    tr("preview.addresses"),
                     div().text_sm().text_color(theme.danger).child(err.to_string()),
                     &theme,
                 ))
@@ -1047,11 +1808,7 @@ impl Manager {
             column = column.child(div().text_sm().text_color(theme.danger).child(err.to_string()));
         }
         let changes = configs::summary(&config, version, options);
-        column = column.child(panel(
-            "Changes from the defaults",
-            changes_table(&changes, &theme),
-            &theme,
-        ));
+        column = column.child(panel(tr("preview.changes"), changes_table(&changes, &theme), &theme));
         column.into_any_element()
     }
 
@@ -1067,10 +1824,10 @@ impl Manager {
                 .border_b_1()
                 .border_color(theme.border)
                 .gap_2()
-                .child(div().flex_1().min_w(px(100.0)).child("Name"))
-                .child(div().w(px(180.0)).child("Simulator"))
-                .child(div().w(px(80.0)).text_right().child("Instances"))
-                .child(div().w(px(70.0)).text_right().child("Changes")),
+                .child(div().flex_1().min_w(px(100.0)).child(tr("saved.col.name")))
+                .child(div().w(px(180.0)).child(tr("saved.col.simulator")))
+                .child(div().w(px(80.0)).text_right().child(tr("running.col.instances")))
+                .child(div().w(px(70.0)).text_right().child(tr("saved.col.changes"))),
         );
         let summaries: Vec<(SavedConfig, Vec<Change>)> = self
             .configs
@@ -1139,74 +1896,92 @@ impl Manager {
                     .p_3()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Nothing saved yet. Save a configuration from the Run screen."),
+                    .child(tr("saved.empty")),
             );
         }
-        let detail =
-            summaries
-                .iter()
-                .find(|(saved, _)| self.selected_config.as_ref() == Some(&saved.name))
-                .map(|(saved, changes)| {
-                    let for_edit = saved.clone();
-                    let for_run = saved.clone();
-                    let name = saved.name.clone();
-                    v_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(saved.name.clone()),
-                        )
-                        .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
-                            "{} · {}",
-                            saved.version,
-                            if saved.description.is_empty() {
-                                "no note".to_owned()
-                            } else {
-                                saved.description.clone()
-                            }
-                        )))
-                        .child(changes_table(changes, &theme))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(Button::new("delete-config").danger().ghost().label("Delete").on_click(
-                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.notice = Some(match configs::delete(&this.paths, &name) {
-                                            Ok(()) => Notice {
-                                                error: false,
-                                                text: format!("Deleted “{name}”"),
+        let detail = summaries
+            .iter()
+            .find(|(saved, _)| self.selected_config.as_ref() == Some(&saved.name))
+            .map(|(saved, changes)| {
+                let for_edit = saved.clone();
+                let for_run = saved.clone();
+                let name = saved.name.clone();
+                v_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(saved.name.clone()),
+                    )
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                        "{} · {}",
+                        saved.version,
+                        if saved.description.is_empty() {
+                            tr("saved.no_note").to_owned()
+                        } else {
+                            saved.description.clone()
+                        }
+                    )))
+                    .child(changes_table(changes, &theme))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("delete-config")
+                                    .danger()
+                                    .ghost()
+                                    .icon(IconName::Trash)
+                                    .label(tr("saved.delete"))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                        let name = name.clone();
+                                        this.confirm(
+                                            trf("saved.delete.title", &[("name", &name)]),
+                                            tr("saved.delete.body").to_owned(),
+                                            tr("saved.delete.confirm"),
+                                            window,
+                                            cx,
+                                            move |this, cx| {
+                                                this.notice = Some(match configs::delete(&this.paths, &name) {
+                                                    Ok(()) => Notice {
+                                                        error: false,
+                                                        text: trf("saved.deleted", &[("name", &name)]),
+                                                    },
+                                                    Err(err) => error(err.to_string()),
+                                                });
+                                                this.reload_configs();
+                                                cx.notify();
                                             },
-                                            Err(err) => error(err.to_string()),
-                                        });
-                                        this.reload_configs();
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(div().flex_1())
-                                .child(Button::new("edit-config").outline().label("Edit").on_click(cx.listener(
-                                    move |this, _: &ClickEvent, window, cx| {
+                                        );
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("edit-config")
+                                    .outline()
+                                    .icon(IconName::Pencil)
+                                    .label(tr("saved.edit"))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                         this.load_config(&for_edit, window, cx);
                                         this.screen = Screen::Run;
                                         cx.notify();
-                                    },
-                                )))
-                                .child(Button::new("run-config").primary().label("Run").on_click(cx.listener(
-                                    move |this, _: &ClickEvent, window, cx| {
+                                    })),
+                            )
+                            .child(
+                                Button::new("run-config")
+                                    .primary()
+                                    .icon(IconName::Play)
+                                    .label(tr("saved.run"))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                         this.load_config(&for_run, window, cx);
-                                        this.start(cx);
-                                    },
-                                ))),
-                        )
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| div().into_any_element());
-        let header = title(
-            "Saved configurations",
-            "Each one keeps a version and its run settings. Edit loads it into the Run screen.",
-            &theme,
-        );
+                                        let _ = this.start(cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .unwrap_or_else(|| div().into_any_element());
+        let header = title(tr("saved.title"), tr("saved.subtitle"), &theme);
         if content_width(window) < 1060.0 {
             let detail = div()
                 .p_4()
@@ -1254,14 +2029,16 @@ impl Manager {
                 .text_color(theme.muted_foreground)
                 .border_b_1()
                 .border_color(theme.border)
-                .child(div().flex_1().min_w(px(90.0)).child("Run"))
-                .child(div().w(px(170.0)).child("Simulator"))
-                .child(div().w(px(70.0)).text_right().child("Instances"))
-                .when(wide, |row| row.child(div().w(px(190.0)).child("Addresses")))
+                .child(div().flex_1().min_w(px(90.0)).child(tr("running.col.run")))
+                .child(div().w(px(170.0)).child(tr("saved.col.simulator")))
+                .child(div().w(px(70.0)).text_right().child(tr("running.col.instances")))
+                .when(wide, |row| {
+                    row.child(div().w(px(190.0)).child(tr("running.col.addresses")))
+                })
                 .child(div().w(px(60.0)).text_right().child("CPU"))
                 .child(div().w(px(80.0)).text_right().child("RAM"))
-                .when(wide, |row| row.child(div().w(px(80.0)).child("Up")))
-                .child(div().w(px(76.0)).child("State"))
+                .when(wide, |row| row.child(div().w(px(80.0)).child(tr("running.col.up"))))
+                .child(div().w(px(76.0)).child(tr("running.col.state")))
                 .child(div().w(px(64.0))),
         );
         for row in &self.runs {
@@ -1283,10 +2060,11 @@ impl Manager {
                 })
                 .unwrap_or_default();
             let state = if row.status.alive {
-                Tag::success().child("Running")
+                Tag::success().child(tr("running.alive"))
             } else {
-                Tag::secondary().child("Exited")
+                Tag::secondary().child(tr("running.exited"))
             };
+            let state = appear(format!("state-{id}-{}", row.status.alive), state);
             table = table.child(
                 h_flex()
                     .id(SharedString::from(format!("run-{id}")))
@@ -1358,11 +2136,20 @@ impl Manager {
                     })
                     .child(div().w(px(76.0)).child(state))
                     .child(
-                        div().w(px(64.0)).child(
+                        div().w(px(84.0)).child(
                             Button::new(SharedString::from(format!("stop-{stop_id}")))
                                 .ghost()
                                 .xsmall()
-                                .label(if row.status.alive { "Stop" } else { "Remove" })
+                                .icon(if row.status.alive {
+                                    IconName::CircleStop
+                                } else {
+                                    IconName::Trash
+                                })
+                                .label(tr(if row.status.alive {
+                                    "running.stop"
+                                } else {
+                                    "running.remove"
+                                }))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.stop(vec![stop_id.clone()], cx);
                                 })),
@@ -1376,28 +2163,30 @@ impl Manager {
                     .p_3()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Nothing running. Start a fleet from the Run screen."),
+                    .child(tr("running.empty")),
             );
         }
         let all: Vec<String> = self.runs.iter().map(|row| row.status.record.id.clone()).collect();
         let ended = self.runs.iter().any(|row| !row.status.alive);
         let head = h_flex()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(title(
-                "Running",
-                "CPU is the process's share of one core over the last second; RAM is resident memory.",
-                &theme,
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(title(tr("running.title"), tr("running.subtitle"), &theme)),
+            )
             .child(
                 Button::new("clean")
                     .ghost()
-                    .label("Remove exited")
+                    .icon(IconName::ListX)
+                    .label(tr("running.remove_exited"))
                     .disabled(!ended)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.notice = Some(match run::clean(&this.paths) {
                             Ok(count) => Notice {
                                 error: false,
-                                text: format!("Removed {count} exited run(s)"),
+                                text: trf("running.removed", &[("count", &count.to_string())]),
                             },
                             Err(err) => error(err.to_string()),
                         });
@@ -1409,10 +2198,19 @@ impl Manager {
                 Button::new("stop-all")
                     .danger()
                     .outline()
-                    .label("Stop all")
+                    .icon(IconName::CircleStop)
+                    .label(tr("running.stop_all"))
                     .disabled(all.is_empty())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.stop(all.clone(), cx);
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        let all = all.clone();
+                        this.confirm(
+                            trf("running.stop_all.title", &[("count", &all.len().to_string())]),
+                            tr("running.stop_all.body").to_owned(),
+                            tr("running.stop_all.confirm"),
+                            window,
+                            cx,
+                            move |this, cx| this.stop(all.clone(), cx),
+                        );
                     })),
             );
         let selected = self
@@ -1425,7 +2223,7 @@ impl Manager {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Output"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("running.output")))
                         .child(
                             div()
                                 .text_xs()
@@ -1440,7 +2238,7 @@ impl Manager {
             None => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("Select a run to see its output.")
+                .child(tr("running.select"))
                 .into_any_element(),
         };
         scroll(
@@ -1459,10 +2257,12 @@ impl Render for Manager {
             Screen::Running => self.running_screen(window, cx),
         };
         let notice = self.notice(cx);
+        let key = SharedString::from(format!("screen-{:?}-{:?}", self.screen, self.mode));
+        let intro = self.intro.map(|step| self.intro_overlay(step, cx));
         let theme = cx.theme();
         h_flex()
             .size_full()
-            .bg(theme.background)
+            .relative()
             .text_color(theme.foreground)
             .child(self.sidebar(cx))
             .child(
@@ -1471,8 +2271,13 @@ impl Render for Manager {
                     .min_w_0()
                     .h_full()
                     .children(notice.map(|notice| div().px_6().pt_4().child(notice)))
-                    .child(div().flex_1().min_h_0().child(screen)),
+                    .child(div().flex_1().min_h_0().relative().child(screen).with_animation(
+                        key,
+                        Animation::new(TRANSITION).with_easing(ease_out_quint()),
+                        |screen, delta| screen.opacity(delta).top(px(10.0 * (1.0 - delta))),
+                    )),
             )
+            .children(intro)
     }
 }
 
@@ -1506,21 +2311,16 @@ fn error(text: impl Into<String>) -> Notice {
     }
 }
 
-/// Maior ajuda mostrada sob um campo; o resto está em `camazotz sims options`.
-const HELP_CHARS: usize = 110;
-
-fn first_sentence(help: &str) -> String {
-    let line = help.lines().next().unwrap_or_default();
-    let sentence = match line.find(". ") {
-        Some(end) => &line[..=end],
-        None => line,
-    };
-    if sentence.chars().count() <= HELP_CHARS {
-        return sentence.to_owned();
-    }
-    let cut: String = sentence.chars().take(HELP_CHARS).collect();
-    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
-    format!("{cut}…")
+/// Entra com um esmaecimento; um `id` novo (por exemplo, com o estado nele) toca a entrada de novo.
+fn appear(id: String, body: impl IntoElement) -> AnyElement {
+    div()
+        .child(body)
+        .with_animation(
+            SharedString::from(id),
+            Animation::new(TRANSITION).with_easing(ease_out_quint()),
+            |element, delta| element.opacity(delta),
+        )
+        .into_any_element()
 }
 
 fn scroll(id: &str, body: impl IntoElement) -> AnyElement {
@@ -1545,22 +2345,81 @@ fn title(text: &str, subtitle: &str, theme: &gpui_kit::component::theme::Theme) 
         .into_any_element()
 }
 
-fn grid(columns: u16) -> Div {
-    div().grid().grid_cols(columns).gap_x_5().gap_y_4()
+/// O rótulo de um campo: o nome, o (?) com a ajuda inteira ao passar o mouse e, à direita, a opção da linha de comando.
+fn label_row(
+    key: &str,
+    label: &str,
+    flag: Option<&str>,
+    help: &str,
+    theme: &gpui_kit::component::theme::Theme,
+) -> AnyElement {
+    let help = help.to_owned();
+    let mono = theme.mono_font_family.clone();
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label.to_owned()))
+        .when(!help.is_empty(), |row| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("help-{key}")))
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(IconName::CircleQuestionMark).xsmall())
+                    .tooltip(move |window, cx| {
+                        let help = help.clone();
+                        Tooltip::element(move |_, _| div().max_w(px(340.0)).text_sm().child(help.clone()))
+                            .build(window, cx)
+                    }),
+            )
+        })
+        .when_some(flag, |row, flag| {
+            row.child(div().flex_1()).child(
+                div()
+                    .text_xs()
+                    .font_family(mono)
+                    .text_color(theme.muted_foreground)
+                    .child(format!("--{flag}")),
+            )
+        })
+        .into_any_element()
 }
 
-fn section(label: &str, body: impl IntoElement, theme: &gpui_kit::component::theme::Theme) -> AnyElement {
+/// Um grupo do formulário: título, uma linha dizendo para que serve e os campos.
+fn group_panel(
+    label: &str,
+    note: &str,
+    body: impl IntoElement,
+    theme: &gpui_kit::component::theme::Theme,
+) -> AnyElement {
     v_flex()
         .gap_3()
+        .p_4()
+        .rounded_lg()
+        .bg(theme.group_box)
+        .border_1()
+        .border_color(theme.border)
         .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.muted_foreground)
-                .child(label.to_uppercase()),
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(label.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(note.to_owned()),
+                ),
         )
         .child(body)
         .into_any_element()
+}
+
+fn grid(columns: u16) -> Div {
+    div().grid().grid_cols(columns).gap_x_5().gap_y_4()
 }
 
 fn panel(label: &str, body: impl IntoElement, theme: &gpui_kit::component::theme::Theme) -> AnyElement {
@@ -1604,7 +2463,7 @@ fn changes_table(changes: &[Change], theme: &gpui_kit::component::theme::Theme) 
         return div()
             .text_sm()
             .text_color(theme.muted_foreground)
-            .child("Everything at the defaults.")
+            .child(tr("preview.defaults"))
             .into_any_element();
     }
     let mut table = v_flex().gap_1().text_sm();
@@ -1612,9 +2471,9 @@ fn changes_table(changes: &[Change], theme: &gpui_kit::component::theme::Theme) 
         h_flex()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(div().w(px(150.0)).child("Option"))
-            .child(div().w(px(110.0)).child("Default"))
-            .child(div().flex_1().child("Value")),
+            .child(div().w(px(150.0)).child(tr("preview.option")))
+            .child(div().w(px(110.0)).child(tr("preview.default")))
+            .child(div().flex_1().child(tr("preview.value"))),
     );
     for change in changes {
         table = table.child(
