@@ -102,8 +102,8 @@ pub struct RunArgs {
     /// Also save the configuration under this name.
     #[arg(long, value_name = "NAME")]
     pub save: Option<String>,
-    /// Note kept with `--save`.
-    #[arg(long, value_name = "TEXT", requires = "save")]
+    /// Note kept with the saved configuration (`--save`, or `config save`).
+    #[arg(long, value_name = "TEXT")]
     pub description: Option<String>,
     /// Print JSON.
     #[arg(long)]
