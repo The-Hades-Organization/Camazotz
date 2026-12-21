@@ -4,7 +4,7 @@
 use aes::{Aes128, Aes256};
 use aes_gcm::aead::{Aead as _, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
-use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -168,9 +168,9 @@ pub fn suite_name(id: u16) -> String {
 
 /// HMAC com o hash escolhido em tempo de execução.
 fn hmac(hash: MacHash, key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
-    fn run<M: Mac + hmac::digest::KeyInit>(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+    fn run<M: Mac + KeyInit>(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
         // HMAC aceita chave de qualquer tamanho.
-        let mut mac = <M as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+        let mut mac = <M as KeyInit>::new_from_slice(key).expect("HMAC accepts any key length");
         for part in parts {
             mac.update(part);
         }
@@ -387,13 +387,13 @@ impl RecordKey {
                 let mut decryptor = cbc::Decryptor::<Aes128>::new_from_slices(&self.key, iv).map_err(|_| BadRecord)?;
                 blocks
                     .iter_mut()
-                    .for_each(|block| decryptor.decrypt_block_mut(block.into()));
+                    .for_each(|block| decryptor.decrypt_block(block.into()));
             }
             32 => {
                 let mut decryptor = cbc::Decryptor::<Aes256>::new_from_slices(&self.key, iv).map_err(|_| BadRecord)?;
                 blocks
                     .iter_mut()
-                    .for_each(|block| decryptor.decrypt_block_mut(block.into()));
+                    .for_each(|block| decryptor.decrypt_block(block.into()));
             }
             _ => return Err(BadRecord),
         }
@@ -436,10 +436,8 @@ const AEAD_NONCE_LEN: usize = 12;
 
 fn aead_open(aead: AeadKind, key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, BadRecord> {
     let payload = Payload { msg: sealed, aad };
-    // `into` entra em pânico com tamanho errado; todo AEAD aqui usa nonce de 12 bytes.
-    if nonce.len() != AEAD_NONCE_LEN {
-        return Err(BadRecord);
-    }
+    // Todo AEAD aqui usa nonce de 12 bytes; outro tamanho é registro inválido.
+    let nonce: &[u8; AEAD_NONCE_LEN] = nonce.try_into().map_err(|_| BadRecord)?;
     let nonce = nonce.into();
     match aead {
         AeadKind::Aes128Gcm => Aes128Gcm::new_from_slice(key)
