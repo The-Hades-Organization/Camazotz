@@ -18,7 +18,7 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 | Simulation | Specification | Fake device or client; session log; `diff` | `camazotz-sim` |
 | Outputs | Specification | Report, diagram, dissector, generated simulator crate | `camazotz-emit` |
 
-`camazotz-cli` wires the stages into commands (`infer`, `relay`, `simulate`, `diff`, `emit`, `sims`) and hosts the terminal UI. `camazotz-sims` manages folders of generated simulators (catalogue, builds, runs, saved configurations, MCP server); see [sims-manager.md](sims-manager.md).
+`camazotz-cli` wires the stages into commands (`infer`, `relay`, `simulate`, `diff`, `emit`, `sims`) and hosts the terminal UI. `camazotz-sims` manages folders of generated simulators (catalogue, builds, runs, saved configurations, MCP server); see [sims-manager.md](sims-manager.md). Its desktop interface lives in `gui/`, a workspace of its own (Rust 1.100).
 
 ## Principles
 
