@@ -1,0 +1,25 @@
+# A interface gráfica fica fora do workspace principal: o gpui-kit exige Rust 1.100, e o resto do projeto segue o
+# MSRV 1.88 (docs/decisions.md).
+[workspace]
+
+[package]
+name = "camazotz-sims-gui"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+repository = "https://github.com/The-Hades-Organization/Camazotz"
+authors = ["Hadson Ramalho"]
+license = "MIT"
+description = "Desktop interface for the Camazotz simulator manager"
+
+[dependencies]
+camazotz-sims = { path = "../crates/camazotz-sims" }
+gpui-kit = "1.1.0"
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

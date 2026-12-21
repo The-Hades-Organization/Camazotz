@@ -2,6 +2,25 @@
 
 `camazotz sims` manages a folder of simulators made with `emit simulator`: it builds the versions you choose, runs fleets of them in the background with any of their options, saves run configurations under a name, and shows what each running fleet uses. The same operations are served over MCP by `camazotz sims mcp` ([sims-mcp.md](sims-mcp.md)). The core is the `camazotz-sims` crate; the CLI and the MCP server are thin layers over it.
 
+## The desktop interface
+
+`gui/` holds a desktop interface over the same crate, built with [GPUI Kit](https://gpui-kit.com/) in the colours of the README banner (light or dark, following the system). It is a workspace of its own because GPUI Kit needs Rust 1.100 while the rest of the project keeps the 1.88 minimum:
+
+```sh
+cd gui && cargo run --release -- /path/to/simulators   # or CAMAZOTZ_SIMS_ROOT, or the current directory
+```
+
+A sidebar holds the four flows, one screen at a time:
+
+| Screen | Does |
+|---|---|
+| Build | packages and their versions (✓ built, ◦ ready executable only, ✕ last build failed); mark versions and build them in a queue, one at a time, with the cargo output |
+| Run | pick a version; **Simple** shows the instances, the first address and the options marked simple, **Advanced** every option of the simulator and of the package. The address plan, conflicts with running fleets and the changes from the defaults update as you type. *Copy as command* gives the exact command line; *Save* keeps the configuration under a name |
+| Saved configurations | each configuration with what it changes from the defaults (default struck through, value next to it); *Edit* loads it into Run, *Run* starts it |
+| Running | the runs with CPU (share of one core over the last second), resident memory, time up and state; *Stop*, *Stop all*, *Remove exited*, and the output of the selected run |
+
+The footer of the sidebar adds up the instances, CPU and memory of everything running. The interface keeps nothing of its own: it reads and writes the same configurations and run records as the CLI and the MCP server, so the three can be used side by side.
+
 ## The folder
 
 ```text

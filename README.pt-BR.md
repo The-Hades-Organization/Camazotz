@@ -147,7 +147,7 @@ Capture só o tráfego que você tem autorização para capturar. Em dispositivo
 
 ## Desenvolvimento
 
-Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). O gerenciador de simuladores está em [docs/sims-manager.md](docs/sims-manager.md) (CLI) e [docs/sims-mcp.md](docs/sims-mcp.md) (MCP). A documentação detalhada, em inglês, está em [`docs/`](docs).
+Rust 1.88 ou mais novo. Os comandos do CI estão no [CONTRIBUTING.md](CONTRIBUTING.md). Os alvos de teste ficam fora do repositório ([docs/targets.md](docs/targets.md)). O saneamento de capturas e especificações está em [docs/sanitizing.md](docs/sanitizing.md). O gerenciador de simuladores está em [docs/sims-manager.md](docs/sims-manager.md) (CLI e interface gráfica em `gui/`) e [docs/sims-mcp.md](docs/sims-mcp.md) (MCP). A documentação detalhada, em inglês, está em [`docs/`](docs).
 
 ## Licença
 

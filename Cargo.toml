@@ -10,6 +10,8 @@ members = [
     "crates/camazotz-sims",
     "crates/camazotz-cli",
 ]
+# A interface gráfica (gpui-kit, Rust 1.100) tem workspace próprio.
+exclude = ["gui"]
 
 [workspace.package]
 version = "0.4.0"
