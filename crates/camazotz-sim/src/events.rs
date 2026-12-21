@@ -132,7 +132,7 @@ pub(crate) fn prepare(script: &EventScript, plan: &Plan) -> Result<Vec<PreparedE
             )
         })?;
         let layout = message
-            .resolved(sample)
+            .resolved_layout(sample)
             .ok_or_else(|| bad(index, "the recorded message does not fit the type layout"))?;
 
         // Trocas sobre os bytes gravados; aplicadas da última para a primeira para os trechos seguirem válidos.

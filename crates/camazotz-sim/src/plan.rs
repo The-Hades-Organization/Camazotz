@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -23,7 +24,7 @@ use crate::dynamic::{
 };
 use crate::error::SimError;
 use crate::framing::{Delimiters, header_block_frame};
-use crate::identity::{Identity, IdentitySwap};
+use crate::identity::{Identity, IdentityPrep, IdentitySwap};
 use crate::json_body::{JsonBodyPlan, Patched, shift_rules};
 use crate::matcher::{
     carries_second_level_block, classify_in, classify_reply, flagged_opcode, header_shape, is_answered, signature_len,
@@ -31,14 +32,14 @@ use crate::matcher::{
 use crate::proof::Proof;
 use crate::recording::{RecordedMessage, Recording};
 use crate::selector::{
-    LOOSE, NEAREST, PROOF_REFUSED, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, Turns,
-    shared_fields, shared_tokens, similarity,
+    LOOSE, NEAREST, PROOF_REFUSED, SELECTOR, SELECTOR_NEAREST, SIMILAR, SelectorPlans, SelectorValues, TokenBag, Turns,
+    bag_similarity, field_spans, shared_spans, shared_tokens,
 };
 use crate::session_id::{Sequence, SessionIdGenerator, default_generator, is_assigned};
 use crate::state::{Cursor, DeviationKind, StatePolicy, Step};
 use crate::store::{DeviceStore, Values};
 use crate::timing::TimingPlan;
-use crate::tlv_body::{RequestKey, TlvPlan};
+use crate::tlv_body::{ParsedRequest, RequestKey, TlvPlan};
 use crate::wire::{NumberFormat, Place};
 
 /// Parecença mínima (fração dos tokens do maior pedido em comum) para responder com a troca mais próxima.
@@ -145,6 +146,10 @@ struct Exchange {
     /// Os blocos que a resposta gravada copia do pedido e o conteúdo do pedido sem eles; `None` quando a resposta não
     /// copia nada.
     copying_key: OnceLock<Option<(Vec<String>, Vec<u8>)>>,
+    /// Os trechos dos campos do pedido que a escolha entre pedidos de mesmo cabeçalho compara.
+    request_spans: OnceLock<Option<Vec<Option<Range<usize>>>>>,
+    /// Os tokens do pedido, contados para a busca do pedido mais parecido.
+    request_tokens: OnceLock<TokenBag>,
 }
 
 /// A troca escolhida para um pedido e por que a escolha saiu assim.
@@ -309,6 +314,8 @@ pub struct Plan {
     initial_first: Arc<Values>,
     /// Identidade fictícia que substitui serial e MAC gravados nas respostas.
     identity: Option<Arc<IdentitySwap>>,
+    /// O que a troca de identidade lê da gravação, montado na primeira instância e dividido com as outras.
+    identity_prep: Arc<OnceLock<IdentityPrep>>,
     /// Primeiro byte de cada tipo de pedido, quando todos têm um; serve para achar o próximo início de mensagem.
     request_starts: Option<Vec<u8>>,
     /// Byte de preenchimento que o cliente de um fluxo de texto por linha deixa depois do fim de linha; na gravação
@@ -463,6 +470,7 @@ impl Plan {
             initial_first: initial_first.into(),
             initial_last: initial_last.into(),
             identity: None,
+            identity_prep: Arc::default(),
             request_starts: None,
             line_padding: None,
             proof: None,
@@ -516,7 +524,10 @@ impl Plan {
     /// ocorrências no resto da mensagem). Recusa a identidade que aparece na captura, a menos que `allow_captured`.
     /// O plano devolvido tem a própria numeração de sessões atribuídas: instâncias não dividem estado.
     pub fn with_identity(mut self, identity: &Identity, allow_captured: bool) -> Result<Self, SimError> {
-        let swap = IdentitySwap::build(&self.spec, self.recorded_messages(), identity, allow_captured)?;
+        let prep = self
+            .identity_prep
+            .get_or_init(|| IdentityPrep::build(&self.spec, self.recorded_messages()));
+        let swap = IdentitySwap::build(&self.spec, prep, || self.recorded_messages(), identity, allow_captured)?;
         self.identity = Some(Arc::new(swap));
         self.assigned_sessions = Arc::default();
         Ok(self)
@@ -927,7 +938,7 @@ impl Plan {
     /// Guarda o id de sessão que o pedido traz: o do cliente vale sempre; o atribuído pelo dispositivo só quando a
     /// conexão ainda não tem um (o cliente o repete depois).
     fn adopt_session_id(&self, state: &mut SessionState, kind: usize, request: &[u8]) {
-        let Some(layout) = self.spec.messages[kind].resolved(request) else {
+        let Some(layout) = self.spec.messages[kind].resolved_layout(request) else {
             return;
         };
         for field in &layout.fields {
@@ -1027,7 +1038,7 @@ impl Plan {
                 if let Some(content) = self.tlv_request_content(kind, bytes, &echoed, &[]) {
                     return content;
                 }
-                let layout = ty.resolved(bytes)?;
+                let layout = ty.resolved_layout(bytes)?;
                 let body = body_field.and_then(|field| ty.field_span(bytes, field)).into_iter();
                 let written = self
                     .data
@@ -1041,12 +1052,22 @@ impl Plan {
                 ))
             };
             let wanted = comparable(request);
+            let request_spans = field_spans(ty, request);
             let same_header: Vec<(usize, &Exchange)> = of_kind
                 .iter()
                 .filter(|exchange| {
                     wanted.is_some() && *exchange.header_key.get_or_init(|| comparable(&exchange.request)) == wanted
                 })
-                .map(|exchange| (shared_fields(ty, request, &exchange.request), *exchange))
+                .map(|exchange| {
+                    let recorded = exchange
+                        .request_spans
+                        .get_or_init(|| field_spans(ty, &exchange.request));
+                    let score = match (&request_spans, recorded) {
+                        (Some(left), Some(right)) => shared_spans(request, left, &exchange.request, right),
+                        _ => 0,
+                    };
+                    (score, *exchange)
+                })
                 .collect();
             let overlap = same_header.iter().map(|(score, _)| *score).max().unwrap_or(0);
             let closest: Vec<&Exchange> = same_header
@@ -1140,15 +1161,21 @@ impl Plan {
     ) -> Option<Option<Vec<u8>>> {
         let key = self.types[kind].request_key.as_ref()?;
         let content = || {
-            let prefix = bytes.get(..key.offset())?;
-            let mut head = self.spec.messages[kind].clone();
-            head.fields.retain(|field| field.offset + field.width <= key.offset());
-            let layout = head.resolved(prefix)?;
-            let mut out = without_dynamic_and(&layout, prefix, echoed, &[]);
+            let mut out = self.tlv_request_head(kind, key, bytes, echoed)?;
             out.extend(key.neutral(bytes, blank)?);
             Some(out)
         };
         Some(content())
+    }
+
+    /// Os campos antes da estrutura TLV, sem o que muda sozinho: a parte de [`Plan::tlv_request_content`] que não
+    /// depende dos blocos deixados vazios.
+    fn tlv_request_head(&self, kind: usize, key: &RequestKey, bytes: &[u8], echoed: &[usize]) -> Option<Vec<u8>> {
+        let prefix = bytes.get(..key.offset())?;
+        let mut head = self.spec.messages[kind].clone();
+        head.fields.retain(|field| field.offset + field.width <= key.offset());
+        let layout = head.resolved_layout(prefix)?;
+        Some(without_dynamic_and(&layout, prefix, echoed, &[]))
     }
 
     /// As trocas do tipo cuja resposta copiou um bloco do próprio pedido e cujo pedido, sem esse bloco, tem o
@@ -1157,6 +1184,9 @@ impl Plan {
         let echoed = self.echoed_request_fields(&self.spec.messages[kind].id);
         // O conteúdo do pedido recebido depende só dos blocos deixados de fora, que se repetem de troca para troca.
         let mut wanted: Vec<(&[String], Option<Vec<u8>>)> = Vec::new();
+        // O pedido recebido é lido uma vez; cada conjunto de blocos copiados só o recodifica.
+        let request_key = self.types[kind].request_key.as_ref();
+        let mut parsed: Option<Option<(Vec<u8>, ParsedRequest)>> = None;
         of_kind
             .iter()
             .copied()
@@ -1177,7 +1207,15 @@ impl Plan {
                 };
                 let position = wanted.iter().position(|(blank, _)| *blank == copied.as_slice());
                 let position = position.unwrap_or_else(|| {
-                    let content = self.tlv_request_content(kind, request, &echoed, copied).flatten();
+                    let content = request_key.and_then(|key| {
+                        let (head, tree) = parsed
+                            .get_or_insert_with(|| {
+                                Some((self.tlv_request_head(kind, key, request, &echoed)?, key.parse(request)?))
+                            })
+                            .as_ref()?;
+                        let neutral = key.neutral_parsed(tree, copied)?;
+                        Some([head.as_slice(), &neutral].concat())
+                    });
                     wanted.push((copied, content));
                     wanted.len() - 1
                 });
@@ -1213,7 +1251,7 @@ impl Plan {
             if tlv {
                 self.tlv_request_content(kind, bytes, &echoed, &[]).flatten()
             } else {
-                ty.resolved(bytes).map(|layout| comparable(&layout, bytes))
+                ty.resolved_layout(bytes).map(|layout| comparable(&layout, bytes))
             }
         };
         let Some(wanted) = key(request) else {
@@ -1322,7 +1360,7 @@ impl Plan {
         if !variable {
             return Some(self.types[kind].rules.clone());
         }
-        let layout = ty.resolved(recorded)?;
+        let layout = ty.resolved_layout(recorded)?;
         // O pedido só precisa se resolver até o último campo ecoado: a cauda dele não precisa caber.
         let echoed = self.types[kind].rules.iter().filter_map(|rule| match rule {
             Rule::Echo { source_field, .. } => Some(source_field + 1),
@@ -1333,13 +1371,13 @@ impl Plan {
             .zip(request)
             .and_then(|(parent, bytes)| parent.resolved_until(bytes, count));
         // O tamanho gravado é lido da mensagem antes da troca de identidade: uma largura nova entra no tamanho emitido.
-        let before = ty.resolved(original);
+        let before = ty.resolved_layout(original);
         relocate_measured(
             &self.types[kind].rules,
             &layout,
             request_layout.as_ref(),
             recorded,
-            before.as_ref().map(|before| (before, original)),
+            before.as_deref().map(|before| (before, original)),
         )
     }
 
@@ -1710,7 +1748,7 @@ impl Plan {
     /// `bytes` com zero nos trechos que o simulador reescreve a cada resposta, achados no layout da gravada.
     fn blanked(&self, kind: usize, recorded: &[u8], bytes: &[u8]) -> Vec<u8> {
         let mut blanked = bytes.to_vec();
-        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+        let Some(layout) = self.spec.messages[kind].resolved_layout(recorded) else {
             return blanked;
         };
         let mut places = timestamp_places(&layout);
@@ -1729,7 +1767,7 @@ impl Plan {
 
     /// Todo checksum da mensagem gerada confere com a regra dele, nos trechos que a gravada resolve.
     fn checksums_hold(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
-        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+        let Some(layout) = self.spec.messages[kind].resolved_layout(recorded) else {
             return true;
         };
         layout.fields.iter().all(|field| match (&field.semantics, field.rule) {
@@ -1745,7 +1783,7 @@ impl Plan {
     }
 
     fn reproduces_flat(&self, kind: usize, generated: &[u8], recorded: &[u8]) -> bool {
-        let Some(layout) = self.spec.messages[kind].resolved(recorded) else {
+        let Some(layout) = self.spec.messages[kind].resolved_layout(recorded) else {
             return generated == recorded;
         };
         let mut tolerated = timestamp_places(&layout);
@@ -1893,9 +1931,13 @@ fn derive_line_padding(spec: &Spec, recording: &Recording, classified: &[Option<
 /// As trocas de `of_kind` cujo pedido mais se parece com `request`, com a parecença de pelo menos `min`; vazio quando
 /// nenhuma chega lá.
 fn most_similar<'a>(of_kind: &[&'a Exchange], request: &[u8], min: f32) -> Vec<&'a Exchange> {
+    let wanted = TokenBag::of(request);
     let scored: Vec<(f32, &Exchange)> = of_kind
         .iter()
-        .map(|exchange| (similarity(request, &exchange.request), *exchange))
+        .map(|exchange| {
+            let recorded = exchange.request_tokens.get_or_init(|| TokenBag::of(&exchange.request));
+            (bag_similarity(request, &wanted, &exchange.request, recorded), *exchange)
+        })
         .collect();
     let best = scored.iter().map(|(score, _)| *score).fold(0.0_f32, f32::max);
     if best < min {
@@ -2196,6 +2238,8 @@ fn pair_up(
                         content_key: OnceLock::new(),
                         header_key: OnceLock::new(),
                         copying_key: OnceLock::new(),
+                        request_spans: OnceLock::new(),
+                        request_tokens: OnceLock::new(),
                     });
                 }
             }
@@ -2324,6 +2368,8 @@ mod tests {
             content_key: OnceLock::new(),
             header_key: OnceLock::new(),
             copying_key: OnceLock::new(),
+            request_spans: OnceLock::new(),
+            request_tokens: OnceLock::new(),
         }
     }
 
