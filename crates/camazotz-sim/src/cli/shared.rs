@@ -26,6 +26,8 @@ use crate::plan::Frame;
 /// Quanto esperar pelos primeiros bytes antes de entregar a conexão ao primeiro canal (protocolo em que o dispositivo
 /// fala primeiro, ou cliente calado).
 const PEEK_TIMEOUT: Duration = Duration::from_secs(1);
+/// Quanto cada leitura do prefixo pede: um pedido costuma se identificar nas primeiras centenas de bytes.
+const PEEK_READ_BYTES: usize = 1024;
 /// Bytes espiados no máximo: um pedido que nenhum canal reconhece até aqui vai para o primeiro.
 const PEEK_LIMIT: usize = 16 * 1024;
 /// Conexões aceitas que esperam o canal pegá-las.
@@ -233,7 +235,6 @@ impl SharedPort {
         let routes = self.routes(instance).await;
         let Some(first) = routes.first() else { return };
         let mut prefix = Vec::new();
-        let mut chunk = [0u8; 4096];
         let deadline = Instant::now() + PEEK_TIMEOUT;
         let chosen = loop {
             if let Some(route) = routes.iter().find(|route| recognizes(&route.classifier, &prefix)) {
@@ -246,9 +247,11 @@ impl SharedPort {
             if (!prefix.is_empty() && !more_helps) || prefix.len() >= PEEK_LIMIT {
                 break first;
             }
-            match timeout_at(deadline, stream.read(&mut chunk)).await {
+            // Lido direto no prefixo: a tarefa de cada conexão que chega não carrega um bloco fixo de leitura.
+            prefix.reserve(PEEK_READ_BYTES);
+            match timeout_at(deadline, stream.read_buf(&mut prefix)).await {
                 Ok(Ok(0)) if prefix.is_empty() => return,
-                Ok(Ok(read)) if read > 0 => prefix.extend_from_slice(&chunk[..read]),
+                Ok(Ok(read)) if read > 0 => {}
                 Ok(Err(_)) => return,
                 // Fim da espera, ou o peer parou de mandar: o primeiro canal fica com a conexão.
                 _ => break first,

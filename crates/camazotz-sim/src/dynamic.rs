@@ -216,7 +216,7 @@ pub fn derive_rules(message: &MessageType, samples: &[&[u8]], request: Option<&M
         return Vec::new();
     };
     // Em tipo de largura variável os trechos valem para a primeira amostra; `relocate` refaz para cada mensagem.
-    let Some(layout) = message.resolved(first) else {
+    let Some(layout) = message.resolved_layout(first) else {
         return Vec::new();
     };
     let mut rules = Vec::new();
@@ -660,7 +660,7 @@ pub fn assemble(
         numeric
     } else {
         // Os campos depois do que mudou de largura estão em outros offsets: refaz o layout sobre o resultado.
-        let resolved = layout.resolved(&bytes).ok_or(RuleError)?;
+        let resolved = layout.resolved_layout(&bytes).ok_or(RuleError)?;
         let kept = rewrites.iter().all(|change| {
             resolved
                 .fields
@@ -989,8 +989,8 @@ mod tests {
     fn assemble_echo(request_bytes: &[u8]) -> Result<Assembled, RuleError> {
         let (request, response) = delimited_pair();
         let rules = derive_rules(&response, &[RECORDED], Some(&request));
-        let layout = response.resolved(RECORDED).unwrap();
-        let request_layout = request.resolved(request_bytes).ok_or(RuleError)?;
+        let layout = response.resolved_layout(RECORDED).unwrap();
+        let request_layout = request.resolved_layout(request_bytes).ok_or(RuleError)?;
         let rules = relocate(&rules, &layout, Some(&request_layout), RECORDED).unwrap();
         let context = Context {
             request: Some(request_bytes),
@@ -1040,7 +1040,7 @@ mod tests {
         let (_, response) = delimited_pair();
         let (request, _) = delimited_pair();
         let rules = derive_rules(&response, &[RECORDED], Some(&request));
-        let layout = response.resolved(RECORDED).unwrap();
+        let layout = response.resolved_layout(RECORDED).unwrap();
         let mut rules = relocate(&rules, &layout, Some(&request), RECORDED).unwrap();
         for rule in &mut rules {
             if let Rule::Echo { source, .. } = rule {
@@ -1061,7 +1061,7 @@ mod tests {
         let rules = derive_rules(&response, &[b"\x01000007"], Some(&request));
         let mut shorter = request.clone();
         shorter.fields[0].width = 4;
-        let layout = response.resolved(b"\x01000007").unwrap();
+        let layout = response.resolved_layout(b"\x01000007").unwrap();
         let rules = relocate(&rules, &layout, Some(&shorter), b"\x01000007").unwrap();
         let context = Context {
             request: Some(b"\x010004"),
@@ -1083,7 +1083,7 @@ mod tests {
         let rules = derive_rules(&ty, &[b"\x0112:00:00;t"], None);
         // Outra gravada do mesmo tipo, com o token mais curto.
         let recorded = b"\x019:00:00;t";
-        let layout = ty.resolved(recorded).unwrap();
+        let layout = ty.resolved_layout(recorded).unwrap();
         let rules = relocate(&rules, &layout, None, recorded).unwrap();
         let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(13 * 3600 + 5 * 60 + 9);
         let assembled = assemble(&rules, &ty, recorded, &Context { now, ..emitted(0) }).unwrap();

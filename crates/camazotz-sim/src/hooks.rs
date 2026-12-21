@@ -98,7 +98,7 @@ impl<'a> Call<'a> {
 }
 
 fn field_bytes<'a>(message: &MessageType, bytes: &'a [u8], name: &str) -> Option<&'a [u8]> {
-    let layout = message.resolved(bytes)?;
+    let layout = message.resolved_layout(bytes)?;
     let field = layout.fields.iter().find(|field| field.name == name)?;
     bytes.get(field.offset..field.offset.checked_add(field.width)?)
 }

@@ -207,9 +207,10 @@ impl<'a> Comparer<'a> {
         let spec = self.spec;
         let id = message_type.id.as_str();
         // Campos de largura variável mudam de lugar de uma mensagem para outra: cada lado é medido no próprio layout.
-        let (Some(reference_layout), Some(candidate_layout)) =
-            (message_type.resolved(reference), message_type.resolved(candidate))
-        else {
+        let (Some(reference_layout), Some(candidate_layout)) = (
+            message_type.resolved_layout(reference),
+            message_type.resolved_layout(candidate),
+        ) else {
             return Comparison {
                 divergences: vec![Divergence {
                     exchange,
@@ -409,7 +410,7 @@ fn echo_source<'a>(spec: &Spec, message_type: &MessageType, field: &Field, reque
         return None;
     };
     let request_type = answered_request(spec, message_type, Some(request))?;
-    let request_layout = request_type.resolved(request)?;
+    let request_layout = request_type.resolved_layout(request)?;
     field_bytes(request, request_layout.fields.get(echo.request_field)?)
 }
 

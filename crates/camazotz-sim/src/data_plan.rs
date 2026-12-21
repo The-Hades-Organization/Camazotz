@@ -9,7 +9,7 @@ use std::ops::Range;
 use camazotz_spec::{DataTarget, Endianness, MessageType, Spec};
 use serde_json::Value;
 
-use crate::json_body::{Patched, replace_scalars, scalar_span};
+use crate::json_body::{BodyScan, Patched, replace_scalars, scalar_in, scan_body};
 use crate::store::Values;
 
 /// Maior largura de campo binário guardada como número.
@@ -124,35 +124,38 @@ impl DataPlan {
 
     /// Trechos do pedido que carregam valores a guardar; saem da comparação com os pedidos gravados.
     pub(crate) fn write_spans(&self, kind: usize, request: &[u8]) -> Vec<Range<usize>> {
+        let mut body = None;
         self.links
             .iter()
             .filter(|link| link.write.kind == kind)
-            .filter_map(|link| self.span(&link.write, request))
+            .filter_map(|link| self.span(&link.write, request, &mut body))
             .collect()
     }
 
     /// Os valores que o pedido de escrita `request` guarda, por chave.
     pub(crate) fn written(&self, kind: usize, request: &[u8]) -> Values {
+        let mut body = None;
         self.links
             .iter()
             .filter(|link| link.write.kind == kind)
-            .filter_map(|link| Some((link.key.clone(), self.value(&link.write, request)?)))
+            .filter_map(|link| Some((link.key.clone(), self.value(&link.write, request, &mut body)?)))
             .collect()
     }
 
     /// Os valores que a mensagem de leitura `message` mostra, por chave.
     pub(crate) fn shown(&self, kind: usize, message: &[u8]) -> Values {
+        let mut body = None;
         self.links
             .iter()
             .filter(|link| link.read.kind == kind)
-            .filter_map(|link| Some((link.key.clone(), self.value(&link.read, message)?)))
+            .filter_map(|link| Some((link.key.clone(), self.value(&link.read, message, &mut body)?)))
             .collect()
     }
 
     /// `recorded` com os campos ligados trocados pelos valores guardados; `None` quando nada muda (nenhum valor
     /// guardado serve para o tipo).
     pub(crate) fn patched(&self, kind: usize, recorded: &[u8], stored: &Values) -> Option<Patched> {
-        let layout = self.messages[kind].resolved(recorded)?;
+        let layout = self.messages[kind].resolved_layout(recorded)?;
         let mut bytes = recorded.to_vec();
         let mut json_edits: Vec<(&str, Vec<u8>)> = Vec::new();
         let mut changed = false;
@@ -192,27 +195,32 @@ impl DataPlan {
         replace_scalars(&self.messages[kind], field, &bytes, &json_edits)
     }
 
-    fn span(&self, place: &Place, bytes: &[u8]) -> Option<Range<usize>> {
+    /// O trecho de `place` em `bytes`. `body` guarda a varredura do corpo JSON entre as ligações da mesma mensagem: a
+    /// mensagem com várias ligações é varrida uma vez, não uma por ligação.
+    fn span(&self, place: &Place, bytes: &[u8], body: &mut Option<Option<BodyScan>>) -> Option<Range<usize>> {
         match &place.target {
             Target::Field(index) => {
-                let layout = self.messages[place.kind].resolved(bytes)?;
+                let layout = self.messages[place.kind].resolved_layout(bytes)?;
                 let field = layout.fields.get(*index)?;
                 Some(field.offset..field.offset + field.width)
             }
             Target::Json(path) => {
-                let body = self.body_fields[place.kind]?;
-                scalar_span(&self.messages[place.kind], body, bytes, path)
+                let scan = body.get_or_insert_with(|| {
+                    let field = self.body_fields[place.kind]?;
+                    scan_body(&self.messages[place.kind], field, bytes)
+                });
+                scalar_in(scan.as_ref()?, path)
             }
         }
     }
 
-    fn value(&self, place: &Place, bytes: &[u8]) -> Option<Value> {
-        let span = self.span(place, bytes)?;
+    fn value(&self, place: &Place, bytes: &[u8], body: &mut Option<Option<BodyScan>>) -> Option<Value> {
+        let span = self.span(place, bytes, body)?;
         let slice = bytes.get(span)?;
         match &place.target {
             Target::Json(_) => serde_json::from_slice(slice).ok(),
             Target::Field(index) => {
-                let layout = self.messages[place.kind].resolved(bytes)?;
+                let layout = self.messages[place.kind].resolved_layout(bytes)?;
                 Some(decode_field(slice, layout.fields.get(*index)?.endianness))
             }
         }

@@ -60,7 +60,7 @@ pub(crate) struct TlvPlan {
 }
 
 /// Um bloco lido, com o cabeçalho como foi gravado.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Block {
     tag: Vec<u8>,
     /// Comprimento como gravado e o tamanho que ele declarava.
@@ -69,7 +69,7 @@ struct Block {
     body: Body,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Body {
     Leaf(Vec<u8>),
     Constructed(Vec<Block>),
@@ -441,6 +441,10 @@ fn encode_in(
     Ok(())
 }
 
+/// A árvore TLV de um pedido, lida por [`RequestKey::parse`].
+#[derive(Debug)]
+pub(crate) struct ParsedRequest(Vec<Block>);
+
 /// Chave de um pedido que tem eco de folha: o pedido sem o valor dessas folhas, para que pedidos que só diferem no
 /// id (inclusive de outra largura) contem como o mesmo conteúdo.
 #[derive(Debug, Clone)]
@@ -488,7 +492,19 @@ impl RequestKey {
 
     /// A estrutura do pedido com as folhas ecoadas e os blocos de `blank` vazios; `None` quando ela não fecha.
     pub(crate) fn neutral(&self, request: &[u8], blank: &[String]) -> Option<Vec<u8>> {
-        let mut blocks = parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?;
+        self.neutral_parsed(&self.parse(request)?, blank)
+    }
+
+    /// A árvore do pedido, lida uma vez para várias chaves com blocos vazios diferentes.
+    pub(crate) fn parse(&self, request: &[u8]) -> Option<ParsedRequest> {
+        Some(ParsedRequest(
+            parse(request.get(self.offset..)?, self.shape, &self.constructed).ok()?,
+        ))
+    }
+
+    /// [`RequestKey::neutral`] sobre a árvore já lida.
+    pub(crate) fn neutral_parsed(&self, parsed: &ParsedRequest, blank: &[String]) -> Option<Vec<u8>> {
+        let mut blocks = parsed.0.clone();
         empty_blocks(&mut blocks, "", blank);
         let mut out = Vec::new();
         encode(self.shape, &blocks, "", &mut out, &mut |path, _| {

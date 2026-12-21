@@ -64,8 +64,8 @@ pub(crate) struct Exchange {
 fn echo_matches(spec: &Spec, response_kind: usize, response: &[u8], request: &[u8]) -> Option<usize> {
     let response_type = &spec.messages[response_kind];
     let request_type = answered_request(spec, response_type, Some(request))?;
-    let response_layout = response_type.resolved(response)?;
-    let request_layout = request_type.resolved(request)?;
+    let response_layout = response_type.resolved_layout(response)?;
+    let request_layout = request_type.resolved_layout(request)?;
     let mut echoes = 0;
     let mut matches = 0;
     for field in &response_layout.fields {
