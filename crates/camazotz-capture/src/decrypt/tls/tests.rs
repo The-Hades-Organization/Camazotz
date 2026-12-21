@@ -105,7 +105,7 @@ fn seal13_chacha(secret: &[u8], seq: u64, inner_type: u8, content: &[u8]) -> Vec
     let sealed = ChaCha20Poly1305::new_from_slice(&key)
         .expect("key length")
         .encrypt(
-            nonce.as_slice().into(),
+            nonce.as_slice().try_into().expect("nonce length"),
             Payload {
                 msg: &inner,
                 aad: &header,
@@ -450,7 +450,7 @@ fn given_aes_gcm_in_tls13_when_decrypting_then_the_record_opens() {
     let sealed = Aes128Gcm::new_from_slice(&key)
         .expect("key length")
         .encrypt(
-            nonce.as_slice().into(),
+            nonce.as_slice().try_into().expect("nonce length"),
             Payload {
                 msg: &inner,
                 aad: &header,
