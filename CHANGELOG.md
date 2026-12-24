@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Link to the website in both READMEs.
+
 ## [0.5.0] - 2026-12-24
 
 The project is now called Zotz. This version adds the manager of generated simulators, for the command line, MCP and the desktop, and makes large fleets lighter.
