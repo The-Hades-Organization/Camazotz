@@ -94,18 +94,25 @@ jobs:
           cat SHA256SUMS
       - name: Create the release
         run: |
-          # O `gh` cria um rascunho, envia os arquivos e só então publica: uma execução interrompida deixa o rascunho.
-          # Uma versão já publicada não muda de arquivos.
-          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
-          case "$draft" in
-            true) gh release delete "$TAG" --yes ;;
-            false) echo "::error::$TAG is already published; release a new version"; exit 1 ;;
-          esac
-          # As notas são a seção da versão no changelog.
-          awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
-            CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag "${prerelease[@]}"
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          # O `gh` cria um rascunho, envia os arquivos e só então publica: uma execução interrompida deixa o rascunho,
+          # que aqui recebe os arquivos e sai. Uma versão já publicada não muda de arquivos.
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          case "$draft" in
+            true)
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --draft=false "${prerelease[@]}"
+              ;;
+            false)
+              echo "::error::$TAG is already published. Push only the tag and let this job publish it, or use a new version"
+              exit 1
+              ;;
+            *)
+              # As notas são a seção da versão no changelog.
+              awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
+                CHANGELOG.md > notes.md
+              grep -q '[^[:space:]]' notes.md
+              gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag "${prerelease[@]}"
+              ;;
+          esac
