@@ -19,7 +19,7 @@ edition = "2024"
 rust-version = "1.88"
 # Os crates ainda não vão para o crates.io; os metadados e as versões internas já servem para o `cargo package`.
 publish = false
-repository = "https://github.com/The-Hades-Organization/Camazotz"
+repository = "https://github.com/The-Hades-Organization/Zotz"
 authors = ["Hadson Ramalho"]
 license = "MIT"
 readme = "README.md"

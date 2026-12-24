@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Zotz, drawn here with its former name, Camazotz: hear the echo, rebuild the device. Protocol spec, device simulator and fidelity score, inferred from pcap traffic. In Rust." width="100%">
+  <img src="assets/banner.svg" alt="Zotz: hear the echo, rebuild the device. Protocol spec, device simulator and fidelity score, inferred from pcap traffic. In Rust." width="100%">
 </p>
 
 # Zotz
@@ -17,7 +17,7 @@ The project was called Camazotz until version 0.5.0. *Zotz* is the word for bat 
 You need Rust 1.88 or newer. There are no published packages or binaries yet, so build it from the repository:
 
 ```sh
-git clone https://github.com/The-Hades-Organization/Camazotz zotz
+git clone https://github.com/The-Hades-Organization/Zotz zotz
 cd zotz
 cargo install --locked --path crates/zotz
 ```

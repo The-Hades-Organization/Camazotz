@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Zotz, aqui ainda com o nome antigo, Camazotz: ouça o eco, reconstrua o dispositivo. Especificação do protocolo, simulador do dispositivo e medida de fidelidade, inferidos do tráfego pcap. Em Rust." width="100%">
+  <img src="assets/banner.svg" alt="Zotz: ouça o eco, reconstrua o dispositivo. Especificação do protocolo, simulador do dispositivo e medida de fidelidade, inferidos do tráfego pcap. Em Rust." width="100%">
 </p>
 
 # Zotz
@@ -17,7 +17,7 @@ O projeto se chamava Camazotz até a versão 0.5.0. *Zotz* quer dizer morcego em
 É preciso Rust 1.88 ou mais novo. Ainda não há pacotes nem binários publicados, então compile a partir do repositório:
 
 ```sh
-git clone https://github.com/The-Hades-Organization/Camazotz zotz
+git clone https://github.com/The-Hades-Organization/Zotz zotz
 cd zotz
 cargo install --locked --path crates/zotz
 ```
