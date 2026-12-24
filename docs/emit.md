@@ -41,7 +41,7 @@ cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 |---|---|
 | `--spec FILE`, `--recording FILE` | What the executable has built in. The recording is stored as `recording.jsonl` |
 | `-o DIR`, `--name NAME` | Crate directory and crate name (default `device-simulator`) |
-| `--camazotz-path DIR` | Camazotz checkout the crate depends on; without it, the published version |
+| `--camazotz-path DIR` | Camazotz checkout the crate depends on. This or `--camazotz-git` is required |
 | `--camazotz-git URL --camazotz-rev REV` | Camazotz at a git revision instead of a path |
 | `--build [--release]` | Compile the crate and copy the executable to `<out>/bin/<name>` |
 | `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
