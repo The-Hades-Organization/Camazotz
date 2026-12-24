@@ -25,6 +25,7 @@ There are many more papers than usable tools in this area. No maintained tool co
 | Tool | What it does | Relation to Zotz |
 |---|---|---|
 | Netzob | Protocol reverse engineering from traffic | Closest existing tool; barely maintained, hard to use |
+| [Pulsar](https://github.com/hgascon/pulsar) | Learns a model of a protocol from traffic, simulates communication with a real client or server, and fuzzes it | Also learns and simulates; its focus is stateful fuzzing. Last commit in June 2022 |
 | Wireshark / TShark | Dissection of known protocols | Ground truth for the public corpus; target of the Lua dissector output |
 | [REA](https://github.com/morluto/rea) | Agent-driven reverse engineering (native binaries via Ghidra/IDA, packet captures via TShark, replayable environments from HTTP recordings) | Support tool: checking inferred specifications against a reference binary with symbols; its environment manifest (stateful replay of JSON APIs with explicit fallback reasons) is a design reference for N0–N3 |
 | [PRE-list](https://github.com/techge/PRE-list) | Community list of protocol reverse engineering tools and methods | Reading list |

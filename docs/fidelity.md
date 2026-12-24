@@ -111,3 +111,62 @@ To measure two real targets against each other, pass `--a`/`--b` (dialing) or `-
 (devices that dial the server) with the capture whose requests are sent. This measures N0 to N2 between the targets;
 N3 and N4 need the plan and are reported as not measured. Use it to measure the reference simulator itself against the
 physical device.
+
+## Measured on the corpus
+
+Version 0.5.0, 2026-12-24. For each capture the specification is inferred from it and the simulator is then compared with the same capture:
+
+```sh
+zotz infer corpus/<name>/capture.pcap --role server -o spec.json
+zotz fidelity --spec spec.json corpus/<name>/capture.pcap --role server --json
+```
+
+`textrpc` and `textrpc-keyed` take `--role client`, because their device dials the server. The recordings of `textrpc-real` (`*.cmzrelay`) carry the role, so they take no `--role`. `tlsrpc` adds `--tls-keylog corpus/tlsrpc/keylog.txt`, and the second row of `xorlen` adds the plugin of [`examples/decrypt-plugins`](../examples/decrypt-plugins/README.md). Folders with several captures are measured on `capture.pcap`.
+
+The inference and the measure use the same traffic, so these figures say how well the simulator reproduces what was recorded, not how it answers requests that were never captured. Most of the corpus is synthetic, made for this project. Measure your own capture before relying on a simulator.
+
+"Left out" counts the exchanges with no recorded and no simulated response, which do not enter N0 and N1. `-` means that the level does not apply or nothing was measured.
+
+| Corpus | Exchanges | Left out | N0 | N1 | N2 | N3 | N4 | `request_keyed` |
+|---|---|---|---|---|---|---|---|---|
+| bannerbin | 143 | 10 | 22.6% (30/133) | 22.6% (30/133) | 0.0% (0/143) | 38.3% (18/47) | 58.3% (88/151) | 37.5% (30/80) |
+| crcframe | 130 | 0 | 42.3% (55/130) | 100.0% (130/130) | 100.0% (130/130) | - | - | 100.0% (130/130) |
+| dns | 150 | 0 | 100.0% (150/150) | 100.0% (150/150) | 100.0% (150/150) | - | - | 100.0% (150/150) |
+| headermix | 57 | 0 | 100.0% (57/57) | 100.0% (57/57) | 100.0% (57/57) | - | 0.0% (0/92) | 100.0% (57/57) |
+| headertext | 72 | 0 | 100.0% (72/72) | 100.0% (72/72) | 100.0% (72/72) | - | - | 100.0% (72/72) |
+| httpauth | 64 | 0 | 100.0% (64/64) | 100.0% (64/64) | 100.0% (64/64) | - | - | 100.0% (64/64) |
+| httpchunked | 80 | 0 | 100.0% (80/80) | 100.0% (80/80) | 100.0% (80/80) | - | - | 100.0% (80/80) |
+| interleaved | 48 | 0 | 100.0% (48/48) | 100.0% (48/48) | 100.0% (48/48) | - | - | 100.0% (48/48) |
+| jsonline | 66 | 0 | 100.0% (66/66) | 100.0% (66/66) | 100.0% (66/66) | - | 93.8% (15/16) | 100.0% (66/66) |
+| mgmtudp | 101 | 0 | 96.0% (97/101) | 96.0% (97/101) | 100.0% (101/101) | 100.0% (21/21) | - | 96.0% (97/101) |
+| mixseg | 150 | 150 | - | - | 0.7% (1/150) | - | 95.3% (143/150) | - |
+| modbus | 150 | 3 | 98.6% (145/147) | 98.6% (145/147) | 100.0% (150/150) | 100.0% (12/12) | 0.0% (0/5) | 100.0% (145/145) |
+| mqtt | 147 | 43 | 98.1% (102/104) | 98.1% (102/104) | 90.5% (133/147) | - | 0.0% (0/11) | 98.1% (102/104) |
+| nesttlv | 120 | 0 | 100.0% (120/120) | 100.0% (120/120) | 100.0% (120/120) | - | - | 100.0% (120/120) |
+| playvariant | 28 | 0 | 89.3% (25/28) | 100.0% (28/28) | 100.0% (28/28) | - | - | 100.0% (28/28) |
+| soapweb | 108 | 0 | 100.0% (108/108) | 100.0% (108/108) | 100.0% (108/108) | - | - | 100.0% (108/108) |
+| statusbyte | 72 | 0 | 47.2% (34/72) | 47.2% (34/72) | 100.0% (72/72) | - | 0.0% (0/17) | 61.8% (34/55) |
+| streamctl | 92 | 0 | 100.0% (92/92) | 100.0% (92/92) | 100.0% (92/92) | 100.0% (12/12) | - | 100.0% (92/92) |
+| textrpc | 158 | 0 | 0.0% (0/158) | 93.0% (147/158) | 100.0% (158/158) | - | - | 93.0% (147/158) |
+| textrpc-keyed | 104 | 0 | 94.2% (98/104) | 94.2% (98/104) | 100.0% (104/104) | - | - | 98.1% (102/104) |
+| textrpc-real (single) | 90 | 0 | 0.0% (0/90) | 100.0% (90/90) | 22.2% (20/90) | - | - | 100.0% (90/90) |
+| textrpc-real (multi) | 90 | 0 | 0.0% (0/90) | 100.0% (90/90) | 50.0% (45/90) | - | - | 100.0% (90/90) |
+| tlsrpc, with the key log | 60 | 0 | 66.7% (40/60) | 66.7% (40/60) | 100.0% (60/60) | - | - | 65.0% (39/60) |
+| tlvkeyed | 120 | 0 | 100.0% (120/120) | 100.0% (120/120) | 100.0% (120/120) | - | - | 100.0% (120/120) |
+| tlvrandid | 300 | 0 | 100.0% (300/300) | 100.0% (300/300) | 100.0% (300/300) | - | - | 100.0% (300/300) |
+| tlvreplies | 174 | 0 | 100.0% (174/174) | 100.0% (174/174) | 100.0% (174/174) | - | - | 100.0% (174/174) |
+| tlvshared | 183 | 0 | 100.0% (183/183) | 100.0% (183/183) | 100.0% (183/183) | - | - | 100.0% (183/183) |
+| tlvshortid | 200 | 0 | 100.0% (200/200) | 100.0% (200/200) | 100.0% (200/200) | - | - | 100.0% (200/200) |
+| tlvsibling | 320 | 0 | 100.0% (320/320) | 100.0% (320/320) | 100.0% (320/320) | - | - | 100.0% (320/320) |
+| tlvwrite | 400 | 0 | 100.0% (400/400) | 100.0% (400/400) | 100.0% (400/400) | - | - | 100.0% (400/400) |
+| twover (v1) | 208 | 0 | 66.8% (139/208) | 66.8% (139/208) | 100.0% (208/208) | 100.0% (71/71) | - | 65.4% (136/208) |
+| twover (v2) | 210 | 0 | 64.8% (136/210) | 64.8% (136/210) | 100.0% (210/210) | 67.2% (125/186) | - | 63.8% (134/210) |
+| xorlen, no key | 48 | 34 | 100.0% (14/14) | 100.0% (14/14) | 31.2% (15/48) | - | 0.0% (0/34) | 100.0% (14/14) |
+| xorlen, with the decryption plugin | 48 | 3 | 93.3% (42/45) | 93.3% (42/45) | 89.6% (43/48) | 100.0% (16/16) | 0.0% (0/3) | 93.3% (42/45) |
+
+What the low figures mean:
+
+- `mixseg`: the inference pairs no request with a response, so the simulator answers nothing. Its N4 share counts the recorded responses, which without a pair look like unprompted messages.
+- `bannerbin`: short commands with no length prefix, several per segment, and a device that speaks first. Most requests get no equivalent response.
+- N0 of `textrpc`, `textrpc-real` and `crcframe`: the bytes differ because identifiers, times or checksums are recalculated. That is what N1 checks.
+- N4 at 0% in `modbus`, `mqtt`, `statusbyte`, `headermix` and `xorlen`: the messages the recording has without a request are not sent by the simulator at the recorded rhythm.

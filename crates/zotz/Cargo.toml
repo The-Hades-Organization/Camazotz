@@ -1,6 +1,6 @@
 [package]
 name = "zotz"
-description = "The zotz command line."
+description = "Infer a network protocol from pcap traffic and run a simulator of the device. The `zotz` command."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,9 @@ publish.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "network-programming", "simulation", "development-tools::testing"]
 
 [features]
 default = ["tls"]
