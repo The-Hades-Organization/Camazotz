@@ -20,6 +20,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+CI runs them on the Rust version set in `RUST_TOOLCHAIN` in [`ci.yml`](.github/workflows/ci.yml), because a newer clippy can bring new lints. Raise it in a pull request of its own.
+
 ### Test data
 
 - Automated tests use the public corpus in [`corpus/`](corpus/README.md) or data generated in the test itself.
@@ -41,7 +43,7 @@ cargo test --workspace
 - **Funcionalidade nova ou mudança de comportamento:** abra uma issue antes, para combinar o desenho. Confira o [roadmap](docs/roadmap.md) e as questões em aberto em [docs/decisions.md](docs/decisions.md).
 - **Inferência errada:** issue com a menor captura que mostra o problema, **só de protocolo público ou tráfego sintético**. Nunca anexe captura de alvo privado.
 - **Segurança e mau uso:** pelo [SECURITY.md](SECURITY.md).
-- **Verificações:** as mesmas do CI, listadas acima (fmt, clippy com `-D warnings`, testes).
+- **Verificações:** as mesmas do CI, listadas acima (fmt, clippy com `-D warnings`, testes). O CI usa a versão do Rust em `RUST_TOOLCHAIN`, no [`ci.yml`](.github/workflows/ci.yml); suba essa versão numa PR própria.
 - **Dados de teste:** corpus público em `corpus/` ou dados gerados no próprio teste. Alvos de teste ficam em `/targets/`, ignorado pelo git, e nada no repositório cita a empresa, o produto ou o protocolo por trás deles.
 - **PR:** uma mudança por PR, com testes; detector novo traz um caso em que **não** deve disparar; mudança no simulador diz qual nível de fidelidade afeta. READMEs juntos e linha no `CHANGELOG.md` em `Unreleased`.
 - **Commits:** `<tipo>: <descrição>`.
