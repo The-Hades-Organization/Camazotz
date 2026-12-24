@@ -10,6 +10,13 @@
 cd gui && cargo run --release -- /path/to/simulators   # or ZOTZ_SIMS_ROOT, or the current directory
 ```
 
+The build needs the development files of the system libraries GPUI uses. These are the Debian and Ubuntu packages that CI installs:
+
+```sh
+sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+  libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+```
+
 A sidebar holds the four flows, one screen at a time:
 
 | Screen | Does |

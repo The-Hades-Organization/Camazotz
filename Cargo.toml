@@ -14,7 +14,7 @@ members = [
 exclude = ["gui"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.88"
 # Os crates ainda não vão para o crates.io; os metadados e as versões internas já servem para o `cargo package`.
@@ -27,13 +27,13 @@ keywords = ["reverse-engineering", "protocol", "pcap", "simulator", "wireshark"]
 
 [workspace.dependencies]
 # A versão acompanha a de `[workspace.package]`: sem ela o crate não pode ser empacotado.
-zotz-capture = { path = "crates/zotz-capture", version = "0.5.0" }
-zotz-infer = { path = "crates/zotz-infer", version = "0.5.0" }
-zotz-spec = { path = "crates/zotz-spec", version = "0.5.0" }
-zotz-sim = { path = "crates/zotz-sim", version = "0.5.0" }
-zotz-emit = { path = "crates/zotz-emit", version = "0.5.0" }
-zotz-review = { path = "crates/zotz-review", version = "0.5.0" }
-zotz-sims = { path = "crates/zotz-sims", version = "0.5.0" }
+zotz-capture = { path = "crates/zotz-capture", version = "0.5.1" }
+zotz-infer = { path = "crates/zotz-infer", version = "0.5.1" }
+zotz-spec = { path = "crates/zotz-spec", version = "0.5.1" }
+zotz-sim = { path = "crates/zotz-sim", version = "0.5.1" }
+zotz-emit = { path = "crates/zotz-emit", version = "0.5.1" }
+zotz-review = { path = "crates/zotz-review", version = "0.5.1" }
+zotz-sims = { path = "crates/zotz-sims", version = "0.5.1" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
