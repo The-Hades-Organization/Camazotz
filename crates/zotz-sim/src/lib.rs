@@ -18,6 +18,7 @@ pub mod cli;
 mod coverage;
 mod data_plan;
 mod diff;
+mod diff_body;
 mod diff_compare;
 mod diff_link;
 mod diff_listen;

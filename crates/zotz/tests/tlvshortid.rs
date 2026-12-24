@@ -1,6 +1,8 @@
 //! Ponta a ponta sobre o corpus sintético `tlvshortid`: quase todos os pedidos também fecham com o comprimento lido
 //! como um byte fixo; só a forma curta ou longa fecha todos.
 
+mod listening;
+
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -146,24 +148,14 @@ fn recorded_pairs() -> Vec<(Vec<u8>, Vec<u8>)> {
 
 fn assert_new_ids_are_echoed(width: usize) {
     let (spec, _) = inferred_spec("simulate");
-    let port = {
-        let probe = UdpSocket::bind("127.0.0.1:0").expect("a free port");
-        probe.local_addr().expect("local address").port()
-    };
-    let child = Command::new(env!("CARGO_BIN_EXE_zotz"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_zotz"))
         .args(["simulate", "--spec", text(&spec), "--recording", text(&capture())])
-        .args([
-            "--role",
-            "server",
-            "--listen",
-            &format!("127.0.0.1:{port}"),
-            "--timing",
-            "none",
-        ])
+        .args(["--role", "server", "--listen", "127.0.0.1:0", "--timing", "none"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start the simulator");
+    let port = listening::simulator_port(&mut child);
     let _simulator = Simulator(child);
 
     let client = UdpSocket::bind("127.0.0.1:0").expect("client socket");
@@ -180,10 +172,10 @@ fn assert_new_ids_are_echoed(width: usize) {
         let id = u32::try_from(n).expect("few requests") | 0x7a << (8 * (width - 1));
         let id = &id.to_be_bytes()[4 - width..];
         let (request, expected) = (with_id(request, id), with_id(response, id));
-        // O processo ainda abre o socket: só o primeiro pedido se repete até haver resposta.
+        // O primeiro pedido se repete até haver resposta.
         let attempts = if n == 0 { 50 } else { 1 };
         let answer = (0..attempts).find_map(|_| {
-            client.send(&request).ok(); // porta ainda fechada: o ICMP volta como erro no próximo recv
+            client.send(&request).ok();
             let answer = client.recv(&mut buffer).ok().map(|length| buffer[..length].to_vec());
             if answer.is_none() && n == 0 {
                 std::thread::sleep(Duration::from_millis(100));

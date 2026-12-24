@@ -4,6 +4,8 @@
 //! O primeiro teste mede e registra a inferência; os demais fixam as metas da v0.1.2: enquadramento, tipos, cobertura,
 //! o simulador no papel de dispositivo que disca e o `diff` em escuta entre dois simuladores da mesma gravação.
 
+mod diff_listening;
+
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -506,33 +508,19 @@ fn simulator_echoes_a_client_endpoint_of_another_width_and_keeps_the_size_exact(
     assert!(asked.len() >= 3, "several resources were asked: {asked:?}");
 }
 
-/// Endereço de loopback livre: abre a porta 0 e a solta para o `diff` abrir em seguida.
-fn free_address() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listen on a free port");
-    listener.local_addr().expect("local address").to_string()
-}
-
 #[test]
 fn diff_listen_between_two_simulators_of_the_recording_is_fully_equivalent() {
     let spec = infer_spec("diff-listen");
-    let (address_a, address_b) = (free_address(), free_address());
     let mut diff = Command::new(env!("CARGO_BIN_EXE_zotz"))
         .args(["diff", "--spec", text(&spec), "--requests", text(&recording())])
         .args(["--role", "client", "--allow-active"])
-        .args(["--listen-a", &address_a, "--listen-b", &address_b, "--json"])
+        .args(["--listen-a", "127.0.0.1:0", "--listen-b", "127.0.0.1:0", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("start the diff");
     // O diff avisa em stderr que abriu as portas; só então os simuladores discam.
-    let mut announcement = String::new();
-    let stderr = diff.stderr.as_mut().expect("piped stderr");
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(stderr), &mut announcement)
-        .expect("read the announcement");
-    assert!(
-        announcement.starts_with("waiting for device A"),
-        "unexpected: {announcement}"
-    );
+    let (address_a, address_b) = diff_listening::addresses(&mut diff);
     let _simulators = [&address_a, &address_b].map(|address| {
         Simulator(
             simulator_command(&spec, address)

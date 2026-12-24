@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use zotz_spec::{Direction, Field, FieldRule, MessageRole, MessageType, SemanticClass, Spec, TimestampFormat};
 
+use crate::diff_body::{BodyVerdict, compare_bodies, has_timestamps};
 use crate::diff_rules::{
     CounterTracker, LENGTH_FIELD, MESSAGE_FIELD, RESPONSE_FIELD, check_field, field_bytes, field_value, match_type,
     to_hex,
@@ -252,7 +253,32 @@ impl<'a> Comparer<'a> {
         }
 
         let mut pending_warnings: Vec<(String, &'static str)> = Vec::new();
-        for (field, candidate_field) in reference_layout.fields.iter().zip(&candidate_layout.fields) {
+        let fields = reference_layout.fields.iter().zip(&candidate_layout.fields);
+        for (index, (field, candidate_field)) in fields.enumerate() {
+            // Um corpo JSON com data ou hora: cada lado escreve o próprio relógio, então igualdade de bytes não serve.
+            let body = spec
+                .bodies
+                .iter()
+                .find(|body| body.message == id && body.field == index && has_timestamps(&body.schema));
+            if let (Some(body), Some(left), Some(right)) = (
+                body,
+                field_bytes(reference, field),
+                field_bytes(candidate, candidate_field),
+            ) {
+                if self.skip_timestamps {
+                    pending_warnings.push((
+                        field.name.clone(),
+                        "timestamps in the body not compared with the recording",
+                    ));
+                }
+                let (kind, reason) = match compare_bodies(&body.schema, left, right, self.skip_timestamps) {
+                    BodyVerdict::Holds => continue,
+                    BodyVerdict::Differs => (DivergenceKind::Value, None),
+                    BodyVerdict::Violates(reason) => (DivergenceKind::Rule, Some(reason)),
+                };
+                divergence(&field.name, kind, Some(to_hex(left)), Some(to_hex(right)), reason);
+                continue;
+            }
             match &field.semantics {
                 SemanticClass::Counter => {
                     // Contador é equivalente quando o candidato segue a mesma regra da referência: o mesmo valor ou
