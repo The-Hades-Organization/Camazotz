@@ -58,10 +58,10 @@ jobs:
         run: |
           test "$("dist/$BINARY" --version)" = "zotz $VERSION"
           if readelf -d "dist/$BINARY" | grep NEEDED; then echo "the binary is not static"; exit 1; fi
-          "dist/$BINARY" infer corpus/modbus/capture.pcap -o "$RUNNER_TEMP/spec.json"
-          "dist/$BINARY" fidelity --spec "$RUNNER_TEMP/spec.json" corpus/modbus/capture.pcap > "$RUNNER_TEMP/fidelity.md"
-          cat "$RUNNER_TEMP/fidelity.md"
-          grep -qF '| N2 |' "$RUNNER_TEMP/fidelity.md"
+          # O DNS do corpus mede 100% em todos os níveis que se aplicam; o comando sai com 3 abaixo disso.
+          "dist/$BINARY" infer corpus/dns/capture.pcap --role server -o "$RUNNER_TEMP/spec.json"
+          "dist/$BINARY" fidelity --spec "$RUNNER_TEMP/spec.json" --min-percent 100 --role server \
+            corpus/dns/capture.pcap
       - uses: actions/upload-artifact@v7
         with:
           name: zotz-${{ matrix.target }}
@@ -95,6 +95,8 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            # Uma publicação interrompida deixa a release em rascunho.
+            gh release edit "$TAG" --draft=false
           else
             # As notas são a seção da versão no changelog.
             awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
