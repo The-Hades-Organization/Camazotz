@@ -19,8 +19,8 @@ The project was called Camazotz until version 0.5.0. *Zotz* is the word for bat 
 On Linux, x86_64 or aarch64, download the binary of the [latest release](https://github.com/The-Hades-Organization/Zotz/releases/latest). It is static, so it needs neither Rust nor a particular glibc:
 
 ```sh
-curl -fL --remote-name-all "https://github.com/The-Hades-Organization/Zotz/releases/latest/download/{zotz-x86_64-unknown-linux-musl,SHA256SUMS}"
-sha256sum --check --ignore-missing SHA256SUMS
+curl -fL --remote-name-all "https://github.com/The-Hades-Organization/Zotz/releases/latest/download/{zotz-x86_64-unknown-linux-musl,SHA256SUMS}" &&
+sha256sum --check --ignore-missing SHA256SUMS &&
 install -Dm755 zotz-x86_64-unknown-linux-musl ~/.local/bin/zotz
 ```
 
@@ -40,14 +40,14 @@ The binary has every command, with these limits:
 | `emit simulator` | The source of the Zotz crates, which the generated crate depends on: a clone (`--zotz-path DIR`), or the repository at a tag (`--zotz-git https://github.com/The-Hades-Organization/Zotz --zotz-rev v0.5.1`) |
 | Compile the generated simulator (`emit simulator --build`, `sims build`) | Rust 1.88 or newer and a C linker. The executable that comes out needs neither, nor the source |
 | `capture`, from a network interface | A build from the repository with `--features live` and libpcap. `relay` works in the binary |
-| The desktop interface | A build from [`gui/`](docs/sims-manager.md#the-desktop-interface), with Rust 1.100 or newer |
+| The desktop interface | A build from [`gui/`](docs/sims-manager.md#the-desktop-interface), with Rust 1.100 or newer and the system libraries listed there |
 
 ## Quick start
 
 The examples use the captures of the repository. Clone it to follow them, also when you installed the binary:
 
 ```sh
-git clone --depth 1 https://github.com/The-Hades-Organization/Zotz zotz
+git clone --depth 1 --branch v0.5.1 https://github.com/The-Hades-Organization/Zotz zotz
 cd zotz
 ```
 

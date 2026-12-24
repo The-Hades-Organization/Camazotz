@@ -19,8 +19,8 @@ O projeto se chamava Camazotz até a versão 0.5.0. *Zotz* quer dizer morcego em
 No Linux, x86_64 ou aarch64, baixe o binário da [última release](https://github.com/The-Hades-Organization/Zotz/releases/latest). Ele é estático: não precisa do Rust nem de uma versão específica da glibc.
 
 ```sh
-curl -fL --remote-name-all "https://github.com/The-Hades-Organization/Zotz/releases/latest/download/{zotz-x86_64-unknown-linux-musl,SHA256SUMS}"
-sha256sum --check --ignore-missing SHA256SUMS
+curl -fL --remote-name-all "https://github.com/The-Hades-Organization/Zotz/releases/latest/download/{zotz-x86_64-unknown-linux-musl,SHA256SUMS}" &&
+sha256sum --check --ignore-missing SHA256SUMS &&
 install -Dm755 zotz-x86_64-unknown-linux-musl ~/.local/bin/zotz
 ```
 
@@ -40,14 +40,14 @@ O binário tem todos os comandos, com estes limites:
 | `emit simulator` | O código-fonte dos crates do Zotz, dos quais o crate gerado depende: um clone (`--zotz-path DIR`) ou o repositório numa tag (`--zotz-git https://github.com/The-Hades-Organization/Zotz --zotz-rev v0.5.1`) |
 | Compilar o simulador gerado (`emit simulator --build`, `sims build`) | Rust 1.88 ou mais novo e um linker C. O executável que sai não precisa deles nem do código-fonte |
 | `capture`, de uma interface de rede | Compilar a partir do repositório com `--features live` e a libpcap. O `relay` funciona no binário |
-| A interface gráfica | Compilar a pasta [`gui/`](docs/sims-manager.md#the-desktop-interface), com Rust 1.100 ou mais novo |
+| A interface gráfica | Compilar a pasta [`gui/`](docs/sims-manager.md#the-desktop-interface), com Rust 1.100 ou mais novo e as bibliotecas de sistema listadas lá |
 
 ## Início rápido
 
 Os exemplos usam as capturas do repositório. Clone-o para segui-los, mesmo que tenha instalado o binário:
 
 ```sh
-git clone --depth 1 https://github.com/The-Hades-Organization/Zotz zotz
+git clone --depth 1 --branch v0.5.1 https://github.com/The-Hades-Organization/Zotz zotz
 cd zotz
 ```
 
