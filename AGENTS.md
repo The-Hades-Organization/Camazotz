@@ -2,7 +2,7 @@
 
 Read this before changing anything in the repository.
 
-## What Camazotz is
+## What Zotz is
 
 A Rust tool that infers the specification of an unknown protocol from traffic and generates a device simulator from it. The goal is simulator fidelity, measured in levels N0–N5 ([docs/fidelity.md](docs/fidelity.md)). Features by phase are in [docs/roadmap.md](docs/roadmap.md); decisions and open questions in [docs/decisions.md](docs/decisions.md).
 

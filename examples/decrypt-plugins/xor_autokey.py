@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cipher plugin for corpus/xorlen: frames `[length:4 big-endian][body]` whose body is XOR autokey encrypted.
 
-Speaks the Camazotz decrypt plugin protocol (JSON lines on stdin/stdout, bytes as lowercase hex).
+Speaks the Zotz decrypt plugin protocol (JSON lines on stdin/stdout, bytes as lowercase hex).
 
 Usage:
     xor_autokey.py --key <text>
@@ -46,10 +46,10 @@ class Plugin:
         return bytes(out)
 
     def handle(self, request):
-        if "camazotz_decrypt" in request:
-            if request["camazotz_decrypt"] != PROTOCOL_VERSION:
+        if "zotz_decrypt" in request:
+            if request["zotz_decrypt"] != PROTOCOL_VERSION:
                 raise ValueError("unsupported protocol version")
-            return {"camazotz_decrypt": PROTOCOL_VERSION, "name": NAME}
+            return {"zotz_decrypt": PROTOCOL_VERSION, "name": NAME}
         session = request["session"]
         if request.get("end"):
             for key in [key for key in self.buffers if key[0] == session]:

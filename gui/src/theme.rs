@@ -7,7 +7,7 @@ use gpui_kit::component::theme::{Theme, ThemeConfig, ThemeMode};
 
 /// As cores do banner e os tons derivados delas.
 const LIGHT: &str = r##"{
-  "name": "Camazotz Light",
+  "name": "Zotz Light",
   "mode": "light",
   "colors": {
     "background": "#F4F1EA",
@@ -61,7 +61,7 @@ const LIGHT: &str = r##"{
 }"##;
 
 const DARK: &str = r##"{
-  "name": "Camazotz Dark",
+  "name": "Zotz Dark",
   "mode": "dark",
   "colors": {
     "background": "#0C1110",

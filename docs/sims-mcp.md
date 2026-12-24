@@ -1,6 +1,6 @@
-# Simulator manager over MCP (`camazotz sims mcp`)
+# Simulator manager over MCP (`zotz sims mcp`)
 
-`camazotz sims mcp` serves the [simulator manager](sims-manager.md) as a Model Context Protocol server over standard input and output: JSON-RPC 2.0, one message per line, protocol version `2025-06-18`. An assistant can then list, build, run, watch and stop simulators, and keep named configurations, with the same rules as the CLI. Nothing is written to standard output except replies; the folder is the same as the CLI's (`--root`, else `CAMAZOTZ_SIMS_ROOT`, else the current directory).
+`zotz sims mcp` serves the [simulator manager](sims-manager.md) as a Model Context Protocol server over standard input and output: JSON-RPC 2.0, one message per line, protocol version `2025-06-18`. An assistant can then list, build, run, watch and stop simulators, and keep named configurations, with the same rules as the CLI. Nothing is written to standard output except replies; the folder is the same as the CLI's (`--root`, else `ZOTZ_SIMS_ROOT`, else the current directory).
 
 ## Registering the server
 
@@ -9,8 +9,8 @@ Any MCP client that starts a local command works. For example, in a client confi
 ```json
 {
   "mcpServers": {
-    "camazotz-sims": {
-      "command": "camazotz",
+    "zotz-sims": {
+      "command": "zotz",
       "args": ["sims", "mcp", "--root", "/path/to/simulators"]
     }
   }
@@ -67,7 +67,7 @@ Every field may be left out; what is missing keeps the saved or default value.
 
 ```text
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"camazotz-sims","version":"…"},"instructions":"…"}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"zotz-sims","version":"…"},"instructions":"…"}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 → {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sims_run","arguments":{"version":"sensor","config":{"instances":100,"listen":"127.0.0.1:41000"},"save_as":"smoke"}}}
 ← {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{…}"}],"structuredContent":{"id":"sensor-v1.1.0-…","pid":…},"isError":false}}

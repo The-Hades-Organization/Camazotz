@@ -10,11 +10,11 @@ The field stage sees a message as a flat row of fields. A message made of tag-le
 
 | Piece | Where | State |
 |---|---|---|
-| Field split | `crates/camazotz-infer/src/fields.rs` (`infer_fields`, `infer_type`), `align.rs` | Flat fields; a variable region is one field (`FieldLength::Variable`). Alignment covers the first 256 bytes (`MAX_ALIGN_BYTES`) |
-| Size detector | `crates/camazotz-infer/src/detect_size.rs` | One size field per message, with `SizeRule { span, scale, delta }`, `span` in `whole_message`, `after_field`, `next_field` |
-| Field model | `crates/camazotz-spec/src/field.rs` | `Field`, `SemanticClass`, `FieldRule` |
-| Precedent for a nested description | `bodies` (`crates/camazotz-spec/src/body.rs`, `docs/spec-format.md` "JSON bodies") | A body is addressed by `message` and `field` index, its values by a path. This unit follows the same shape |
-| Response assembly | `crates/camazotz-sim/src/dynamic.rs` (`assemble`) | Rewrites echo and timestamp at their new width, re-resolves the layout once, then recomputes size, counter, session id and checksum. One level only |
+| Field split | `crates/zotz-infer/src/fields.rs` (`infer_fields`, `infer_type`), `align.rs` | Flat fields; a variable region is one field (`FieldLength::Variable`). Alignment covers the first 256 bytes (`MAX_ALIGN_BYTES`) |
+| Size detector | `crates/zotz-infer/src/detect_size.rs` | One size field per message, with `SizeRule { span, scale, delta }`, `span` in `whole_message`, `after_field`, `next_field` |
+| Field model | `crates/zotz-spec/src/field.rs` | `Field`, `SemanticClass`, `FieldRule` |
+| Precedent for a nested description | `bodies` (`crates/zotz-spec/src/body.rs`, `docs/spec-format.md` "JSON bodies") | A body is addressed by `message` and `field` index, its values by a path. This unit follows the same shape |
+| Response assembly | `crates/zotz-sim/src/dynamic.rs` (`assemble`) | Rewrites echo and timestamp at their new width, re-resolves the layout once, then recomputes size, counter, session id and checksum. One level only |
 
 ## Encodings covered
 
@@ -95,7 +95,7 @@ Both detectors must not fire on the existing corpus types where the truth has no
 
 ## Report
 
-`emit report` prints each structure under its message as an indented tree: path, class, length range, an example value (hex, or the decoded identifier as dotted decimal numbers for `base128`), and `masked (<kind>)` for sensitive values. `camazotz view` colours the node bytes by class and the tag and length bytes as `size`.
+`emit report` prints each structure under its message as an indented tree: path, class, length range, an example value (hex, or the decoded identifier as dotted decimal numbers for `base128`), and `masked (<kind>)` for sensitive values. `zotz view` colours the node bytes by class and the tag and length bytes as `size`.
 
 ## Simulator
 
@@ -113,7 +113,7 @@ The data model gains a link target: `target: "tlv"` with `path`, beside `json` a
 
 ## Request types that share the outer tag
 
-When the outer tag is shared, the types have no opcode of their own and the simulator used to answer `unknown_request` to all of them. The optional `tlv_keys` array ([spec-format.md](../spec-format.md#type-keys-by-tlv-node)) records, per request type, the depth-2 node that separates it. `camazotz-infer` (`node_key.rs`, after `with_structures`) gathers the tag, or the short leaf value, of each direct child of the outer block; a candidate becomes the key of a type when it is in at least 90% of its messages and at most 10% of those of the others, and the group gets keys all or nothing. The simulator (`classify_in`) matches a request by its key first and recomputes the nested lengths as for any other structure. Type inference also links a response type that answers several request types of the same outer tag (one response tag for every request), by the echoed id or, without it, by session order when every session alternates one request and one response.
+When the outer tag is shared, the types have no opcode of their own and the simulator used to answer `unknown_request` to all of them. The optional `tlv_keys` array ([spec-format.md](../spec-format.md#type-keys-by-tlv-node)) records, per request type, the depth-2 node that separates it. `zotz-infer` (`node_key.rs`, after `with_structures`) gathers the tag, or the short leaf value, of each direct child of the outer block; a candidate becomes the key of a type when it is in at least 90% of its messages and at most 10% of those of the others, and the group gets keys all or nothing. The simulator (`classify_in`) matches a request by its key first and recomputes the nested lengths as for any other structure. Type inference also links a response type that answers several request types of the same outer tag (one response tag for every request), by the echoed id or, without it, by session order when every session alternates one request and one response.
 
 When the responses also share the depth-2 tag, nothing but the content tells them apart, so they are one response type (at least 4 responses; the requests must use two or more depth-2 tags). The id echoed inside the blocks links each one to its request: the pairing looks for the value by child position, not by byte offset, so short and long length forms do not move it. When a fixed byte window pairs only part of the responses because a longer header shifts the id, a block after the first child replaces it, but only if it keeps every pair of the window and adds more. When it is the only response type it has no opcode and is keyed by its depth-2 block; with other response types the opcode stays, because it is what classifies them. Its `echo` leaves use `*` for the step that differs between request types (`/30/*/02`), and the simulator picks the recorded response by the pair and rewrites the id and the enclosing lengths. With an echoed id every pair is proven, so a request type that is only a few percent of the shared response (a write) is linked too; the 10% floor applies only to pairs found by session order. The minimum number of pairs for an `echo` leaf counts all the linked request types together, so a rare one does not remove the echo of the others. Corpus `tlvwrite` (`corpus/scripts/generate_tlvwrite.py`) covers both, and the copied bindings of a write response ([spec-format.md](../spec-format.md), "Copied blocks").
 
@@ -164,4 +164,4 @@ A fictitious management agent over UDP whose messages are nested tag-length-valu
 
 ## Files and ownership
 
-Owner: `crates/camazotz-spec` (new `structure` module and validation), `docs/spec-format.md` (section "Nested structures" and the validation list), `crates/camazotz-infer` (new `detect_tlv`, `detect_records`, wiring after `detect_fields`), `crates/camazotz-sim/src/dynamic.rs` (rebuild step in `assemble`), `crates/camazotz-emit/src/report.rs` (tree section), `crates/camazotz-review` (colours). [emit.md](emit.md) reads `structures`; it does not change them.
+Owner: `crates/zotz-spec` (new `structure` module and validation), `docs/spec-format.md` (section "Nested structures" and the validation list), `crates/zotz-infer` (new `detect_tlv`, `detect_records`, wiring after `detect_fields`), `crates/zotz-sim/src/dynamic.rs` (rebuild step in `assemble`), `crates/zotz-emit/src/report.rs` (tree section), `crates/zotz-review` (colours). [emit.md](emit.md) reads `structures`; it does not change them.

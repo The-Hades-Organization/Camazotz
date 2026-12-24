@@ -1,0 +1,18 @@
+[package]
+name = "zotz-infer"
+description = "Protocol inference for Zotz: framing, message types, fields, field semantics and conversation state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+zotz-capture.workspace = true
+zotz-spec.workspace = true
+serde_json.workspace = true

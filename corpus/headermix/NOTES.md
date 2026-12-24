@@ -27,4 +27,4 @@ python3 corpus/scripts/generate_headermix.py --check  # checks the files on disk
 
 The frames are framed and typed, and the simulator does not reproduce them at the recorded rhythm (N4 of the fidelity
 report). Every response is one type, so no request-response link is recorded and the `Seq` of a simulated response is
-the recorded one, not the one of the request. The dissector does not split header blocks, and `camazotz validate` does not frame these streams.
+the recorded one, not the one of the request. The dissector does not split header blocks, and `zotz validate` does not frame these streams.

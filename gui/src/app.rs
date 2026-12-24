@@ -6,11 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use camazotz_sims::configs::{self, Change};
-use camazotz_sims::control::{self, Inbox};
-use camazotz_sims::options::{self, OptionKind, OptionSpec};
-use camazotz_sims::run::{self, ChannelPlan, RunRecord, RunStatus};
-use camazotz_sims::{Catalog, Paths, RunConfig, SavedConfig, Version, build as builds};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
@@ -25,6 +20,11 @@ use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowE
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
+use zotz_sims::configs::{self, Change};
+use zotz_sims::control::{self, Inbox};
+use zotz_sims::options::{self, OptionKind, OptionSpec};
+use zotz_sims::run::{self, ChannelPlan, RunRecord, RunStatus};
+use zotz_sims::{Catalog, Paths, RunConfig, SavedConfig, Version, build as builds};
 
 use crate::assets::LOGO;
 use crate::background::Background;
@@ -34,7 +34,7 @@ use crate::intro;
 use crate::model::{self, BuildQueue, BuildState, RunForm, RunRow, RunsMonitor};
 use crate::settings::Settings;
 use crate::theme;
-use camazotz_sims::ports::{self, Availability};
+use zotz_sims::ports::{self, Availability};
 
 /// De quanto em quanto tempo a janela atende os pedidos do agente e anda a cena da introdução.
 const TICK: Duration = Duration::from_millis(50);
@@ -830,7 +830,7 @@ impl Manager {
                 h_flex()
                     .gap_2()
                     .child(svg().path(LOGO).size(px(30.0)).text_color(theme.primary))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Camazotz"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Zotz"))
                     .child(div().flex_1())
                     .child(
                         Button::new("intro-skip")
@@ -1063,7 +1063,7 @@ impl Manager {
             .into_any_element();
         let socket = control::socket(&self.paths).display().to_string();
         let command = format!(
-            "claude mcp add camazotz-sims -e CAMAZOTZ_SIMS_ROOT={} -- camazotz sims mcp",
+            "claude mcp add zotz-sims -e ZOTZ_SIMS_ROOT={} -- zotz sims mcp",
             self.paths.root.display()
         );
         let connected = self.control.is_some();
@@ -1198,7 +1198,7 @@ impl Manager {
                     )
                     .child(
                         v_flex()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Camazotz"))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Zotz"))
                             .child(
                                 div()
                                     .text_xs()
@@ -1232,7 +1232,7 @@ impl Manager {
                         )),
                 ),
             )
-            .child(SidebarGroup::new("Camazotz").child(SidebarMenu::new().child(item(
+            .child(SidebarGroup::new("Zotz").child(SidebarMenu::new().child(item(
                 tr("nav.settings"),
                 IconName::Settings2,
                 Screen::Settings,

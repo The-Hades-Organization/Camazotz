@@ -21,6 +21,7 @@
 | 2026-11-29 | Captures are labelled with `camazotz mark "<action>"` during `relay`, not with a timestamp file applied afterwards | The label is written at the moment of the action, so it needs no clock alignment between the operator and the capture |
 | 2026-11-29 | Spontaneous events in the simulator take an optional `--seed`: without it the sequence varies, with it the sequence is reproduced, and the seed in use is written to the session log | A fixed seed reproduces a failure; the log keeps the seed of a run that varied, so it can be repeated |
 | 2026-11-30 | Active learning (L*) and mutated resend move from v0.3.0 to v0.4.0; v0.3.0 stays offline | The version widened coverage on existing captures; the active modes need a declared target and their own gate |
+| 2026-12-24 | The project is renamed from Camazotz to Zotz: crates, command, flags, documentation. Rows above keep the name used at the time | `camazotz` on crates.io belongs to another project; before the first publication the change costs little |
 
 ## Open questions
 

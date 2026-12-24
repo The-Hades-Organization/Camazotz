@@ -160,106 +160,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "camazotz-capture"
-version = "0.4.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "camazotz-spec",
- "cbc",
- "chacha20poly1305",
- "hkdf",
- "hmac",
- "memmap2",
- "pcap",
- "regex",
- "serde_json",
- "sha1",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "camazotz-cli"
-version = "0.4.0"
-dependencies = [
- "camazotz-capture",
- "camazotz-emit",
- "camazotz-infer",
- "camazotz-review",
- "camazotz-sim",
- "camazotz-sims",
- "camazotz-spec",
- "clap",
- "nom",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "camazotz-emit"
-version = "0.4.0"
-dependencies = [
- "camazotz-spec",
- "serde_json",
-]
-
-[[package]]
-name = "camazotz-infer"
-version = "0.4.0"
-dependencies = [
- "camazotz-capture",
- "camazotz-spec",
- "serde_json",
-]
-
-[[package]]
-name = "camazotz-review"
-version = "0.4.0"
-dependencies = [
- "camazotz-infer",
- "camazotz-spec",
- "ratatui",
-]
-
-[[package]]
-name = "camazotz-sim"
-version = "0.4.0"
-dependencies = [
- "camazotz-capture",
- "camazotz-infer",
- "camazotz-spec",
- "clap",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "camazotz-sims"
-version = "0.4.0"
-dependencies = [
- "camazotz-sim",
- "clap",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "camazotz-spec"
-version = "0.4.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1628,3 +1528,103 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zotz"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "nom",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "zotz-capture",
+ "zotz-emit",
+ "zotz-infer",
+ "zotz-review",
+ "zotz-sim",
+ "zotz-sims",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-capture"
+version = "0.4.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cbc",
+ "chacha20poly1305",
+ "hkdf",
+ "hmac",
+ "memmap2",
+ "pcap",
+ "regex",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-emit"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-infer"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "zotz-capture",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-review"
+version = "0.4.0"
+dependencies = [
+ "ratatui",
+ "zotz-infer",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-sim"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "toml",
+ "zotz-capture",
+ "zotz-infer",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-sims"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "toml",
+ "zotz-sim",
+]
+
+[[package]]
+name = "zotz-spec"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]

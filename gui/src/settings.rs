@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use camazotz_sims::Paths;
+use zotz_sims::Paths;
 
 use crate::i18n::Lang;
 
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn given_saved_settings_when_loading_then_they_come_back_and_a_missing_file_gives_the_defaults() {
-        let dir = std::env::temp_dir().join(format!("camazotz-gui-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zotz-gui-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let paths = Paths::new("/sims", &dir.join("config"), &dir.join("state"));
         assert_eq!(Settings::load(&paths), Settings::default());

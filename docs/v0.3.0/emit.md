@@ -4,17 +4,17 @@ Status: in review.
 
 ## Problem
 
-A specification can become a report, a diagram, a simulator crate and a Lua dissector. Three uses are still missing: reading the protocol in the Kaitai tools, parsing it from Rust code without the Camazotz runtime, and fuzzing an implementation of it. This unit adds `emit kaitai`, `emit nom` and `emit fuzz`, and states for each output which parts of the specification it can express and which become comments.
+A specification can become a report, a diagram, a simulator crate and a Lua dissector. Three uses are still missing: reading the protocol in the Kaitai tools, parsing it from Rust code without the Zotz runtime, and fuzzing an implementation of it. This unit adds `emit kaitai`, `emit nom` and `emit fuzz`, and states for each output which parts of the specification it can express and which become comments.
 
 ## What exists today
 
 | Piece | Where | State |
 |---|---|---|
-| `emit` subcommands | `crates/camazotz-cli/src/commands/emit.rs` (`EmitCommand`: `report`, `diagram`, `simulator`, `dissector`) | Each takes `--spec`; outputs go to `-o` (file or directory) or standard output |
-| Generators | `crates/camazotz-emit/src/{report,diagram,dissector,dissector_lua,simulator}.rs` | Pure functions from `Spec` (and context) to text or files |
-| Generated crate test | `crates/camazotz-cli/tests/emit_simulator.rs` | Builds the generated crate with `cargo build --offline`, `RUSTFLAGS=-D warnings` |
-| Dissector snapshots | `crates/camazotz-cli/tests/dissector.rs` | Golden files, `UPDATE_SNAPSHOTS=1` to rewrite |
-| Stream framing | `crates/camazotz-spec/src/framing.rs` | Only the header-block framing is stored; a length prefix is a field with a `size` rule |
+| `emit` subcommands | `crates/zotz/src/commands/emit.rs` (`EmitCommand`: `report`, `diagram`, `simulator`, `dissector`) | Each takes `--spec`; outputs go to `-o` (file or directory) or standard output |
+| Generators | `crates/zotz-emit/src/{report,diagram,dissector,dissector_lua,simulator}.rs` | Pure functions from `Spec` (and context) to text or files |
+| Generated crate test | `crates/zotz/tests/emit_simulator.rs` | Builds the generated crate with `cargo build --offline`, `RUSTFLAGS=-D warnings` |
+| Dissector snapshots | `crates/zotz/tests/dissector.rs` | Golden files, `UPDATE_SNAPSHOTS=1` to rewrite |
+| Stream framing | `crates/zotz-spec/src/framing.rs` | Only the header-block framing is stored; a length prefix is a field with a `size` rule |
 | Nested structures | [nested.md](nested.md) | Optional `structures` section (`tlv`, `records`) |
 
 ## CLI contract
@@ -48,7 +48,7 @@ A specification can become a report, a diagram, a simulator crate and a Lua diss
 | `size` rule | `size` expression on the measured span (`whole_message`, `after_field`, `next_field`, scale and delta) | Length-checked `take` | Random bytes, then a fixup |
 | `counter`, `timestamp`, `session_id`, `volatile` | `doc` | Doc comment | Random value of the width, plus a fixup for `counter` |
 | `echo` | `doc` naming the request field | Doc comment | Random value; the grammar has no request context |
-| `checksum` | `doc` with algorithm, range and position | `verify_checksum()` on the message for the algorithms `camazotz-sim` computes | Random bytes, then a fixup |
+| `checksum` | `doc` with algorithm, range and position | `verify_checksum()` on the message for the algorithms `zotz-sim` computes | Random bytes, then a fixup |
 | JSON body | `str`, `size-eos`, `doc` with the schema | Bytes plus doc comment | One literal per recorded example (at most 8), masked |
 | `structures` (`tlv`) | Recursive type: tag, length (`short_long` as a computed `len` instance), `switch-on` by tag, `repeat: eos` | Recursive function with a depth limit of `max_depth` | Recursive nonterminals, depth bounded by `--max-depth` |
 | `structures` (`records`) | `repeat: expr` with the count field, or `repeat: eos` | `count` / `many0` | `<record>` repeated 0 to 8 times, then a fixup of the count |
@@ -86,13 +86,13 @@ Rules the generator follows, written in `README.md`:
 
 | Output | Test |
 |---|---|
-| Kaitai | (1) Golden file per corpus protocol, as the dissector snapshots. (2) The generator builds the `.ksy` from a typed model (`KsyType`, `KsySeq`, ...); an interpreter of that model in the test module of `camazotz-emit` parses every message of the corpus capture and must reach the end of the message, with the type the specification assigns. (3) When `kaitai-struct-compiler` is on `PATH`, the test also compiles the file (`--target python`, output in a temporary directory) and must succeed; when it is absent the test prints `kaitai-struct-compiler not found: compile check skipped` and passes. No YAML or Kaitai crate is added |
+| Kaitai | (1) Golden file per corpus protocol, as the dissector snapshots. (2) The generator builds the `.ksy` from a typed model (`KsyType`, `KsySeq`, ...); an interpreter of that model in the test module of `zotz-emit` parses every message of the corpus capture and must reach the end of the message, with the type the specification assigns. (3) When `kaitai-struct-compiler` is on `PATH`, the test also compiles the file (`--target python`, output in a temporary directory) and must succeed; when it is absent the test prints `kaitai-struct-compiler not found: compile check skipped` and passes. No YAML or Kaitai crate is added |
 | nom | `emit nom --capture` on the corpus capture writes `tests/recorded.rs` and `tests/messages.txt` (up to 200 messages, hex, direction and expected type, sensitive values masked) into the crate. The repository test runs `cargo test --offline` in it with `RUSTFLAGS=-D warnings`: every message parses, consumes all its bytes and gets the expected type |
 | fuzz | The test expands `<message>` 1 000 times with a fixed seed, applies the fixups, encodes Latin-1, and each result must be matched to a type of the same direction by the simulator's request matcher. `<session>` is expanded 100 times and each sequence must be accepted by the state machine |
 
 ## Dependencies
 
-`nom` (version 8) is added as a dev-dependency of `camazotz-cli`, only so that it is in `Cargo.lock` and in the local registry when the test builds the generated crate offline. The generated crate depends on `nom = "8"` and nothing else. `camazotz-emit` itself writes text and needs no new dependency.
+`nom` (version 8) is added as a dev-dependency of `zotz`, only so that it is in `Cargo.lock` and in the local registry when the test builds the generated crate offline. The generated crate depends on `nom = "8"` and nothing else. `zotz-emit` itself writes text and needs no new dependency.
 
 ## Specification format
 
@@ -121,11 +121,11 @@ No new corpus. The tests run on `corpus/modbus` (opcode, fixed fields), `corpus/
 
 ## Files and ownership
 
-Owner: `crates/camazotz-emit` (new modules `kaitai.rs`, `nom_crate.rs`, `fuzz.rs`), `crates/camazotz-cli/src/commands/emit.rs` (three new subcommands), `crates/camazotz-cli/Cargo.toml` (dev-dependency `nom`), `crates/camazotz-cli/tests` (new test files). Reads `structures` from [nested.md](nested.md) without changing them; the `tlv` unit lands first, and the structure rows of the table are tested once it is in.
+Owner: `crates/zotz-emit` (new modules `kaitai.rs`, `nom_crate.rs`, `fuzz.rs`), `crates/zotz/src/commands/emit.rs` (three new subcommands), `crates/zotz/Cargo.toml` (dev-dependency `nom`), `crates/zotz/tests` (new test files). Reads `structures` from [nested.md](nested.md) without changing them; the `tlv` unit lands first, and the structure rows of the table are tested once it is in.
 
 ## Implementation notes
 
-- The Kaitai interpreter used by the tests is public in `camazotz-emit`, so the golden files and the corpus parse test share it.
+- The Kaitai interpreter used by the tests is public in `zotz-emit`, so the golden files and the corpus parse test share it.
 - A delimited field is generated at its reference width; the next field supplies the delimiter byte.
 - `emit fuzz` reads only `--spec`: a JSON body gets up to 8 documents built from the body schema (constants, enumeration values, typed placeholders).
 - `fixups.json` additions, all optional: `measures` (`offset`, `width`) on a `next_field` size fixup; the rule `{"kind": "count", "record_offset": N, "record_width": W}` for a record list; the rule `tlv` (`tag`, `length`, `constructed`, `open`, `close`) for nested blocks, whose values the generator fences with U+E000 and U+E001.

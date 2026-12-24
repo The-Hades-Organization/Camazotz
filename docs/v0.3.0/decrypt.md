@@ -4,16 +4,16 @@ Status: in review.
 
 ## Problem
 
-When a device encrypts its traffic, Camazotz only flags the high-entropy spans and stops ([roadmap](../roadmap.md#out-of-scope)). Often the key is known: the legitimate client runs on a machine where TLS secrets can be logged (`SSLKEYLOGFILE`), or a lightweight proprietary cipher has been understood and its key found. This unit decrypts those sessions before inference, so the rest of the pipeline sees the plaintext protocol.
+When a device encrypts its traffic, Zotz only flags the high-entropy spans and stops ([roadmap](../roadmap.md#out-of-scope)). Often the key is known: the legitimate client runs on a machine where TLS secrets can be logged (`SSLKEYLOGFILE`), or a lightweight proprietary cipher has been understood and its key found. This unit decrypts those sessions before inference, so the rest of the pipeline sees the plaintext protocol.
 
 ## What exists today
 
 | Piece | Where | State |
 |---|---|---|
-| TCP reassembly | `crates/camazotz-capture/src/stream.rs`, `stream_tcp.rs` | In-order `Content::Data` per session and direction, `Content::Gap` for missing bytes |
-| Dataset loading | `crates/camazotz-cli/src/dataset.rs` (`from_capture`, `from_relay_recording`) | Messages go straight from the capture reader to `Flow::collect`; no transformation step |
-| Entropy flags | `crates/camazotz-infer/src/entropy.rs` (`find_high_entropy`) | Reported in `infer` and `emit report` |
-| Target options | `crates/camazotz-cli/src/profile.rs` (`TargetArgs`) | Shared by `infer`, `simulate`, `coverage`, `diff`, `emit`, `fidelity` |
+| TCP reassembly | `crates/zotz-capture/src/stream.rs`, `stream_tcp.rs` | In-order `Content::Data` per session and direction, `Content::Gap` for missing bytes |
+| Dataset loading | `crates/zotz/src/dataset.rs` (`from_capture`, `from_relay_recording`) | Messages go straight from the capture reader to `Flow::collect`; no transformation step |
+| Entropy flags | `crates/zotz-infer/src/entropy.rs` (`find_high_entropy`) | Reported in `infer` and `emit report` |
+| Target options | `crates/zotz/src/profile.rs` (`TargetArgs`) | Shared by `infer`, `simulate`, `coverage`, `diff`, `emit`, `fidelity` |
 | Encrypted corpus | `corpus/xorlen` | 4-byte length prefix, JSON body under an XOR autokey cipher: key stream = initial key (`demo-key`, public and fictitious) followed by the plaintext of the same frame |
 
 ## Where decryption enters the pipeline
@@ -69,37 +69,38 @@ At the end, stderr prints `tls: N session(s) decrypted, N without a key, N unsup
 
 ### Dependencies
 
-Decryption needs AES (GCM and CBC), ChaCha20-Poly1305, HMAC, SHA-1, SHA-256, SHA-384 and HKDF. They come from the RustCrypto crates `aes-gcm`, `chacha20poly1305`, `aes`, `cbc`, `hmac`, `sha1`, `sha2` and `hkdf`: pure Rust (the workspace denies `unsafe` in its own code, and these need no C toolchain), MIT/Apache-2.0, maintained together, and used by the main Rust TLS stack. Writing these primitives here would be a correctness risk with no gain. `rustls` was ruled out because it has no API to decrypt a recorded session as a passive observer; `ring` builds C and assembly. They are added to `camazotz-capture` behind a cargo feature `tls`, on by default in `camazotz-cli`; a build without the feature exits `1` on `--tls-keylog` with `this build has no TLS support (feature tls)`.
+Decryption needs AES (GCM and CBC), ChaCha20-Poly1305, HMAC, SHA-1, SHA-256, SHA-384 and HKDF. They come from the RustCrypto crates `aes-gcm`, `chacha20poly1305`, `aes`, `cbc`, `hmac`, `sha1`, `sha2` and `hkdf`: pure Rust (the workspace denies `unsafe` in its own code, and these need no C toolchain), MIT/Apache-2.0, maintained together, and used by the main Rust TLS stack. Writing these primitives here would be a correctness risk with no gain. `rustls` was ruled out because it has no API to decrypt a recorded session as a passive observer; `ring` builds C and assembly. They are added to `zotz-capture` behind a cargo feature `tls`, on by default in `zotz`; a build without the feature exits `1` on `--tls-keylog` with `this build has no TLS support (feature tls)`.
 
 ## Cipher plugins
 
-A proprietary cipher is decrypted by a plugin: an external program that Camazotz starts and talks to over its standard input and output. A separate process keeps the workspace free of `unsafe` (no dynamic library loading), lets the plugin be written in any language, and keeps a plugin crash out of the Camazotz process.
+A proprietary cipher is decrypted by a plugin: an external program that Zotz starts and talks to over its standard input and output. A separate process keeps the workspace free of `unsafe` (no dynamic library loading), lets the plugin be written in any language, and keeps a plugin crash out of the Zotz process.
 
 ### Protocol
 
 JSON lines, UTF-8, one object per line; bytes are lowercase hex.
 
-| Step | Camazotz writes | Plugin answers |
+| Step | Zotz writes | Plugin answers |
 |---|---|---|
-| Start | `{"camazotz_decrypt": 1}` | `{"camazotz_decrypt": 1, "name": "<name>"}` (`name`: `[a-z0-9-]{1,32}`) |
+| Start | `{"camazotz_decrypt": 1, "zotz_decrypt": 1}` | `{"zotz_decrypt": 1, "name": "<name>"}` (`name`: `[a-z0-9-]{1,32}`) |
 | Data | `{"session": 3, "direction": "client_to_device", "data": "<hex>"}` | `{"data": "<hex>"}`: plaintext now available for that session and direction (may be empty while the plugin waits for a whole frame), or `{"pass": true}`: this session is not encrypted, pass it through from now on, or `{"error": "<text>"}`: drop the session |
 | Gap | `{"session": 3, "direction": "device_to_client", "gap": 120}` | As for data |
 | End of session | `{"session": 3, "end": true}` | `{}`. The plugin frees its state for the session; bytes it still holds are lost |
 | Finish | closes standard input | exits `0` |
 
 - Chunks are sent in capture order, one at a time; the plugin keeps its own state per session and direction.
-- The protocol version is the number in the first line. Camazotz refuses an answer with another version: exit `1` with `plugin <path>: protocol version <n> not supported`.
+- `camazotz_decrypt` is the key from before the project was renamed: it is sent beside the new one, and an answer with either key is accepted, so plugins written for the old name keep working.
+- The protocol version is the number in the first line. Zotz refuses an answer with another version: exit `1` with `plugin <path>: protocol version <n> not supported`.
 - Limits: an answer longer than 16 MiB, an answer that is not valid JSON or not of the expected shape, or no answer within `--decrypt-plugin-timeout-ms` (default 5 000) ends the run with exit `1` and a message naming the plugin and the session. When standard input is closed, the plugin has 2 s to exit before it is killed. A non-zero exit status is reported and exits `1`.
-- The plugin's standard error is forwarded to Camazotz's, each line prefixed with `plugin: `.
+- The plugin's standard error is forwarded to Zotz's, each line prefixed with `plugin: `.
 - The program is run directly, never through a shell; its arguments come only from `--decrypt-plugin-arg`. It runs with the user's rights: a plugin is code the user chose to run.
-- Keys are the plugin's business (an argument, an environment variable, a file); Camazotz never sees them.
+- Keys are the plugin's business (an argument, an environment variable, a file); Zotz never sees them.
 
 ### Example: XOR autokey
 
 `examples/decrypt-plugins/xor_autokey.py` (Python standard library only) decrypts `corpus/xorlen`: per direction it buffers bytes until a whole frame (`[length:4][body]`) is in, decrypts the body with the key given by `--key`, and answers the frame with the same length prefix and the plaintext body.
 
 ```
-camazotz infer corpus/xorlen/capture.pcap \
+zotz infer corpus/xorlen/capture.pcap \
   --decrypt-plugin examples/decrypt-plugins/xor_autokey.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=demo-key \
   -o spec.json
 ```
@@ -159,7 +160,7 @@ AES-GCM and the CBC suites are covered by unit tests: the TLS 1.3 example handsh
 2. `infer corpus/tlsrpc/capture.pcap --tls-keylog corpus/tlsrpc/keylog.txt` finds the three request types by their text key, prints `tls: 3 session(s) decrypted, 1 without a key, 0 unsupported, 0 failed`, and the specification has `"decryption": {"method": "tls", "versions": ["1.2", "1.3"]}`.
 3. `fidelity` on that capture with the same flag, using the inferred specification, gives N1 at least 95%.
 4. Without `--tls-keylog`, `infer` on `tlsrpc` still reports high-entropy spans as today.
-5. `infer corpus/xorlen/capture.pcap` with the example plugin finds the 9 commands as request types, and `fidelity` with the plugin measures at least 40 of the 48 exchanges (without decryption only the pairs the type inference keeps are measured) with N1 at least 95%. The test without the plugin in `crates/camazotz-cli/tests/xorlen.rs` stays as it is.
+5. `infer corpus/xorlen/capture.pcap` with the example plugin finds the 9 commands as request types, and `fidelity` with the plugin measures at least 40 of the 48 exchanges (without decryption only the pairs the type inference keeps are measured) with N1 at least 95%. The test without the plugin in `crates/zotz/tests/xorlen.rs` stays as it is.
 6. Plugin protocol tests, with small plugins written by the test: version mismatch, malformed answer, timeout, crash, `pass`, `error` and an answer over the limit each give the stated exit code and message; the plugin is killed 2 s after standard input closes.
 7. No secret from `keylog.txt` appears in the specification, the report, stderr or the session log (test searches for every secret in hex).
 8. A specification without `decryption` loads and behaves as before.
@@ -178,4 +179,4 @@ The N1 goals of criteria 3 and 5 are not reached yet: `tlsrpc` gives 66.7% and `
 
 ## Files and ownership
 
-Owner: new module `crates/camazotz-capture/src/decrypt/` (adapter, TLS, plugin client), `crates/camazotz-capture/Cargo.toml` (feature `tls` and its dependencies), `crates/camazotz-cli/src/profile.rs` and `manifest.rs` (new flags and keys), `crates/camazotz-cli/src/dataset.rs` (the adapter step), `crates/camazotz-spec/src/protocol.rs` (`decryption`), `crates/camazotz-sim` (the startup note only), `crates/camazotz-emit/src/report.rs` (overview row), `examples/decrypt-plugins/`. [udp.md](udp.md) changes `dataset.rs` and `profile.rs` first; this unit's changes there are additive and come after it.
+Owner: new module `crates/zotz-capture/src/decrypt/` (adapter, TLS, plugin client), `crates/zotz-capture/Cargo.toml` (feature `tls` and its dependencies), `crates/zotz/src/profile.rs` and `manifest.rs` (new flags and keys), `crates/zotz/src/dataset.rs` (the adapter step), `crates/zotz-spec/src/protocol.rs` (`decryption`), `crates/zotz-sim` (the startup note only), `crates/zotz-emit/src/report.rs` (overview row), `examples/decrypt-plugins/`. [udp.md](udp.md) changes `dataset.rs` and `profile.rs` first; this unit's changes there are additive and come after it.
