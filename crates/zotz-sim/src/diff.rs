@@ -96,7 +96,7 @@ impl DiffReport {
 
 /// Porcentagem de `part` em `total`; `None` quando não há o que medir.
 pub(crate) fn percent(part: usize, total: usize) -> Option<f64> {
-    (total > 0).then(|| part as f64 * 100.0 / total as f64)
+    (total > 0).then_some(part as f64 * 100.0 / total as f64)
 }
 
 pub(crate) fn reply_bytes(reply: &Reply) -> Option<&[u8]> {
