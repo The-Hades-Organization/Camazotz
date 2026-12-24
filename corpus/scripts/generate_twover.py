@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera o corpus `twover`: duas versões de um mesmo protocolo binário sintético, para testar `camazotz compare`.
+"""Gera o corpus `twover`: duas versões de um mesmo protocolo binário sintético, para testar `zotz compare`.
 
 Reaproveita as peças de `generate.py` (pcap, TCP) e mora num script à parte para não mexer no gerador dos outros
 protocolos. Não usa rede nem dependências externas. As mudanças entre v1 e v2 são fixas e estão em `CHANGES`; o

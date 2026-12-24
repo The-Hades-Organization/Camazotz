@@ -3,7 +3,7 @@
 [workspace]
 
 [package]
-name = "camazotz-sims-gui"
+name = "zotz-sims-gui"
 version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
@@ -11,10 +11,10 @@ publish = false
 repository = "https://github.com/The-Hades-Organization/Camazotz"
 authors = ["Hadson Ramalho"]
 license = "MIT"
-description = "Desktop interface for the Camazotz simulator manager"
+description = "Desktop interface for the Zotz simulator manager"
 
 [dependencies]
-camazotz-sims = { path = "../crates/camazotz-sims" }
+zotz-sims = { path = "../crates/zotz-sims" }
 gpui-kit = "1.1.0"
 # A mesma versão que o gpui usa: o quadro do fundo vira um `RenderImage` sem conversão.
 image = { version = "0.25", default-features = false }

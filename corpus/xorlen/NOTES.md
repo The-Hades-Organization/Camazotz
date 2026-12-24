@@ -16,9 +16,9 @@ Synthetic protocol over TCP (port 7600): a 4-byte big-endian length prefix follo
 
 ## What it checks
 
-- `camazotz infer` reports the bodies as likely encrypted (the entropy is compared with the maximum a sample of that size can reach, and short messages are judged together).
+- `zotz infer` reports the bodies as likely encrypted (the entropy is compared with the maximum a sample of that size can reach, and short messages are judged together).
 - A constant field whose recorded value is longer than its width is compared by its width in the simulator (the matcher no longer rejects every request of the type).
-- Known gap: some commands share their first bytes after encryption and the type inference merges or misses them, so the simulator still leaves part of the requests unanswered (N1 about 79%). The floor in `crates/camazotz-cli/tests/xorlen.rs` records the measured value.
+- Known gap: some commands share their first bytes after encryption and the type inference merges or misses them, so the simulator still leaves part of the requests unanswered (N1 about 79%). The floor in `crates/zotz/tests/xorlen.rs` records the measured value.
 
 ## Regenerate
 

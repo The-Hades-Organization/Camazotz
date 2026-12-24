@@ -9,7 +9,7 @@ One document per implementation unit. Each one states the problem, what the code
 | `udp` | [udp.md](udp.md) | `relay` over UDP, idle split of UDP sessions, relay recording version 3, UDP listen mode for `diff`/`fidelity`, retransmission handling in the simulator; corpus `mgmtudp` |
 | `tlv` | [nested.md](nested.md) | Nested structures (TLV blocks with short and long lengths, base-128 identifiers, record lists), the `structures` section, rebuilding every nested length in the simulator; corpus `nesttlv` |
 | `segmenta` | [segment.md](segment.md) | Alignment-free segmentation (bit congruence delta) and consensus with alignment, `infer --segmenter`, the `segmentation` key; corpus `mixseg` |
-| `compara` | [compare.md](compare.md) | `camazotz compare` between two specifications or captures, text and JSON output; corpus `twover` |
+| `compara` | [compare.md](compare.md) | `zotz compare` between two specifications or captures, text and JSON output; corpus `twover` |
 | `emite` | [emit.md](emit.md) | `emit kaitai`, `emit nom`, `emit fuzz` |
 | `cifra` | [decrypt.md](decrypt.md) | TLS decryption from a key log, cipher plugins over standard input and output, `protocol.decryption`; corpus `tlsrpc` |
 
@@ -20,13 +20,13 @@ Where two units change the same file, the owner lands first and the other unit's
 | File | Owner | Also changed by |
 |---|---|---|
 | `docs/spec-format.md` | `tlv` | `segmenta` (`segmentation`), `cifra` (`protocol.decryption`), each in its own section and validation lines |
-| `crates/camazotz-cli/src/dataset.rs` | `udp` | `cifra` (decryption step) |
-| `crates/camazotz-cli/src/profile.rs` | `udp` (`--udp-idle-ms`) | `cifra` (decryption flags) |
-| `crates/camazotz-emit/src/report.rs` | `tlv` (structure tree) | `segmenta` (segmentation subsection), `cifra` (overview row) |
-| `crates/camazotz-spec` | `tlv` (`structure` module) | `segmenta` (`message.rs`), `cifra` (`protocol.rs`), `compara` (new `compare.rs`) |
-| `crates/camazotz-review` | `tlv` (node colours) | `segmenta` (boundary marker) |
-| `crates/camazotz-cli/src/commands/emit.rs` | `emite` | none |
-| `crates/camazotz-sim` | `udp` (`session.rs`, `diff_listen.rs`), `tlv` (`dynamic.rs`) | `cifra` (startup note) |
+| `crates/zotz/src/dataset.rs` | `udp` | `cifra` (decryption step) |
+| `crates/zotz/src/profile.rs` | `udp` (`--udp-idle-ms`) | `cifra` (decryption flags) |
+| `crates/zotz-emit/src/report.rs` | `tlv` (structure tree) | `segmenta` (segmentation subsection), `cifra` (overview row) |
+| `crates/zotz-spec` | `tlv` (`structure` module) | `segmenta` (`message.rs`), `cifra` (`protocol.rs`), `compara` (new `compare.rs`) |
+| `crates/zotz-review` | `tlv` (node colours) | `segmenta` (boundary marker) |
+| `crates/zotz/src/commands/emit.rs` | `emite` | none |
+| `crates/zotz-sim` | `udp` (`session.rs`, `diff_listen.rs`), `tlv` (`dynamic.rs`) | `cifra` (startup note) |
 
 Order where it matters: `udp` before `cifra`; `tlv` before the structure rows of `emite`. The other units are independent.
 

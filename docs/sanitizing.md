@@ -1,13 +1,13 @@
 # Sanitizing captures and specifications
 
-Captures and specifications carry credentials, serial numbers, MAC and IP addresses. `camazotz mask` and
-`camazotz export --sanitize` replace them with fictitious values before anything is shared.
+Captures and specifications carry credentials, serial numbers, MAC and IP addresses. `zotz mask` and
+`zotz export --sanitize` replace them with fictitious values before anything is shared.
 
 ```sh
-camazotz export --sanitize -o shareable.pcap capture.pcap     # pcap, pcapng or relay recording in, pcap out
-camazotz mask capture.pcap -o masked.pcap                     # same kind in and out
-camazotz mask session.rec -o masked.rec                       # a recording stays a recording
-camazotz mask spec.json -o masked-spec.json --mask-file rules.txt
+zotz export --sanitize -o shareable.pcap capture.pcap     # pcap, pcapng or relay recording in, pcap out
+zotz mask capture.pcap -o masked.pcap                     # same kind in and out
+zotz mask session.rec -o masked.rec                       # a recording stays a recording
+zotz mask spec.json -o masked-spec.json --mask-file rules.txt
 ```
 
 Options: `--mask-file <FILE>` (manual rules), `--spec <FILE>` (also mask the constants of the fields the spec marks as

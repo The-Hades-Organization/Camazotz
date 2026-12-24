@@ -224,8 +224,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("build.state.failed", "Failed", "Falhou"),
     (
         "build.empty",
-        "No simulator packages in {root}. Start the interface with the folder as argument, or set CAMAZOTZ_SIMS_ROOT.",
-        "Nenhum pacote de simulador em {root}. Abra a interface com a pasta como argumento ou defina CAMAZOTZ_SIMS_ROOT.",
+        "No simulator packages in {root}. Start the interface with the folder as argument, or set ZOTZ_SIMS_ROOT.",
+        "Nenhum pacote de simulador em {root}. Abra a interface com a pasta como argumento ou defina ZOTZ_SIMS_ROOT.",
     ),
     ("menu.mark", "Mark for build", "Marcar para compilar"),
     ("menu.unmark", "Unmark", "Desmarcar"),
@@ -548,10 +548,10 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "intro.4.body",
         "Save a configuration under a name to run it again later from Saved configurations. Running lists each fleet with \
          its CPU and memory, its output, and Stop. A Claude agent in a terminal can do all of this through the MCP \
-         server (camazotz sims mcp), and you see it happen here.",
+         server (zotz sims mcp), and you see it happen here.",
         "Salve uma configuração com um nome para rodar de novo depois em Configurações salvas. Em execução lista cada \
          frota com CPU e memória, a saída e o botão Parar. Um agente Claude no terminal pode fazer tudo isso pelo \
-         servidor MCP (camazotz sims mcp), e você acompanha aqui.",
+         servidor MCP (zotz sims mcp), e você acompanha aqui.",
     ),
     ("nav.settings", "Settings", "Ajustes"),
     ("settings.title", "Settings", "Ajustes"),

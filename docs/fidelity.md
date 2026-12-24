@@ -36,7 +36,7 @@ When the spec has `selectors` for a request type, the simulator picks the record
 
 Some clients prove the password inside each request with a digest over values that change every time, such as a nonce and a date. Such requests differ from each other only in those values, so without the password a wrong proof looks like a right one and gets the response of the operation.
 
-`camazotz simulate --password-file <FILE>` (first line of the file) closes that gap. At startup the simulator looks for the digest in the recorded requests: SHA-1 or SHA-256, written in base64 or hex, over the password and up to two other values of the same request (as text or decoded), at least one of which changes between requests. Values are found by the name the text gives them (element, key, attribute or header), not by offset. The search covers the first 64 recorded requests that carry a value the size of a digest. For each new request it repeats the calculation:
+`zotz simulate --password-file <FILE>` (first line of the file) closes that gap. At startup the simulator looks for the digest in the recorded requests: SHA-1 or SHA-256, written in base64 or hex, over the password and up to two other values of the same request (as text or decoded), at least one of which changes between requests. Values are found by the name the text gives them (element, key, attribute or header), not by offset. The search covers the first 64 recorded requests that carry a value the size of a digest. For each new request it repeats the calculation:
 
 - a proof that checks out is answered as before, never with a recorded refusal;
 - a proof that does not is answered with the recorded refusal (logged `proof_refused`). The proof is checked before anything else: the refused request does not move the conversation state, does not set the session id, releases no unprompted message, does not reach the `on_write` hook and writes nothing to the device state. A refusal is a response a wrong proof received in the recording, with a type and first line that no passing request received. A failing request counts as a wrong proof there only when it does not contradict the values that every passing request shares (a user name, a header), leaving out values that never repeat: a failing request with another user name may be the right password of that user, so its response is never a refusal. Without a refusal in the recording the request gets no response;
@@ -64,7 +64,7 @@ Responses are compared field by field: a dynamic field is checked by its rule (a
 
 ## Measuring fidelity
 
-`camazotz fidelity --spec spec.json capture.pcap` scores the simulator against the recorded conversation and prints a
+`zotz fidelity --spec spec.json capture.pcap` scores the simulator against the recorded conversation and prints a
 Markdown table per level and per message type (`--json` for the machine-readable report). It runs in process: it
 drives the same plan the simulator serves, with no socket, because only the plan knows the matched type, the
 conversation state and the level of each response. The network path stays covered by `diff` and `accept`.

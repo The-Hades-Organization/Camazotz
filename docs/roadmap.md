@@ -52,15 +52,15 @@ Known limits: the field stage splits variable-length text imprecisely, so echo o
 | Data | Simulator storage in editable files (initial state and what was written) |
 | Events | Spontaneous messages: what the device sends unprompted, at the observed rate |
 | Events | Event scripts: inject sequences (fault, alarm, state change) from a file |
-| Capture | Labels: `camazotz mark` tags the traffic of a `relay` recording with the action that produced it; `infer --label` filters (see [labels.md](labels.md)) |
+| Capture | Labels: `zotz mark` tags the traffic of a `relay` recording with the action that produced it; `infer --label` filters (see [labels.md](labels.md)) |
 | Capture | Mask sensitive fields (credentials, serials) in captures, specifications and reports |
 | Capture | Export a sanitised capture: `pcap` with sensitive fields masked, ready to share |
-| Capture | Live capture from a network interface (without eBPF): `camazotz capture`, behind the `live` feature (libpcap) |
+| Capture | Live capture from a network interface (without eBPF): `zotz capture`, behind the `live` feature (libpcap) |
 | Simulator | **Own identity**: configurable fictitious serial and MAC; refuses to start with an identifier seen in a capture unless an explicit flag allows it |
 | Simulator | **Many instances**: one process serving N devices, each with its own identity and state |
 | Output | **`emit simulator`**: a Rust crate of the simulator with traits for behaviour (N5); see [hooks.md](hooks.md) |
 | Output | State machine diagram (Graphviz/Mermaid) |
-| Output | Lua dissector for Wireshark: `camazotz emit dissector` (see [dissector.md](dissector.md)) |
+| Output | Lua dissector for Wireshark: `zotz emit dissector` (see [dissector.md](dissector.md)) |
 | Review | Hex view coloured by inferred field; terminal UI to rename, merge, split and fix fields, saved in the specification and honoured on re-analysis |
 | Validation | Fidelity per level (N0–N4) on every version, with a comparison report |
 | Validation | `diff` between two real targets (for example a reference simulator and the physical device it imitates), to measure the reference itself |
@@ -134,9 +134,9 @@ Still offline.
 
 | Area | Change |
 |---|---|
-| Simulator | `emit simulator` writes a crate whose executable takes every option of `camazotz simulate`, through the `cli` module of `camazotz-sim` |
+| Simulator | `emit simulator` writes a crate whose executable takes every option of `zotz simulate`, through the `cli` module of `zotz-sim` |
 | Simulator | One executable serves every channel of a manifest, with `--listen <channel>=<addr>` and `--channel` |
-| Simulator | `emit simulator --build [--release]` compiles the crate; `--camazotz-git` and `--camazotz-rev` as the alternative to `--camazotz-path`. See [emit-simulator.md](emit-simulator.md) |
+| Simulator | `emit simulator --build [--release]` compiles the crate; `--zotz-git` and `--zotz-rev` as the alternative to `--zotz-path`. See [emit-simulator.md](emit-simulator.md) |
 | Hooks | `Call::request_type()`, and one `<type>_respond` call per request when a reply answers several |
 | Types | Status line responses split by header names, so a value only some replies carry gets a field (`playvariant` back to 100% N1) |
 | Review | `compare` identifies a type by the body element of `body_keys` |

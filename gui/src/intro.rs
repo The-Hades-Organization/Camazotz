@@ -56,7 +56,7 @@ pub fn stage(step: usize, t: f32, theme: &Theme) -> AnyElement {
                 .gap_2()
                 .pb_3()
                 .child(svg().path(LOGO).size(px(20.0)).text_color(theme.primary))
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Camazotz")),
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Zotz")),
         )
         .children(nav.iter().enumerate().map(|(index, (icon, key))| {
             h_flex()
@@ -98,7 +98,7 @@ pub fn stage(step: usize, t: f32, theme: &Theme) -> AnyElement {
                         .text_center()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("Camazotz — simulator manager"),
+                        .child("Zotz — simulator manager"),
                 ),
         )
         .child(
@@ -382,7 +382,7 @@ fn build(t: f32, theme: &Theme) -> AnyElement {
     let log_lines = [
         "Compiling serde v1.0",
         "Compiling tokio v1.4",
-        "Compiling camazotz-sim v0.4",
+        "Compiling zotz-sim v0.4",
         "Compiling camera v0.5.0",
     ];
     let visible = if (2.6..6.2).contains(&t) {

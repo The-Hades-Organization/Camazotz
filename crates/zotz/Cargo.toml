@@ -1,0 +1,45 @@
+[package]
+name = "zotz"
+description = "The zotz command line."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = ["tls"]
+# Captura ao vivo (`zotz capture`): exige a libpcap no build.
+live = ["zotz-capture/live"]
+# Decifração TLS com key log (`--tls-keylog`); sem ela a flag sai com erro.
+tls = ["zotz-capture/tls", "zotz-sim/tls"]
+
+[lints]
+workspace = true
+
+[lib]
+name = "zotz_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zotz"
+path = "src/main.rs"
+
+[dependencies]
+zotz-capture.workspace = true
+zotz-infer.workspace = true
+zotz-spec.workspace = true
+zotz-sim = { workspace = true, features = ["cli"] }
+zotz-emit.workspace = true
+zotz-review.workspace = true
+zotz-sims.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+
+[dev-dependencies]
+nom = "8"
+sha2.workspace = true

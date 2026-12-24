@@ -32,4 +32,4 @@ fixed, so the bytes do not change.
 ## Limits
 
 Binary frames interleaved in the same stream (a marker byte, a channel and a 2-byte size) are not framed by this
-detector. The dissector does not split header blocks, and `camazotz validate` does not frame a `header_block` stream.
+detector. The dissector does not split header blocks, and `zotz validate` does not frame a `header_block` stream.

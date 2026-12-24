@@ -29,5 +29,5 @@ fixed, so the bytes do not change.
 
 ## Limits
 
-A response to a `HEAD` request, which may announce a chunked body and carry none, is not covered. `camazotz validate`
+A response to a `HEAD` request, which may announce a chunked body and carry none, is not covered. `zotz validate`
 and the dissector do not split header blocks.

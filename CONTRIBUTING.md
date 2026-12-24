@@ -1,6 +1,6 @@
-# Contributing to Camazotz
+# Contributing to Zotz
 
-**English** · [Português (Brasil)](#contribuindo-com-o-camazotz)
+**English** · [Português (Brasil)](#contribuindo-com-o-zotz)
 
 Issues and pull requests are welcome in English or Brazilian Portuguese.
 
@@ -36,7 +36,7 @@ cargo test --workspace
 
 ---
 
-# Contribuindo com o Camazotz
+# Contribuindo com o Zotz
 
 - **Funcionalidade nova ou mudança de comportamento:** abra uma issue antes, para combinar o desenho. Confira o [roadmap](docs/roadmap.md) e as questões em aberto em [docs/decisions.md](docs/decisions.md).
 - **Inferência errada:** issue com a menor captura que mostra o problema, **só de protocolo público ou tráfego sintético**. Nunca anexe captura de alvo privado.
