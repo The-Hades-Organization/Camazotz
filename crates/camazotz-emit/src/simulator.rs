@@ -17,15 +17,14 @@ const KEYWORDS: &[&str] = &[
     "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// De onde o crate gerado tira `camazotz-sim` e `camazotz-spec`.
+/// De onde o crate gerado tira `camazotz-sim` e `camazotz-spec`. Não há a opção de versão do crates.io: os crates não
+/// estão publicados, e quem registrasse os nomes rodaria código no build de cada simulador gerado.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CamazotzSource {
     /// Caminho local do repositório do Camazotz (a raiz que contém `crates/`).
     Path(String),
     /// Repositório git numa revisão fixa (commit, tag ou branch).
     Git { url: String, rev: String },
-    /// Versão publicada.
-    Version(String),
 }
 
 #[derive(Debug, Clone)]
@@ -255,7 +254,6 @@ fn cargo_toml(name: &str, camazotz: &CamazotzSource) -> String {
         CamazotzSource::Git { url, rev } => {
             format!("{crate_name} = {{ git = \"{url}\", rev = \"{rev}\"{features} }}")
         }
-        CamazotzSource::Version(version) => format!("{crate_name} = {{ version = \"{version}\"{features} }}"),
     };
     format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
@@ -643,7 +641,7 @@ mod tests {
     fn channels_options(names: &[&str]) -> ChannelsSimulatorOptions {
         ChannelsSimulatorOptions {
             name: "device".to_owned(),
-            camazotz: CamazotzSource::Version("0.0.0".to_owned()),
+            camazotz: CamazotzSource::Path("/src/camazotz".to_owned()),
             manifest: "id = \"target-01\"\n".to_owned(),
             channels: names
                 .iter()

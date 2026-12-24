@@ -110,7 +110,11 @@ fn given_a_revision_that_would_break_the_manifest_when_emitting_then_it_is_refus
 
 #[test]
 fn given_release_without_build_when_emitting_then_it_is_a_usage_error() {
-    let (output, _) = emit(&workdir("release-alone"), &["--release"], None);
+    let (output, _) = emit(
+        &workdir("release-alone"),
+        &["--release", "--camazotz-path", "/src/camazotz"],
+        None,
+    );
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("--build"), "{}", stderr(&output));
 }
@@ -156,24 +160,26 @@ fn given_no_cargo_in_path_when_building_then_the_crate_is_kept_and_the_error_say
     let dir = workdir("no-cargo");
     let empty = dir.join("empty-bin");
     std::fs::create_dir_all(&empty).unwrap();
-    let (output, out) = emit(&dir, &["--build"], Some(&empty));
+    let (output, out) = emit(&dir, &["--build", "--camazotz-path", "/src/camazotz"], Some(&empty));
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert!(stderr(&output).contains("`cargo` not found"), "{}", stderr(&output));
     assert!(out.join("Cargo.toml").is_file());
 }
 
-#[cfg(unix)]
+/// Os crates não estão no crates.io: uma dependência por versão rodaria o código de quem registrasse os nomes.
 #[test]
-fn given_a_failing_build_of_the_published_version_then_the_error_points_to_path_or_git() {
-    let dir = workdir("published");
-    let bin = fake_cargo(&dir, "#!/bin/sh\nexit 101\n");
-    let (output, _) = emit(&dir, &["--build"], Some(&bin));
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("--camazotz-path or --camazotz-git"),
-        "{}",
-        stderr(&output)
-    );
+fn given_no_source_when_emitting_then_it_is_a_usage_error_and_nothing_is_written() {
+    for (name, extra) in [("no-source", &[][..]), ("no-source-build", &["--build"][..])] {
+        let (output, out) = emit(&workdir(name), extra, None);
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        let text = stderr(&output);
+        assert!(text.contains("not published on crates.io"), "{text}");
+        assert!(
+            text.contains("--camazotz-path") && text.contains("--camazotz-git"),
+            "{text}"
+        );
+        assert!(!out.exists(), "{name}: the crate must not be generated");
+    }
 }
 
 #[cfg(unix)]
@@ -195,6 +201,7 @@ fn given_a_relative_output_and_no_target_dir_when_building_then_the_executable_i
         .arg("--recording")
         .arg(&capture)
         .args(["-o", "rel-crate", "--name", "device-x", "--build"])
+        .args(["--camazotz-path", "/src/camazotz"])
         .output()
         .expect("run camazotz emit simulator");
     assert!(output.status.success(), "{}", stderr(&output));
