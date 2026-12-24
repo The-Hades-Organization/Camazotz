@@ -1,5 +1,7 @@
 //! Ponta a ponta sobre o corpus sintético `textrpc` (texto/híbrido, o dispositivo disca para o servidor).
 
+mod diff_listening;
+
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -287,12 +289,6 @@ fn simulator_echoes_the_request_id_and_writes_the_current_time_in_variable_width
     assert_eq!(seen.len(), 12, "every resource path was asked once");
 }
 
-/// Endereço de loopback livre: abre a porta 0 e a solta para o `diff` abrir em seguida.
-fn free_address() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listen on a free port");
-    listener.local_addr().expect("local address").to_string()
-}
-
 /// `diff` em modo de escuta já esperando os dois dispositivos (anunciou as portas em stderr).
 struct ListeningDiff {
     child: Child,
@@ -302,7 +298,6 @@ struct ListeningDiff {
 
 impl ListeningDiff {
     fn start(spec: &Path, extra: &[&str]) -> Self {
-        let (address_a, address_b) = (free_address(), free_address());
         let mut child = Command::new(env!("CARGO_BIN_EXE_zotz"))
             .args([
                 "diff",
@@ -313,21 +308,14 @@ impl ListeningDiff {
                 "--role",
                 "client",
             ])
-            .args(["--listen-a", &address_a, "--listen-b", &address_b, "--json"])
+            .args(["--listen-a", "127.0.0.1:0", "--listen-b", "127.0.0.1:0", "--json"])
             .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("start the diff");
         // O diff avisa em stderr que abriu as portas; só então os dispositivos discam.
-        let mut announcement = String::new();
-        let stderr = child.stderr.as_mut().expect("piped stderr");
-        std::io::BufRead::read_line(&mut std::io::BufReader::new(stderr), &mut announcement)
-            .expect("read the announcement");
-        assert!(
-            announcement.starts_with("waiting for device A"),
-            "unexpected: {announcement}"
-        );
+        let (address_a, address_b) = diff_listening::addresses(&mut child);
         Self {
             child,
             address_a,
@@ -344,7 +332,6 @@ impl ListeningDiff {
 fn diff_listen_without_the_active_flag_refuses_and_opens_nothing() {
     let dir = workdir("listen-refused");
     infer(&dir);
-    let (a, b) = (free_address(), free_address());
     let output = zotz(&[
         "diff",
         "--spec",
@@ -354,9 +341,9 @@ fn diff_listen_without_the_active_flag_refuses_and_opens_nothing() {
         "--role",
         "client",
         "--listen-a",
-        &a,
+        "127.0.0.1:0",
         "--listen-b",
-        &b,
+        "127.0.0.1:0",
     ]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -430,8 +417,7 @@ fn diff_listen_between_two_simulators_of_the_same_recording_is_fully_equivalent(
             Command::new(env!("CARGO_BIN_EXE_zotz"))
                 .args(["simulate", "--spec", text(&spec), "--recording", text(&capture())])
                 .args(["--role", "client", "--connect", address])
-                // Sem atraso de resposta: o teste mede equivalência, e o atraso faria os dois
-                // simuladores regenerarem o epoch em segundos de relógio diferentes.
+                // Sem atraso de resposta: o teste mede equivalência, não ritmo.
                 .args(["--timing", "none"])
                 .stderr(Stdio::null())
                 .spawn()
@@ -444,6 +430,28 @@ fn diff_listen_between_two_simulators_of_the_same_recording_is_fully_equivalent(
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
     assert!(report["total"].as_u64().is_some_and(|total| total > 0), "{report}");
     assert_eq!(report["equivalent_percent"].as_f64(), Some(100.0), "{report}");
+}
+
+/// O corpo de `/Time/Sync` traz a hora: a gravação tem a da época e o simulador escreve a de agora.
+#[test]
+fn fidelity_accepts_the_current_time_inside_a_recorded_json_body() {
+    let dir = workdir("fidelity-body-time");
+    infer(&dir);
+    let spec = dir.join("spec.json");
+    let output = zotz(&[
+        "fidelity",
+        "--spec",
+        text(&spec),
+        text(&capture()),
+        "--role",
+        "client",
+        "--json",
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let n1 = &report["total"]["n1"];
+    assert!(n1["applicable"].as_u64().is_some_and(|total| total > 0), "{n1}");
+    assert_eq!(n1["passed"], n1["applicable"], "{n1}");
 }
 
 #[test]

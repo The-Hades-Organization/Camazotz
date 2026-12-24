@@ -129,7 +129,7 @@ Share of the exchanges that pass at each level, on part of the [test corpus](cor
 | `bannerbin` | Binary, no length prefix, device speaks first | 22.6% | 0.0% | 38.3% | 58.3% |
 | `mixseg` | Binary, request and response not paired by the inference | - | 0.7% | - | 95.3% |
 
-`-` means that the level does not apply or could not be measured. Of the 31 corpus folders, 20 measure 100% in N1. The [full table](docs/fidelity.md#measured-on-the-corpus) has all of them, with the counts and the commands.
+`-` means that the level does not apply or could not be measured. Of the 31 corpus folders, 21 measure 100% in N1. The [full table](docs/fidelity.md#measured-on-the-corpus) has all of them, with the counts and the commands.
 
 These figures come from `zotz infer` followed by `zotz fidelity` on the same capture, with version 0.5.0. They say how well the simulator reproduces what was recorded, not how it answers requests that were never captured. Most of the corpus is synthetic, made for this project.
 

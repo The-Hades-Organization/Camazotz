@@ -2,6 +2,8 @@
 //! aleatório, opcode no primeiro byte): o gerador é determinístico, a inferência declara datagramas e o simulador
 //! mede acima do piso.
 
+mod listening;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -161,17 +163,14 @@ impl Drop for Simulator {
 fn given_a_get_repeated_after_400_ms_when_simulating_then_the_same_bytes_return_as_a_retransmission() {
     let (spec, _) = infer(&capture());
     let log = workdir("retransmission").join("sim.jsonl");
-    let port = {
-        let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
-        probe.local_addr().expect("local address").port()
-    };
-    let child = Command::new(env!("CARGO_BIN_EXE_zotz"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_zotz"))
         .args(["simulate", "--spec", text(&spec), "--recording", text(&capture())])
-        .args(["--role", "server", "--listen", &format!("127.0.0.1:{port}")])
+        .args(["--role", "server", "--listen", "127.0.0.1:0"])
         .args(["--timing", "none", "--log", text(&log)])
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("start the simulator");
+    let port = listening::simulator_port(&mut child);
     let _simulator = Simulator(child);
 
     let client = std::net::UdpSocket::bind("127.0.0.1:0").expect("client socket");
@@ -182,10 +181,10 @@ fn given_a_get_repeated_after_400_ms_when_simulating_then_the_same_bytes_return_
     // GET da tabela 1, linha 1, com um id que a gravação não tem.
     let request = [1u8, 0xDE, 0xAD, 0xBE, 0xEF, 1, 1, 0, 1];
     let mut buffer = [0u8; 256];
-    // O processo ainda abre o socket: repete o primeiro pedido até haver resposta.
+    // O primeiro pedido se repete até haver resposta.
     let first = (0..50)
         .find_map(|_| {
-            client.send(&request).ok(); // porta ainda fechada: o ICMP volta como erro no próximo recv
+            client.send(&request).ok();
             let answer = client.recv(&mut buffer).ok().map(|length| buffer[..length].to_vec());
             if answer.is_none() {
                 std::thread::sleep(std::time::Duration::from_millis(100));
