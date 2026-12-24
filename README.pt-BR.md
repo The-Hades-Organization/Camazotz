@@ -8,6 +8,8 @@
 
 O Zotz transforma tráfego capturado em um simulador do dispositivo. Você entrega um pcap da conversa entre o dispositivo e o cliente dele. O Zotz infere os tipos de mensagem, os campos e os estados da conversa, serve um simulador que responde no lugar do dispositivo e mede o quanto ele se aproxima da gravação. Também gera dissector para o Wireshark, descrição Kaitai Struct e parser em Rust.
 
+[Site](https://zotz-hades.vercel.app)
+
 > **Estado:** pré-1.0, versão atual 0.5.0. A fidelidade varia com o protocolo: veja os [resultados medidos](#resultados-medidos) antes de depender de um simulador. Os limites conhecidos estão no [CHANGELOG.md](CHANGELOG.md) e os próximos passos em [docs/roadmap.md](docs/roadmap.md).
 
 O projeto se chamava Camazotz até a versão 0.5.0. *Zotz* quer dizer morcego em várias línguas maias, e Camazotz é o deus-morcego do Xibalbá. O morcego entende um espaço que não vê pelo eco que volta; o Zotz faz o mesmo com protocolos.

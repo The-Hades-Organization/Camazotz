@@ -8,6 +8,8 @@
 
 Zotz turns captured traffic into a device simulator. Give it a pcap of a device talking to its client. It infers the message types, the fields and the states of the conversation, then serves a simulator that answers in the device's place and measures how closely it matches the recording. It also writes a Wireshark dissector, a Kaitai Struct description and a Rust parser.
 
+[Website](https://zotz-hades.vercel.app)
+
 > **Status:** pre-1.0, current version 0.5.0. Fidelity depends on the protocol: see the [measured results](#measured-results) before relying on a simulator. Known limits are in [CHANGELOG.md](CHANGELOG.md) and the next steps in [docs/roadmap.md](docs/roadmap.md).
 
 The project was called Camazotz until version 0.5.0. *Zotz* is the word for bat in several Mayan languages, and Camazotz is the bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Zotz does the same with protocols.
