@@ -54,6 +54,7 @@ The project is now called Zotz. This version adds the manager of generated simul
 
 ### Fixed
 
+- `diff`, `accept` and `fidelity` compare a date or time inside a JSON body like one in a field of its own: with the 5 s tolerance or, against a recording, by its format only. The body was compared byte for byte, so two equal devices diverged when the second changed between their responses, and `fidelity` failed every response with a clock in the body. In the `textrpc` corpus N1 goes from 93.0% to 100%.
 - `emit simulator` refuses to run without `--zotz-path` or `--zotz-git`. Without them the generated `Cargo.toml` asked crates.io for `camazotz-sim` and `camazotz-spec`, which this project has not published: anyone who registered those names would have run code in the build of every simulator generated that way. The `Version` source is gone from the library that generates the crate.
 
 ## [0.4.0] - 2026-12-02

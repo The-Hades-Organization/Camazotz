@@ -62,6 +62,8 @@ A response plan (for example, "this read returns the stored value of that field"
 
 Responses are compared field by field: a dynamic field is checked by its rule (a counter grows, a CRC matches) instead of being ignored. See [decisions.md](decisions.md).
 
+A date or time is compared with a tolerance of 5 s, in a field of its own or inside a JSON body, because each side writes its own clock. The rest of the body has to be equal. Against a recording, the simulated date or time only has to be in the right format.
+
 ## Measuring fidelity
 
 `zotz fidelity --spec spec.json capture.pcap` scores the simulator against the recorded conversation and prints a
@@ -147,7 +149,7 @@ The inference and the measure use the same traffic, so these figures say how wel
 | soapweb | 108 | 0 | 100.0% (108/108) | 100.0% (108/108) | 100.0% (108/108) | - | - | 100.0% (108/108) |
 | statusbyte | 72 | 0 | 47.2% (34/72) | 47.2% (34/72) | 100.0% (72/72) | - | 0.0% (0/17) | 61.8% (34/55) |
 | streamctl | 92 | 0 | 100.0% (92/92) | 100.0% (92/92) | 100.0% (92/92) | 100.0% (12/12) | - | 100.0% (92/92) |
-| textrpc | 158 | 0 | 0.0% (0/158) | 93.0% (147/158) | 100.0% (158/158) | - | - | 93.0% (147/158) |
+| textrpc | 158 | 0 | 0.0% (0/158) | 100.0% (158/158) | 100.0% (158/158) | - | - | 100.0% (158/158) |
 | textrpc-keyed | 104 | 0 | 94.2% (98/104) | 94.2% (98/104) | 100.0% (104/104) | - | - | 98.1% (102/104) |
 | textrpc-real (single) | 90 | 0 | 0.0% (0/90) | 100.0% (90/90) | 22.2% (20/90) | - | - | 100.0% (90/90) |
 | textrpc-real (multi) | 90 | 0 | 0.0% (0/90) | 100.0% (90/90) | 50.0% (45/90) | - | - | 100.0% (90/90) |
