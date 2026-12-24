@@ -21,8 +21,8 @@ camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-si
 | `--filter`, `--role`, `--tls-keylog`, `--decrypt-plugin`, ... | How to read the recording, as in `simulate` |
 | `--manifest FILE`, `--channel NAME` | The same, from a target manifest |
 
-`--camazotz-path` and `--camazotz-git` exclude each other. With neither, the crate depends on the published version
-of Camazotz that matches the tool, which may not exist yet: `--build` then fails and says to use one of the two.
+`--camazotz-path` and `--camazotz-git` exclude each other, and one of the two is required: the Camazotz crates are
+not published on crates.io, so without a source the command refuses to generate the crate.
 `--camazotz-git` and `--camazotz-rev` go inside the generated `Cargo.toml`, so they may not hold spaces, quotes or
 backslashes.
 

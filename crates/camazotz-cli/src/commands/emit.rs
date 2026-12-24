@@ -118,7 +118,7 @@ pub struct SimulatorArgs {
     #[arg(long, value_name = "NAME", default_value = "device-simulator")]
     pub name: String,
     /// Root of a local Camazotz checkout (the directory that holds `crates/`); the generated crate depends on it by
-    /// path. Without it the crate asks for the published version.
+    /// path. One of `--camazotz-path` and `--camazotz-git` is required.
     #[arg(long, value_name = "DIR", conflicts_with = "camazotz_git")]
     pub camazotz_path: Option<String>,
     /// Git repository of Camazotz the generated crate depends on; needs `--camazotz-rev`. Exclusive with
@@ -347,7 +347,6 @@ fn fuzz(args: &FuzzArgs) -> Result<(), CliError> {
 /// Com um manifesto de vários canais e sem `--channel`, o executável serve todos; senão, um canal só.
 fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
     let camazotz = camazotz_source(args)?;
-    let published_dependency = matches!(camazotz, CamazotzSource::Version(_));
     let manifest = match &args.target.manifest {
         Some(path) => Some((
             std::fs::read_to_string(path).map_err(|err| CliError::context(path.display(), err))?,
@@ -392,7 +391,6 @@ fn simulator(args: &SimulatorArgs) -> Result<(), CliError> {
             crate_dir: &args.output,
             name: &args.name,
             release: args.release,
-            published_dependency,
         };
         let executable = build(&plan)?;
         println!("Built {}", executable.display());
@@ -423,7 +421,12 @@ fn camazotz_source(args: &SimulatorArgs) -> Result<CamazotzSource, CliError> {
         }
         (None, Some(_), None) => Err(CliError::usage("--camazotz-git needs --camazotz-rev")),
         (Some(_), Some(_), _) => Err(CliError::usage("--camazotz-path and --camazotz-git are exclusive")),
-        (None, None, _) => Ok(CamazotzSource::Version(env!("CARGO_PKG_VERSION").to_owned())),
+        // Sem origem não há o que pôr no `Cargo.toml`: os nomes não estão registrados no crates.io, e uma dependência
+        // por versão rodaria o código de quem os registrasse.
+        (None, None, _) => Err(CliError::usage(
+            "the generated crate needs a source for `camazotz-sim` and `camazotz-spec`, which are not published on \
+             crates.io: pass --camazotz-path DIR (a local checkout), or --camazotz-git URL with --camazotz-rev REV",
+        )),
     }
 }
 

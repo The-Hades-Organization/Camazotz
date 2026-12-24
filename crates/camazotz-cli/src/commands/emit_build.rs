@@ -14,8 +14,6 @@ pub struct BuildPlan<'a> {
     /// `[package] name` do crate; o executável tem o mesmo nome.
     pub name: &'a str,
     pub release: bool,
-    /// A dependência é a versão publicada: se o build falhar, a causa provável é o crate não estar publicado.
-    pub published_dependency: bool,
 }
 
 /// A linha de comando que o usuário rodaria à mão.
@@ -69,13 +67,8 @@ pub fn build(plan: &BuildPlan<'_>) -> Result<PathBuf, CliError> {
         }
     })?;
     if !status.success() {
-        let hint = if plan.published_dependency {
-            "; the crate may not be published yet: use --camazotz-path or --camazotz-git"
-        } else {
-            ""
-        };
         return Err(CliError::failure(format!(
-            "the build failed ({status}){hint}. Reproduce with: {}",
+            "the build failed ({status}). Reproduce with: {}",
             reproduce_command(plan)
         )));
     }
@@ -98,7 +91,6 @@ mod tests {
             crate_dir: Path::new("/out/sim"),
             name: "device",
             release,
-            published_dependency: false,
         }
     }
 
