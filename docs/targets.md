@@ -1,6 +1,6 @@
 # Test targets
 
-Camazotz is validated against **reference simulators**: programs that already imitate a real device and talk to a legitimate client. Each one becomes a test case: Camazotz infers the protocol blind, generates a simulator, and the generated simulator is compared with the reference.
+Zotz is validated against **reference simulators**: programs that already imitate a real device and talk to a legitimate client. Each one becomes a test case: Zotz infers the protocol blind, generates a simulator, and the generated simulator is compared with the reference.
 
 ## Rules
 
@@ -19,12 +19,12 @@ targets/
     manifest.toml      # see below
     bin/               # reference simulator, if any
     captures/          # labelled captures
-    results/           # specifications, reports, diff results per Camazotz version
+    results/           # specifications, reports, diff results per Zotz version
 ```
 
 ## Target manifest
 
-The manifest describes a target so every target goes through the same routine. The format is a draft until v0.1.0 fixes it; the parser lives in the `manifest` module of `camazotz-cli` and enforces the rules below.
+The manifest describes a target so every target goes through the same routine. The format is a draft until v0.1.0 fixes it; the parser lives in the `manifest` module of `zotz` and enforces the rules below.
 
 ```toml
 id = "target-01"
@@ -68,7 +68,7 @@ Unknown keys are rejected, so a misspelt field is reported instead of ignored.
 ## Validation routine
 
 1. Record the conversation between the legitimate client and the reference simulator with `relay`, labelling each action.
-2. Infer the specification with Camazotz, with no prior information.
+2. Infer the specification with Zotz, with no prior information.
 3. Generate the simulator.
 4. Replace the reference simulator with the generated one and run the same action script.
 5. Measure per level: `diff` equivalence, acceptance by the legitimate client, session stability ([fidelity.md](fidelity.md)).

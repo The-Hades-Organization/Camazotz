@@ -873,71 +873,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "camazotz-capture"
-version = "0.4.0"
-dependencies = [
- "camazotz-spec",
- "memmap2",
- "regex",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "camazotz-infer"
-version = "0.4.0"
-dependencies = [
- "camazotz-capture",
- "camazotz-spec",
- "serde_json",
-]
-
-[[package]]
-name = "camazotz-sim"
-version = "0.4.0"
-dependencies = [
- "camazotz-capture",
- "camazotz-infer",
- "camazotz-spec",
- "clap",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "camazotz-sims"
-version = "0.4.0"
-dependencies = [
- "camazotz-sim",
- "clap",
- "serde",
- "serde_json",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "camazotz-sims-gui"
-version = "0.4.0"
-dependencies = [
- "camazotz-sims",
- "gpui-kit",
- "image",
- "serde_json",
-]
-
-[[package]]
-name = "camazotz-spec"
-version = "0.4.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8901,6 +8836,71 @@ dependencies = [
  "libc",
  "tracing",
  "zocket",
+]
+
+[[package]]
+name = "zotz-capture"
+version = "0.4.0"
+dependencies = [
+ "memmap2",
+ "regex",
+ "serde_json",
+ "tokio",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-infer"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "zotz-capture",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-sim"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "zotz-capture",
+ "zotz-infer",
+ "zotz-spec",
+]
+
+[[package]]
+name = "zotz-sims"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
+ "zotz-sim",
+]
+
+[[package]]
+name = "zotz-sims-gui"
+version = "0.4.0"
+dependencies = [
+ "gpui-kit",
+ "image",
+ "serde_json",
+ "zotz-sims",
+]
+
+[[package]]
+name = "zotz-spec"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

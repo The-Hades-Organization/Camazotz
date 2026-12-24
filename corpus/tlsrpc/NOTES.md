@@ -26,7 +26,7 @@ Sessions 0 to 2 carry 20 request/response pairs each (120 plaintext messages). S
 ## Expected result
 
 ```
-camazotz infer corpus/tlsrpc/capture.pcap --tls-keylog corpus/tlsrpc/keylog.txt -o spec.json
+zotz infer corpus/tlsrpc/capture.pcap --tls-keylog corpus/tlsrpc/keylog.txt -o spec.json
 tls: 3 session(s) decrypted, 1 without a key, 0 unsupported, 0 failed
 ```
 

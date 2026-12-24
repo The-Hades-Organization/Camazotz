@@ -1,0 +1,36 @@
+[package]
+name = "zotz-capture"
+description = "Capture input for Zotz: pcap/pcapng reading, stream reassembly and the recording relay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+zotz-spec.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+memmap2.workspace = true
+# Só com a feature `live`: libpcap é exigida no build apenas quando ela está ligada.
+pcap = { workspace = true, optional = true }
+# Só com a feature `tls`: primitivas de cifra para decifrar TLS a partir de um key log.
+aes = { workspace = true, optional = true }
+aes-gcm = { workspace = true, optional = true }
+cbc = { workspace = true, optional = true }
+chacha20poly1305 = { workspace = true, optional = true }
+hkdf = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+sha1 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[features]
+default = []
+live = ["dep:pcap"]
+tls = ["dep:aes", "dep:aes-gcm", "dep:cbc", "dep:chacha20poly1305", "dep:hkdf", "dep:hmac", "dep:sha1", "dep:sha2"]
+
+[lints]
+workspace = true

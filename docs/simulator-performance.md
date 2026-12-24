@@ -124,7 +124,7 @@ simulator.
 1. **Reproduce the recording.** A test feeds every recorded request to the hooks and compares the answer with the
    recorded one, object by object. Differences that are expected (the host clock, a value that changes by itself in the
    reference device) are listed by name, each with its reason; everything else fails.
-2. **Compare with the previous version.** `camazotz fidelity --a <previous> --b <new>` sends the recorded requests to
+2. **Compare with the previous version.** `zotz fidelity --a <previous> --b <new>` sends the recorded requests to
    both and reports, level by level, where they differ. It learns the framing from the capture, so give it a capture
    (`pcap`, `pcapng` or a relay recording); JSON lines of already separated messages carry no framing.
 3. **Time the request path alone.** Before a profiler, time `Plan::respond` and your hook's handler directly in a test

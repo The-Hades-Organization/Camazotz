@@ -1,6 +1,6 @@
 # Specification format
 
-The specification is one JSON file, the single source of every Camazotz output ([architecture.md](architecture.md)). The model lives in `crates/camazotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums and session ids arrived in v0.2.0 as additions; the state machine follows in the same release.
+The specification is one JSON file, the single source of every Zotz output ([architecture.md](architecture.md)). The model lives in `crates/zotz-spec`; this page describes what ends up on disk. v0.1.0 covers protocol, message types, fields and the per-response fidelity record. Checksums and session ids arrived in v0.2.0 as additions; the state machine follows in the same release.
 
 ## Schema version
 
@@ -207,7 +207,7 @@ Optional top-level array `sensitive`, absent when empty. Each entry marks a fiel
 
 With `path`, the report, `mask`, the `emit nom` crate and the simulator identity act on that leaf only. The path is not validated against the structure when the specification is read, and a build older than 0.3.1 ignores it.
 
-`infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `camazotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
+`infer` marks fields it recognises (credentials after keys such as `user`, `pass`, `token`, `key`, `secret`; constant per-device serials; MACs; IP addresses). A specification is rejected if a mark names a type or field that does not exist. The report prints `masked (<kind>)` instead of examples for marked fields, and `zotz mask` replaces their constants, enumerations and examples. See [sanitizing.md](sanitizing.md).
 
 ## Actions
 
@@ -216,13 +216,13 @@ Optional top-level array `actions`, absent when the recording has no action mark
 | Key | Values | Meaning |
 |---|---|---|
 | `message` | string | `id` of the message type |
-| `actions` | array of strings | Names given to `camazotz mark`, without repeats, in the order they appeared in the recording |
+| `actions` | array of strings | Names given to `zotz mark`, without repeats, in the order they appeared in the recording |
 
 It only records where a type came from; the simulator does not read it. `infer --label <action>` builds the specification from one action, so every entry then lists that action alone. See [labels.md](labels.md).
 
 ## Overrides
 
-Optional top-level array `overrides`, absent when nobody adjusted the inference. Each entry is a change a person made to a field, saved by `camazotz review` and reapplied by `camazotz infer` over a fresh inference, so a reanalysis keeps the work. A field is named by a stable key, never by its generated name, which changes between inferences.
+Optional top-level array `overrides`, absent when nobody adjusted the inference. Each entry is a change a person made to a field, saved by `zotz review` and reapplied by `zotz infer` over a fresh inference, so a reanalysis keeps the work. A field is named by a stable key, never by its generated name, which changes between inferences.
 
 | Key | Values | Meaning |
 |---|---|---|
@@ -401,7 +401,7 @@ Optional `data` section: which message types read or write the device's data, an
 | `links[].write`, `links[].read` | The two ends of a link: a message `id` plus `target`: `json` with a `path` (see [JSON bodies](#json-bodies)), `tlv` with a `path` (see [Nested structures](#nested-structures)) or `field` with the `index` of the field in the type's `fields`. |
 | `links[].confidence`, `evidence` | As in `access`; the evidence is the write and the later read that shows its value. |
 
-**Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `camazotz state show|reset --state-dir DIR` prints or clears the files.
+**Simulator.** The device state is a map from a read field to its value: `"<read message> <path>"` for a JSON path and `"<read message> field <index>"` for a field. The state starts from the last value each linked read showed in the recording and is updated by every write the simulator accepts, in memory or, with `simulate --state-dir DIR`, in `DIR/<device>.json` (`{"values": {"val $.setpoint": 21}}`), which can be edited by hand between reads. A read answers with the stored value in place of the recorded one and regenerates the rest of the message as usual (a size field follows a value of another width). A write is matched to a recorded request ignoring the linked values, and answered as recorded. The plan is accepted only if replaying the recording against it, starting from the first recorded values, reproduces every read; a read type that does not falls back to replay with `plan_did_not_reproduce`. A state file that cannot be read leaves the response as recorded, with the reason in the session log. `zotz state show|reset --state-dir DIR` prints or clears the files.
 
 ## Selectors
 
@@ -473,7 +473,7 @@ Limits: `status_byte` does not cover data bytes sent without their status byte, 
 
 ## Segmentation
 
-The optional `segmentation` object on a message type records where the two field segmenters disagreed. `infer` writes it only when `--segmenter consensus` or `--segmenter delta` is used and at least one boundary stayed out of the fields; a specification without it loads and behaves as before, and the simulator ignores it. It feeds `emit report` and `camazotz view`.
+The optional `segmentation` object on a message type records where the two field segmenters disagreed. `infer` writes it only when `--segmenter consensus` or `--segmenter delta` is used and at least one boundary stayed out of the fields; a specification without it loads and behaves as before, and the simulator ignores it. It feeds `emit report` and `zotz view`.
 
 ```json
 "segmentation": {

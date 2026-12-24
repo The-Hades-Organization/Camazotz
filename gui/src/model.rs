@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use camazotz_sims::monitor::{self, CpuMeter, Usage};
-use camazotz_sims::options::{OptionKind, OptionSpec};
-use camazotz_sims::run::{self, ChannelPorts, Invocation, RunStatus};
-use camazotz_sims::{Catalog, Paths, RunConfig};
+use zotz_sims::monitor::{self, CpuMeter, Usage};
+use zotz_sims::options::{OptionKind, OptionSpec};
+use zotz_sims::run::{self, ChannelPorts, Invocation, RunStatus};
+use zotz_sims::{Catalog, Paths, RunConfig};
 
 /// Linhas de saída guardadas por compilação.
 const BUILD_LINES: usize = 400;
@@ -126,7 +126,7 @@ fn work(jobs: &Mutex<Vec<BuildJob>>, root: &std::path::Path) {
         };
         let result = Catalog::scan(root).and_then(|catalog| {
             let version = catalog.find_id(&next)?.clone();
-            camazotz_sims::build::build(&version, None, |line| {
+            zotz_sims::build::build(&version, None, |line| {
                 update(&|job: &mut BuildJob| {
                     if job.lines.len() == BUILD_LINES {
                         job.lines.remove(0);
@@ -370,7 +370,7 @@ pub fn uptime(started: u64) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use camazotz_sims::options::common_options;
+    use zotz_sims::options::common_options;
 
     use super::*;
 
