@@ -6,19 +6,84 @@
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
-Protocol reverse engineering from traffic, and device simulators built from the result.
+Zotz turns captured traffic into a device simulator. Give it a pcap of a device talking to its client. It infers the message types, the fields and the states of the conversation, then serves a simulator that answers in the device's place and measures how closely it matches the recording. It also writes a Wireshark dissector, a Kaitai Struct description and a Rust parser.
 
-Zotz takes the traffic between a device and its legitimate client and produces:
-
-1. a **specification** of the protocol: message types, fields and what each field means, and the state machine of the conversation;
-2. a **simulator** generated from that specification, which stands in for the device in front of the legitimate client;
-3. a **fidelity measure**: how closely the generated simulator behaves like the original device.
-
-The main goal is item 2: get as close as possible to a simulator written by hand by someone who knows the device.
-
-> **Status:** pre-1.0, current version 0.4.0. The commands below are implemented; see [CHANGELOG.md](CHANGELOG.md) for the known limits and [docs/roadmap.md](docs/roadmap.md) for what comes next.
+> **Status:** pre-1.0, current version 0.5.0. Fidelity depends on the protocol: see the [measured results](#measured-results) before relying on a simulator. Known limits are in [CHANGELOG.md](CHANGELOG.md) and the next steps in [docs/roadmap.md](docs/roadmap.md).
 
 The project was called Camazotz until version 0.5.0. *Zotz* is the word for bat in several Mayan languages, and Camazotz is the bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Zotz does the same with protocols.
+
+## Quick start
+
+You need Rust 1.88 or newer. There are no published packages or binaries yet, so build it from the repository:
+
+```sh
+git clone https://github.com/The-Hades-Organization/Camazotz zotz
+cd zotz
+cargo install --locked --path crates/zotz
+```
+
+Infer the protocol of a Modbus/TCP capture of the test corpus, and measure the simulator against it:
+
+```sh
+zotz infer corpus/modbus/capture.pcap -o spec.json
+zotz fidelity --spec spec.json corpus/modbus/capture.pcap
+```
+
+```
+| Level | Check | Passed | Share |
+|---|---|---|---|
+| N0 | response identical to the recorded one | 145/147 | 98.6% |
+| N1 | response equivalent field by field (dynamic fields checked by their rule) | 145/147 | 98.6% |
+| N2 | request accepted by the state machine | 150/150 | 100.0% |
+| N3 | read returns what was written | 12/12 | 100.0% |
+| N4 | spontaneous messages at the recorded rhythm | 0/5 | 0.0% |
+```
+
+Serve the simulator:
+
+```sh
+zotz simulate --spec spec.json --recording corpus/modbus/capture.pcap --listen 127.0.0.1:5020
+```
+
+From another terminal, read seven input registers with transaction id `0x0063`:
+
+```sh
+python3 -c '
+import socket
+s = socket.create_connection(("127.0.0.1", 5020))
+s.sendall(bytes.fromhex("0063 0000 0006 03 04 0085 0007"))
+print(s.recv(256).hex(" "))'
+```
+
+```
+00 63 00 00 00 11 03 04 0e 47 1c 5e 58 66 07 96 79 ee 1a be d6 e3 c9
+```
+
+The registers are the recorded ones, and the transaction id is the one just sent.
+
+The other outputs come from the same specification:
+
+```sh
+zotz emit dissector --spec spec.json --capture corpus/modbus/capture.pcap -o modbus.lua
+zotz emit simulator --spec spec.json --recording corpus/modbus/capture.pcap -o device-sim --zotz-path "$PWD" --build
+```
+
+The second command leaves a standalone executable in `device-sim/bin/device-simulator`.
+
+## What you get
+
+| Output | Command |
+|---|---|
+| Specification in JSON: message types, fields, states, each inference with its confidence | `infer` |
+| Running simulator, of one device or thousands | `simulate` |
+| Simulator as a Rust crate and an executable, with hooks for your own behaviour | [`emit simulator`](docs/emit-simulator.md) |
+| Fidelity report per level | [`fidelity`](docs/fidelity.md) |
+| Wireshark dissector in Lua | [`emit dissector`](docs/dissector.md) |
+| Kaitai Struct description, Rust `nom` parser, fuzzing grammar | [`emit kaitai`, `emit nom`, `emit fuzz`](docs/emit.md) |
+| Report in Markdown and state diagram | `emit report`, `emit diagram` |
+| Differences between two versions of a protocol | `compare` |
+
+[docs/cli.md](docs/cli.md) has an example of every command.
 
 ## How it works
 
@@ -48,6 +113,46 @@ capture ─► messages ─► message types ─► fields ─► field meaning 
 
 The first milestone is N4 against a reference simulator. N5 always needs a human. Details in [docs/fidelity.md](docs/fidelity.md).
 
+## Measured results
+
+Share of the exchanges that pass at each level, on part of the [test corpus](corpus/README.md):
+
+| Corpus | Protocol | N1 | N2 | N3 | N4 |
+|---|---|---|---|---|---|
+| `dns` | DNS over UDP | 100.0% | 100.0% | - | - |
+| `modbus` | Modbus/TCP | 98.6% | 100.0% | 100.0% | 0.0% |
+| `mqtt` | MQTT 3.1.1 | 98.1% | 90.5% | - | 0.0% |
+| `textrpc-real` | Text with irregular headers, one session | 100.0% | 22.2% | - | - |
+| `twover` (v1) | Binary with a length prefix | 66.8% | 100.0% | 100.0% | - |
+| `tlsrpc` | Text lines in TLS, with the key log | 66.7% | 100.0% | - | - |
+| `statusbyte` | Binary framed by status bytes | 47.2% | 100.0% | - | 0.0% |
+| `bannerbin` | Binary, no length prefix, device speaks first | 22.6% | 0.0% | 38.3% | 58.3% |
+| `mixseg` | Binary, request and response not paired by the inference | - | 0.7% | - | 95.3% |
+
+`-` means that the level does not apply or could not be measured. Of the 31 corpus folders, 20 measure 100% in N1. The [full table](docs/fidelity.md#measured-on-the-corpus) has all of them, with the counts and the commands.
+
+These figures come from `zotz infer` followed by `zotz fidelity` on the same capture, with version 0.5.0. They say how well the simulator reproduces what was recorded, not how it answers requests that were never captured. Most of the corpus is synthetic, made for this project.
+
+## When to use it
+
+It fits when you have to test or integrate software against a device you do not have at hand, need many copies of a device for a load test, or want a first dissector or parser of an undocumented protocol.
+
+It does not fit when the traffic is encrypted and you do not have the key, when the protocol already has a good simulator, or when the simulator must reproduce logic that never appears in the capture. That part you write in [hooks](docs/hooks.md).
+
+## Related tools
+
+| Tool | What it does | Difference |
+|---|---|---|
+| [Netzob](https://github.com/netzob/netzob) | Infers message formats and state machines, generates traffic as client or server, and fuzzes | A Python library, driven by scripts. It also does active inference, which Zotz does not. Last commit in January 2023 |
+| [Pulsar](https://github.com/hgascon/pulsar) | Learns a model of a protocol from pcap, simulates it and fuzzes | Its focus is stateful fuzzing. Last commit in June 2022 |
+| [tcpreplay](https://github.com/appneta/tcpreplay) | Sends the packets of a pcap back to the network | Replays packets; it does not infer the protocol to answer a new request |
+
+Zotz measures its own simulator against the recording, level by level, and builds it as an executable. [docs/literature.md](docs/literature.md) has the research behind it and more tools.
+
+## Simulator fleets and MCP
+
+`zotz sims` manages a folder of generated simulators: it builds versions, runs fleets in the background and saves configurations ([docs/sims-manager.md](docs/sims-manager.md)). There is a desktop interface in `gui/`, and `zotz sims mcp` offers the same operations to an assistant over MCP ([docs/sims-mcp.md](docs/sims-mcp.md)). The MCP server manages simulators; it does not infer protocols.
+
 ## Crates
 
 | Crate | Role |
@@ -57,104 +162,11 @@ The first milestone is N4 against a reference simulator. N5 always needs a human
 | `zotz-spec` | specification model and serialization |
 | `zotz-sim` | generic simulator and `diff` |
 | `zotz-emit` | report, dissector, generated simulator crate |
+| `zotz-review` | specification over a capture, and its manual review |
+| `zotz-sims` | manager of generated simulators, MCP server |
 | `zotz` | command line and terminal UI |
 
 See [docs/architecture.md](docs/architecture.md).
-
-## Usage
-
-```sh
-# Infer a specification from a capture (summary on the terminal, JSON in the file)
-zotz infer corpus/modbus/capture.pcap -o spec.json
-zotz infer capture.pcapng --filter ip=192.0.2.10 --filter port=502 --manifest target.toml -o spec.json
-
-# Record a conversation between a legitimate client and a device, then infer from the recording
-zotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec
-# From another terminal, label the actions as the client performs them; infer can then use one of them
-zotz mark "login" -o session.rec
-zotz infer session.rec --label login -o login.json
-
-# A device that speaks UDP: same routine, one datagram per record (--udp-idle-ms ends the session of a silent peer)
-zotz relay --transport udp --listen 127.0.0.1:5683 --upstream 192.0.2.10:5683 --role server -o udp.rec
-
-# Capture from a network interface without eBPF (needs a build with `--features live` and libpcap)
-zotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
-
-# Serve the specification as the device, answering by replay (session log in JSON lines)
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --log session.jsonl
-# Same, refusing requests the conversation state machine does not allow at that point (default: lenient, replay and log the deviation)
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-policy strict
-# Same, checking the password proof inside each request: a wrong one gets the recorded refusal (see docs/fidelity.md)
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --password-file password.txt
-
-# Same, at the measured rhythm (default), as fast as possible, or scaled; the seed repeats a run; scripted device messages
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --timing scaled:0.5 --seed 7 --events events.toml
-
-# Same, with fictitious identities: one device, or N devices (ports 5020, 5021, 5022) with an identity each
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --serial ZZ000001 --mac 02:00:5e:10:00:01
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --instances 3 --identity-seed 7
-
-# Same, as a load target for a client other than the recorded one: 2000 devices, loose matching, a quiet log and counts every 10 s
-zotz simulate --spec spec.json --recording capture.pcap --listen 0.0.0.0:20000 --instances 2000 --timing none --loose-match --log-detail errors --stats 10
-
-# Look at the spec over a capture, and correct it by hand (see docs/review.md)
-zotz view --spec spec.json capture.pcap --plain
-zotz review --spec spec.json capture.pcap
-
-# Validate: how much of a capture the spec explains, and how far a simulator is from the reference
-zotz coverage --spec spec.json capture.pcap [--json] [--min-percent 90]
-zotz diff --spec spec.json --a 192.0.2.10:502 --b 127.0.0.1:5020 --requests capture.pcap [--json]
-# Same, for devices that dial the server: listen on two ports, one device dials each (active mode, needs --allow-active)
-zotz diff --spec spec.json --listen-a 0.0.0.0:7400 --listen-b 0.0.0.0:7401 --allow-active --requests capture.pcap [--json]
-zotz accept --spec spec.json --script client.jsonl --capture capture.pcap --target 127.0.0.1:5020
-# What changed between two versions of a protocol (specifications or captures); exit 3 with --fail-on-change
-zotz compare --old v1.json --new v2.pcap [--json] [--fail-on-change breaking]
-# Fidelity per level (N0 to N4) of the simulator against a recording; compare with an earlier run
-zotz fidelity --spec spec.json capture.pcap [--json] [--baseline previous.json --fail-on-regression] [--min-percent 90]
-
-# Stateful data: keep what the client writes in editable files, and inspect or clear them
-zotz simulate --spec spec.json --recording capture.pcap --listen 127.0.0.1:5020 --state-dir ./state
-zotz state show --state-dir ./state
-zotz state reset --state-dir ./state
-
-# Report in Markdown
-zotz emit report --spec spec.json --capture capture.pcap -o report.md
-
-# Conversation state machine as a diagram (Mermaid or Graphviz DOT; `infer --states-k 1..4` tunes the merge)
-zotz emit diagram --spec spec.json --format mermaid -o conversation.mmd
-
-# The simulator as a Rust crate and a ready executable, with hooks for the device's own behaviour (N5; see docs/hooks.md).
-# The executable takes every option of `simulate`; with --manifest it serves every channel. See docs/emit-simulator.md
-zotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim --zotz-path /path/to/zotz --build
-./device-sim/bin/device-simulator --listen 127.0.0.1:5020
-# Several channels on one port: each connection goes to the channel that recognises its first request
-./device-sim/bin/device-simulator --listen web=127.0.0.1:20000 --listen media=127.0.0.1:20000 --instances 50
-
-# Manage a folder of generated simulators: build versions, run fleets in the background, save named configurations
-# (see docs/sims-manager.md; the same over MCP with `zotz sims mcp`, see docs/sims-mcp.md)
-zotz sims --root ./simulators list
-zotz sims build sensor@v1.1.0
-zotz sims run sensor --instances 500 --set timing=none --save night
-zotz sims ps
-zotz sims stop --all
-
-# Wireshark dissector in Lua, with TCP reassembly (see docs/dissector.md)
-zotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
-# Kaitai Struct description, Rust `nom` parser crate and fuzzing grammar (see docs/emit.md)
-zotz emit kaitai --spec spec.json [--name NAME] [-o protocol.ksy]
-zotz emit nom --spec spec.json -o ./protocol-parser [--name NAME] [--capture capture.pcap]
-zotz emit fuzz --spec spec.json -o ./grammar [--direction client_to_device|device_to_client] [--max-depth 16]
-# Share safely: replace credentials, serials, MACs and IPs with consistent fictitious values
-zotz export --sanitize -o shareable.pcap capture.pcap
-zotz mask spec.json -o masked-spec.json [--mask-file rules.txt] [--seed 1]
-# Traffic encrypted with a key you hold: TLS from a key log (SSLKEYLOGFILE), or any cipher through a plugin
-zotz infer capture.pcap --tls-keylog keys.log -o spec.json
-zotz infer capture.pcap --decrypt-plugin ./cipher.py --decrypt-plugin-arg=--key --decrypt-plugin-arg=k -o spec.json
-```
-
-`--tls-keylog` and `--decrypt-plugin` (with `--decrypt-plugin-arg`, repeatable, and `--decrypt-plugin-timeout-ms`) work on every command that reads a capture or recording; they conflict with each other, and a manifest channel can carry them as `tls_keylog` and `decrypt_plugin`. The plugin protocol is in [docs/v0.3.0/decrypt.md](docs/v0.3.0/decrypt.md#cipher-plugins). `--filter` takes `ip=<address>`, `port=<port>` or `transport=tcp|udp` and can be repeated. `--manifest` (with `--channel` when the manifest has several) supplies the device role, port and transport; without it, use `--role server|client`. `accept` reads a script in JSON lines (`{"request": "<hex>", "expect": {"response": "<hex>"}}`). With `compare`, the key log or plugin applies to both captures, so it has to cover both. `infer --label` does not combine with decryption.
-
-Exit codes: `0` success; `1` failure (unreadable or invalid input, network, output file); `2` invalid usage; `3` the command ran but the result did not pass (an `accept` session that did not complete, or a result below `--min-percent`); `4` nothing to do: `fidelity` measured nothing (no exchange or level applied), or `infer` found no request type in a capture with messages on both sides (the specification is still written).
 
 ## Scope and limits
 
@@ -174,7 +186,8 @@ Test targets (reference simulators, captures, results) live outside the reposito
 
 ## Documentation
 
-- [docs/roadmap.md](docs/roadmap.md): features by version (v0.1.0 to v0.4.0).
+- [docs/cli.md](docs/cli.md): every command, with examples and exit codes.
+- [docs/roadmap.md](docs/roadmap.md): features by version.
 - [docs/fidelity.md](docs/fidelity.md): fidelity levels and how they are measured.
 - [docs/architecture.md](docs/architecture.md): pipeline and crates.
 - [docs/sims-manager.md](docs/sims-manager.md) and [docs/sims-mcp.md](docs/sims-mcp.md): the simulator manager, from the CLI, over MCP and as a desktop interface (`gui/`).

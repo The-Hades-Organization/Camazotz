@@ -1,6 +1,6 @@
 [package]
 name = "zotz-sim"
-description = "The generic Zotz simulator and the differential test against a real target."
+description = "Device simulator engine for protocols inferred from traffic by Zotz: replay, dynamic fields, conversation state and timing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,9 @@ publish.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories = ["simulation", "network-programming", "development-tools::testing"]
 
 [features]
 default = []

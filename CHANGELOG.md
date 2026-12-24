@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+The project is now called Zotz. This version adds the manager of generated simulators, for the command line, MCP and the desktop, and makes large fleets lighter.
+
 ### Added
 
 - `docs/simulator-performance.md`: what a simulator and its hooks should avoid with thousands of instances (work per request that grows with the recording or the fleet, copies of shared data, linear walks, timers per instance, full rewrites of persisted state, logging every message, repeated request ids) and the cycle to check a change.
@@ -40,6 +44,8 @@ All notable changes to this project are documented here. The format follows [Kee
   - Decryption plugins written for `camazotz_decrypt` keep working: the first line carries both keys, and either is accepted in the answer.
   - `compare --json` writes `"format": "zotz-compare"`, was `camazotz-compare`. The MCP server presents itself as `zotz-sims`.
   - Specifications and relay recordings (`CMZRELAY`) are unchanged.
+- README with a quick start and the measured fidelity of every corpus protocol. The command reference moved to `docs/cli.md`.
+- The active modes and the non-IP buses, planned for 0.5.0, move to 0.6.0.
 - `--instances` takes up to 4 294 967 295 devices (`u32`, was `u16`). When the ports from the listen port up run out, the fleet continues on the next IP address from the same port; a fleet that needs more than one address must listen on a specific address. The plan is public as `zotz_sim::addresses`.
 - Less CPU and memory per request and per instance: an instance of a fleet prepares its identity swap from a preparation shared by all of them (starting 10 000 instances: 14.5 s of CPU to 0.4 s); the search keeps, per recorded exchange, the field ranges and the token counts it scores a request with, and reads the incoming request once per search (an HTTP fleet at 10 000 instances: 147% of a core to 61% while reading); a layout of a type without variable-width fields is borrowed, not copied (`MessageType::resolved_layout`); a body bound to several state values is scanned once; a TLV request is parsed once for every set of copied blocks; the session log encodes a message in hex only when it writes the line; a connection on a shared port is classified without a fixed 4 KB read array in its task.
 - The replay search keeps, per recorded exchange, the keys it compares a request against (content, header without the body, and the blocks a reply copies), computed on the first search and shared by every session and instance, instead of decoding the whole recording again for each request. The exchange chosen does not change, so no fidelity level moves. On an SNMP recording of 2252 exchanges, `Plan::respond` fell from about 4.4 ms to about 55 µs per request.

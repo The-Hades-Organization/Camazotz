@@ -382,7 +382,7 @@ fn build(t: f32, theme: &Theme) -> AnyElement {
     let log_lines = [
         "Compiling serde v1.0",
         "Compiling tokio v1.4",
-        "Compiling zotz-sim v0.4",
+        "Compiling zotz-sim v0.5",
         "Compiling camera v0.5.0",
     ];
     let visible = if (2.6..6.2).contains(&t) {
