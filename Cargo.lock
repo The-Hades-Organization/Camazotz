@@ -1531,7 +1531,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zotz"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "nom",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-capture"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-emit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde_json",
  "zotz-spec",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-infer"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde_json",
  "zotz-capture",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-review"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ratatui",
  "zotz-infer",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-sim"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-sims"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "zotz-spec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
