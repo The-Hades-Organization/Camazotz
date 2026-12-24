@@ -1,6 +1,6 @@
 # Roadmap
 
-Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.3.3 fixes the typing of text protocols, pairing across connections and the choice among recorded replies, v0.4.0 turns the simulator into a crate and a ready executable with every option of `simulate`, v0.5.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
+Features by version. v0.1.0 delivers fidelity N0–N1, v0.2.0 delivers N2–N4, v0.2.1 fixes the choice of the recorded response, v0.3.0 widens coverage offline (from captures and recordings), v0.3.1 closes limits of v0.3.0 and frames two more kinds of stream, v0.3.2 fixes pairing, chunked bodies, password proofs and gaps of `compare`, v0.3.3 fixes the typing of text protocols, pairing across connections and the choice among recorded replies, v0.4.0 turns the simulator into a crate and a ready executable with every option of `simulate`, v0.5.0 adds the simulator manager and makes large fleets lighter, v0.6.0 adds the active modes and other buses. See [fidelity.md](fidelity.md) for the levels.
 
 ## v0.1.0: validated replay (N0–N1)
 
@@ -143,7 +143,20 @@ Still offline.
 
 Backlog: `infer` writes the body element of every request whose body has one, including a path with a single operation, so `compare` can report the replacement of that operation as `type_removed`.
 
-## v0.5.0: active modes and other buses
+## v0.5.0: simulator manager and large fleets, delivered 2026-12-24
+
+Still offline. The project is renamed from Camazotz to Zotz.
+
+| Area | Change |
+|---|---|
+| Manager | `zotz sims`: catalogue, builds, fleets in the background and saved configurations for a folder of generated simulators ([sims-manager.md](sims-manager.md)) |
+| Manager | The same operations over MCP ([sims-mcp.md](sims-mcp.md)) and in a desktop interface (`gui/`) |
+| Simulator | `--instances` up to 4 294 967 295 devices, over several IP addresses; shared plans and cached request keys, so an instance costs less CPU and memory ([simulator-performance.md](simulator-performance.md)) |
+| Simulator | `--loose-match`, `--log-detail` and `--stats` for load tests |
+| Hooks | `answer_unknown`, delayed replies, device streams and connection upgrades ([hooks.md](hooks.md)) |
+| Output | `emit simulator` requires the source of the Zotz crates, which are not on crates.io |
+
+## v0.6.0: active modes and other buses
 
 | Area | Feature |
 |---|---|

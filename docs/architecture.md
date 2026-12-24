@@ -65,6 +65,6 @@ Added when the feature that needs them is built, never ahead of time.
 | CLI and UI | `clap`, `ratatui` |
 | Serialization | `serde` |
 | v0.3.0 | `nom` |
-| v0.4.0 | `aya` (eBPF) |
+| v0.6.0 | `aya` (eBPF) |
 
 `relay`, `simulate` and `diff` run on `tokio`; the specification is JSON. See [decisions.md](decisions.md).

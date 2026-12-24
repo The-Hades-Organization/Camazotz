@@ -1,6 +1,6 @@
 # v0.3.0 implementation specifications
 
-v0.3.0 works offline, on captures and relay recordings that already exist. Active learning, mutated resend, non-IP buses and live capture with eBPF move to v0.4.0 ([roadmap](../roadmap.md#v040-active-modes-and-other-buses)).
+v0.3.0 works offline, on captures and relay recordings that already exist. Active learning, mutated resend, non-IP buses and live capture with eBPF move to v0.6.0 ([roadmap](../roadmap.md#v060-active-modes-and-other-buses)).
 
 One document per implementation unit. Each one states the problem, what the code has today, the CLI contract, the changes to `spec.json` (optional and additive: older specifications load and behave as before), the simulator behaviour, the synthetic corpus it adds, measurable acceptance criteria and what stays out.
 
