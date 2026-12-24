@@ -1,0 +1,118 @@
+name: Release
+
+# Uma tag `vX.Y.Z` compila, testa e publica o binário `zotz`. Numa PR que muda este arquivo
+# ou as dependências, roda tudo menos a publicação.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/release.yml, Cargo.toml, Cargo.lock]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # A mesma versão do ci.yml; suba as duas juntas.
+  RUST_TOOLCHAIN: "1.101.0"
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      matrix:
+        # Cada alvo compila num runner da própria arquitetura. O musl deixa o binário estático: não depende da glibc
+        # da máquina de quem instala.
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      BINARY: zotz-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the workspace version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Check the tag against the version and the changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "tag=$GITHUB_REF_NAME workspace=$VERSION"
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          grep -qF "## [$VERSION] - " CHANGELOG.md
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p zotz
+      - name: Package the binary
+        run: |
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/zotz" "dist/$BINARY"
+          ls -l dist
+      - name: Try the binary on the corpus
+        run: |
+          test "$("dist/$BINARY" --version)" = "zotz $VERSION"
+          if readelf -d "dist/$BINARY" | grep NEEDED; then echo "the binary is not static"; exit 1; fi
+          # O DNS do corpus mede 100% em todos os níveis que se aplicam; o comando sai com 3 abaixo disso.
+          "dist/$BINARY" infer corpus/dns/capture.pcap --role server -o "$RUNNER_TEMP/spec.json"
+          "dist/$BINARY" fidelity --spec "$RUNNER_TEMP/spec.json" --min-percent 100 --role server \
+            corpus/dns/capture.pcap
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zotz-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: zotz-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: |
+          cd dist
+          test "$(ls | wc -l)" -eq 2
+          sha256sum zotz-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the release
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          # O `gh` cria um rascunho, envia os arquivos e só então publica: uma execução interrompida deixa o rascunho,
+          # que aqui recebe os arquivos e sai. Uma versão já publicada não muda de arquivos.
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          case "$draft" in
+            true)
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --draft=false "${prerelease[@]}"
+              ;;
+            false)
+              echo "::error::$TAG is already published. Push only the tag and let this job publish it, or use a new version"
+              exit 1
+              ;;
+            *)
+              # As notas são a seção da versão no changelog.
+              awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
+                CHANGELOG.md > notes.md
+              grep -q '[^[:space:]]' notes.md
+              gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag "${prerelease[@]}"
+              ;;
+          esac
