@@ -1,12 +1,13 @@
 name: Release
 
-# Uma tag `vX.Y.Z` compila, testa e publica o binário `zotz`. Numa PR que muda este arquivo, roda tudo menos a publicação.
+# Uma tag `vX.Y.Z` compila, testa e publica o binário `zotz`. Numa PR que muda este arquivo
+# ou as dependências, roda tudo menos a publicação.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, Cargo.toml, Cargo.lock]
 
 permissions:
   contents: read
@@ -91,16 +92,20 @@ jobs:
           test "$(ls | wc -l)" -eq 2
           sha256sum zotz-* > SHA256SUMS
           cat SHA256SUMS
-      - name: Create the release or update its files
+      - name: Create the release
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-            # Uma publicação interrompida deixa a release em rascunho.
-            gh release edit "$TAG" --draft=false
-          else
-            # As notas são a seção da versão no changelog.
-            awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
-              CHANGELOG.md > notes.md
-            test -s notes.md
-            gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag
-          fi
+          # O `gh` cria um rascunho, envia os arquivos e só então publica: uma execução interrompida deixa o rascunho.
+          # Uma versão já publicada não muda de arquivos.
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          case "$draft" in
+            true) gh release delete "$TAG" --yes ;;
+            false) echo "::error::$TAG is already published; release a new version"; exit 1 ;;
+          esac
+          # As notas são a seção da versão no changelog.
+          awk -v head="## [${TAG#v}] - " 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' \
+            CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag "${prerelease[@]}"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
