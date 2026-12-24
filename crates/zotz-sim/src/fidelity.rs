@@ -67,7 +67,7 @@ impl Score {
         Self {
             applicable,
             passed,
-            percent: (applicable > 0).then(|| passed as f64 * 100.0 / applicable as f64),
+            percent: (applicable > 0).then_some(passed as f64 * 100.0 / applicable as f64),
         }
     }
 }
