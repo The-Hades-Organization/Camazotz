@@ -10,18 +10,45 @@ Zotz turns captured traffic into a device simulator. Give it a pcap of a device 
 
 [Website](https://zotz-hades.vercel.app)
 
-> **Status:** pre-1.0, current version 0.5.0. Fidelity depends on the protocol: see the [measured results](#measured-results) before relying on a simulator. Known limits are in [CHANGELOG.md](CHANGELOG.md) and the next steps in [docs/roadmap.md](docs/roadmap.md).
+> **Status:** pre-1.0, current version 0.5.1. Fidelity depends on the protocol: see the [measured results](#measured-results) before relying on a simulator. Known limits are in [CHANGELOG.md](CHANGELOG.md) and the next steps in [docs/roadmap.md](docs/roadmap.md).
 
 The project was called Camazotz until version 0.5.0. *Zotz* is the word for bat in several Mayan languages, and Camazotz is the bat god of Xibalba. A bat understands a space it cannot see from the echo that comes back; Zotz does the same with protocols.
 
-## Quick start
+## Install
 
-You need Rust 1.88 or newer. There are no published packages or binaries yet, so build it from the repository:
+On Linux, x86_64 or aarch64, download the binary of the [latest release](https://github.com/The-Hades-Organization/Zotz/releases/latest). It is static, so it needs neither Rust nor a particular glibc:
+
+```sh
+curl -fL --remote-name-all "https://github.com/The-Hades-Organization/Zotz/releases/latest/download/{zotz-x86_64-unknown-linux-musl,SHA256SUMS}"
+sha256sum --check --ignore-missing SHA256SUMS
+install -Dm755 zotz-x86_64-unknown-linux-musl ~/.local/bin/zotz
+```
+
+On aarch64, replace `x86_64` with `aarch64`. `~/.local/bin` has to be in your `PATH`. You can also build it from the repository with Rust 1.88 or newer. CI only tests Linux:
 
 ```sh
 git clone https://github.com/The-Hades-Organization/Zotz zotz
 cd zotz
 cargo install --locked --path crates/zotz
+```
+
+The binary has every command, with these limits:
+
+| To do this | You also need |
+|---|---|
+| Infer, simulate, measure, compare, review, write the dissector, the Kaitai description, the parser source and the reports | Nothing |
+| `emit simulator` | The source of the Zotz crates, which the generated crate depends on: a clone (`--zotz-path DIR`), or the repository at a tag (`--zotz-git https://github.com/The-Hades-Organization/Zotz --zotz-rev v0.5.1`) |
+| Compile the generated simulator (`emit simulator --build`, `sims build`) | Rust 1.88 or newer and a C linker. The executable that comes out needs neither, nor the source |
+| `capture`, from a network interface | A build from the repository with `--features live` and libpcap. `relay` works in the binary |
+| The desktop interface | A build from [`gui/`](docs/sims-manager.md#the-desktop-interface), with Rust 1.100 or newer |
+
+## Quick start
+
+The examples use the captures of the repository. Clone it to follow them, also when you installed the binary:
+
+```sh
+git clone --depth 1 https://github.com/The-Hades-Organization/Zotz zotz
+cd zotz
 ```
 
 Infer the protocol of a Modbus/TCP capture of the test corpus, and measure the simulator against it:
@@ -70,7 +97,7 @@ zotz emit dissector --spec spec.json --capture corpus/modbus/capture.pcap -o mod
 zotz emit simulator --spec spec.json --recording corpus/modbus/capture.pcap -o device-sim --zotz-path "$PWD" --build
 ```
 
-The second command leaves a standalone executable in `device-sim/bin/device-simulator`.
+The second command compiles the simulator, so it needs Rust. It leaves a standalone executable in `device-sim/bin/device-simulator`.
 
 ## What you get
 

@@ -26,6 +26,13 @@ not published on crates.io, so without a source the command refuses to generate 
 `--zotz-git` and `--zotz-rev` go inside the generated `Cargo.toml`, so they may not hold spaces, quotes or
 backslashes.
 
+With the binary of a release and no checkout, point to the tag of the same version. Cargo downloads the repository when it builds the crate:
+
+```sh
+zotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim \
+    --zotz-git https://github.com/The-Hades-Organization/Zotz --zotz-rev v0.5.1 --build
+```
+
 `src/hooks.rs` (or `src/hooks/<channel>.rs`) is written only when it does not exist. Everything else is generated
 again on every run.
 

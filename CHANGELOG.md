@@ -4,8 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+Zotz can now be installed without compiling. The commands, the specification format and the hooks are the same as in 0.5.0.
+
 ### Added
 
+- Static binaries of the `zotz` command for Linux on x86_64 and aarch64, with `SHA256SUMS`, in the GitHub releases. Live capture (`zotz capture`) and the desktop interface still need a build from the repository, and `emit simulator` still needs the source of the Zotz crates. Both READMEs say what each command needs.
 - Link to the website in both READMEs.
 
 ## [0.5.0] - 2026-12-24
