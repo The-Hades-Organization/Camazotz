@@ -254,6 +254,9 @@ fn next_ip(ip: IpAddr, step: u32) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
     use super::*;
     use crate::run::PlannedSegment;
 
@@ -265,13 +268,46 @@ mod tests {
         }]
     }
 
+    /// Com esta variável, `hold_a_port` ocupa uma porta; sem ela, não faz nada.
+    const HOLD_ENV: &str = "ZOTZ_TEST_HOLD_PORT";
+    const HELD: &str = "holding ";
+
+    /// O outro programa de `given_a_port_held_by_another_program...`, que roda este teste num processo à parte: ocupa
+    /// uma porta, diz qual é e a solta quando a entrada padrão fecha.
+    #[test]
+    fn hold_a_port() {
+        if std::env::var_os(HOLD_ENV).is_none() {
+            return;
+        }
+        let holder = TcpListener::bind("127.0.0.1:0").expect("bind");
+        println!("{HELD}{}", holder.local_addr().expect("address"));
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).expect("wait for the end of the input");
+    }
+
+    /// A porta fica com outro processo, e não com um socket deste: um processo que outro teste crie na mesma hora herda
+    /// uma cópia dos sockets daqui até o `exec`, e a porta continuaria ocupada por um instante depois de solta.
     #[test]
     fn given_a_port_held_by_another_program_when_probing_then_it_is_reported_as_in_use() {
-        let holder = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let held = holder.local_addr().expect("address");
+        let mut holder = Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "ports::tests::hold_a_port", "--nocapture"])
+            .env(HOLD_ENV, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the other program");
+        let mut lines = BufReader::new(holder.stdout.take().expect("piped output")).lines();
+        let held: SocketAddr = lines
+            .by_ref()
+            .map(|line| line.expect("readable output"))
+            .find_map(|line| Some(line.split_once(HELD)?.1.to_owned()))
+            .expect("the other program says which port it holds")
+            .parse()
+            .expect("address");
         let (shown, count) = taken(&plan_from(held, 1));
         assert_eq!((shown, count), (vec![held], 1));
-        drop(holder);
+        drop(holder.stdin.take());
+        lines.for_each(drop);
+        assert!(holder.wait().expect("the other program ends").success());
         assert_eq!(taken(&plan_from(held, 1)).1, 0);
     }
 

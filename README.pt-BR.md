@@ -121,7 +121,7 @@ Parcela das trocas que passa em cada nível, em parte do [corpus de testes](corp
 | `bannerbin` | Binário, sem prefixo de tamanho, o dispositivo fala primeiro | 22,6% | 0,0% | 38,3% | 58,3% |
 | `mixseg` | Binário, pedido e resposta não pareados pela inferência | - | 0,7% | - | 95,3% |
 
-`-` quer dizer que o nível não se aplica ou não pôde ser medido. Das 31 pastas do corpus, 20 medem 100% em N1. A [tabela completa](docs/fidelity.md#measured-on-the-corpus) traz todas, com as contagens e os comandos.
+`-` quer dizer que o nível não se aplica ou não pôde ser medido. Das 31 pastas do corpus, 21 medem 100% em N1. A [tabela completa](docs/fidelity.md#measured-on-the-corpus) traz todas, com as contagens e os comandos.
 
 Os números vêm de `zotz infer` seguido de `zotz fidelity` sobre a mesma captura, na versão 0.5.0. Eles dizem o quanto o simulador reproduz o que foi gravado, não como responde a pedidos que nunca foram capturados. A maior parte do corpus é sintética, feita para este projeto.
 
