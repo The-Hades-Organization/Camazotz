@@ -7,7 +7,7 @@ There are many more papers than usable tools in this area. No maintained tool co
 - Marshall A. Beddoe, *Network Protocol Analysis using Bioinformatics Algorithms* (Protocol Informatics project, Toorcon 2004). Sequence alignment (Needleman-Wunsch) applied to messages.
 - Weidong Cui, Jayanthkumar Kannan, Helen J. Wang, *Discoverer: Automatic Protocol Reverse Engineering from Network Traces* (USENIX Security 2007).
 - Stephan Kleber, Henning Kopp, Frank Kargl, *NEMESYS: Network Message Syntax Reverse Engineering by Analysis of the Intrinsic Structure of Individual Messages* (USENIX WOOT 2018).
-- Jared Chandler, Adam Wick, Kathleen Fisher, *BinaryInferno: A Semantic-Driven Approach to Field Inference for Binary Message Formats* (NDSS 2023). Specialised detectors per field type; the model for Camazotz's detectors.
+- Jared Chandler, Adam Wick, Kathleen Fisher, *BinaryInferno: A Semantic-Driven Approach to Field Inference for Binary Message Formats* (NDSS 2023). Specialised detectors per field type; the model for Zotz's detectors.
 
 ## Emulation and replay from observation
 
@@ -22,7 +22,7 @@ There are many more papers than usable tools in this area. No maintained tool co
 
 ## Related tools
 
-| Tool | What it does | Relation to Camazotz |
+| Tool | What it does | Relation to Zotz |
 |---|---|---|
 | Netzob | Protocol reverse engineering from traffic | Closest existing tool; barely maintained, hard to use |
 | Wireshark / TShark | Dissection of known protocols | Ground truth for the public corpus; target of the Lua dissector output |

@@ -1,4 +1,4 @@
-//! Interface gráfica do gerenciador de simuladores do Camazotz (`camazotz-sims`): compilar versões, rodar frotas com
+//! Interface gráfica do gerenciador de simuladores do Zotz (`zotz-sims`): compilar versões, rodar frotas com
 //! as opções delas, salvar configurações com nome e acompanhar o que está no ar.
 
 mod app;
@@ -14,9 +14,9 @@ mod theme;
 
 use std::path::PathBuf;
 
-use camazotz_sims::Paths;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
+use zotz_sims::Paths;
 
 use crate::background::Background;
 use crate::settings::Settings;
@@ -52,12 +52,10 @@ impl Render for Shell {
 }
 
 fn main() {
-    // A pasta dos simuladores: o primeiro argumento, senão `CAMAZOTZ_SIMS_ROOT`, senão a pasta atual.
+    // A pasta dos simuladores: o primeiro argumento, senão `ZOTZ_SIMS_ROOT`, senão a pasta atual.
     let root = std::env::args_os().nth(1).map(PathBuf::from);
     if root.as_deref().is_some_and(|arg| arg == "--help" || arg == "-h") {
-        println!(
-            "usage: camazotz-sims-gui [SIMULATORS_DIR]\n\nWithout a folder, CAMAZOTZ_SIMS_ROOT or the current directory."
-        );
+        println!("usage: zotz-sims-gui [SIMULATORS_DIR]\n\nWithout a folder, ZOTZ_SIMS_ROOT or the current directory.");
         return;
     }
     let paths = Paths::from_env(root);
@@ -70,10 +68,10 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Camazotz — simulator manager".into()),
+                title: Some("Zotz — simulator manager".into()),
                 ..Default::default()
             }),
-            app_id: Some("camazotz-sims".into()),
+            app_id: Some("zotz-sims".into()),
             ..Default::default()
         };
         open_window(options, cx, move |window, cx| {

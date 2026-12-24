@@ -1,22 +1,22 @@
 # Capture labels and live capture
 
-## Labels: `camazotz mark`
+## Labels: `zotz mark`
 
 A recording made by `relay` can say which action of the legitimate client produced which traffic. While the relay
 records, the operator marks the start of each action from another terminal:
 
 ```sh
-camazotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec   # terminal 1
-camazotz mark "login"  -o session.rec        # terminal 2: the traffic from now on belongs to `login`
-camazotz mark "read-status" -o session.rec   # starts `read-status`; `login` ends here
-camazotz mark --end -o session.rec           # ends the open action without starting another
+zotz relay --listen 127.0.0.1:5020 --upstream 192.0.2.10:502 --role server -o session.rec   # terminal 1
+zotz mark "login"  -o session.rec        # terminal 2: the traffic from now on belongs to `login`
+zotz mark "read-status" -o session.rec   # starts `read-status`; `login` ends here
+zotz mark --end -o session.rec           # ends the open action without starting another
 ```
 
 `infer` then reports the actions and can use only one of them:
 
 ```sh
-camazotz infer session.rec -o spec.json                    # all traffic; the summary lists the actions
-camazotz infer session.rec --label login -o login.json     # only the traffic recorded under `login`
+zotz infer session.rec -o spec.json                    # all traffic; the summary lists the actions
+zotz infer session.rec --label login -o login.json     # only the traffic recorded under `login`
 ```
 
 `--label` needs a relay recording: a `pcap` carries no marks, and the command says so. A label the recording does
@@ -27,7 +27,7 @@ in (`actions`, see [spec-format.md](spec-format.md#actions)).
 
 The relay opens a Unix socket for the marks, next to the recording (`<recording>.sock`) or at the path given by
 `relay --control`. The socket is created with mode 0600, so only the user who runs the relay can mark, and it is removed
-when the relay exits. `camazotz mark` finds it from `-o <recording>` or `--control <path>`. Unix only.
+when the relay exits. `zotz mark` finds it from `-o <recording>` or `--control <path>`. Unix only.
 
 The protocol is one text line per command, answered by one line:
 
@@ -41,9 +41,9 @@ receives it, so the mark and the traffic share one timeline.
 
 ### Recording format, version 2
 
-The `CMZRELAY` header carries a version byte. Version 2 adds one value to the direction byte of a record: `2` is a mark
+The `CMZRELAY` header, which keeps the abbreviation of the project's former name, carries a version byte. Version 2 adds one value to the direction byte of a record: `2` is a mark
 (session 0, payload = the action name in UTF-8, empty payload = end of action). Everything else is as in version 1.
-This version of Camazotz reads versions 1 and 2; a reader of version 1 rejects a version 2 file by its version. Code that
+This version of Zotz reads versions 1 and 2; a reader of version 1 rejects a version 2 file by its version. Code that
 walks records with `RecordingReader::next_record` (or iterates the reader) never sees marks; `next_entry` returns both.
 `export` to `pcap` drops the marks, and `mask` and `export --sanitize` keep them.
 
@@ -52,11 +52,11 @@ walks records with `RecordingReader::next_record` (or iterates the reader) never
 Version 3 adds the transport of the recording (TCP or UDP) to the header. Version 1 and 2 files read as TCP. For UDP, one
 record is one datagram and the session is the pair of endpoints, split by `--udp-idle-ms`.
 
-## Live capture: `camazotz capture`
+## Live capture: `zotz capture`
 
 ```sh
-camazotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
-camazotz infer out.pcapng -o spec.json
+zotz capture --interface eth0 --filter "tcp port 502" -o out.pcapng --duration 60
+zotz infer out.pcapng -o spec.json
 ```
 
 This captures from a network interface without eBPF and writes a `pcapng` file (nanosecond timestamps) that `infer`
@@ -69,5 +69,5 @@ needs no libpcap. Build with it and the libpcap development files installed:
 cargo build --release --features live
 ```
 
-Without the feature, `camazotz capture` fails and says to rebuild with `--features live`. Opening an interface
+Without the feature, `zotz capture` fails and says to rebuild with `--features live`. Opening an interface
 needs privilege (root, or `CAP_NET_RAW` on Linux). Capture only traffic you are authorised to capture.

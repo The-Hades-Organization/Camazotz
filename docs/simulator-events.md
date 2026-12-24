@@ -1,6 +1,6 @@
 # Simulator timing and event script
 
-`camazotz simulate` follows the `timing` section of the specification (see [spec-format.md](spec-format.md#timing)).
+`zotz simulate` follows the `timing` section of the specification (see [spec-format.md](spec-format.md#timing)).
 
 | Flag | Effect |
 |---|---|

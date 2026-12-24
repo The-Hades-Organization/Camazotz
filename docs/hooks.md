@@ -6,18 +6,18 @@ inferred; you write it in hooks.
 
 ## Two ways to use hooks
 
-- **Library.** Implement `camazotz_sim::Hooks` and install it with `Simulator::with_hooks` (or `Fleet::with_hooks`).
+- **Library.** Implement `zotz_sim::Hooks` and install it with `Simulator::with_hooks` (or `Fleet::with_hooks`).
   Every method has a default that changes nothing, so a simulator without hooks behaves as N0–N4.
-- **Generated crate.** `camazotz emit simulator` writes a standalone crate with the hooks already wired.
+- **Generated crate.** `zotz emit simulator` writes a standalone crate with the hooks already wired.
 
 ```sh
-camazotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim \
-    --name device-sim --camazotz-path /path/to/camazotz
+zotz emit simulator --spec spec.json --recording capture.pcap -o ./device-sim \
+    --name device-sim --zotz-path /path/to/zotz
 cd device-sim && cargo run --release -- --listen 127.0.0.1:0
 ```
 
 The crate embeds `spec.json` and a `recording.jsonl` made from the recording (the specification alone is not enough:
-the simulator replays recorded responses). The executable runs the same code as `camazotz simulate` and takes all of its
+the simulator replays recorded responses). The executable runs the same code as `zotz simulate` and takes all of its
 options; see [emit.md](emit.md#simulator-crate) for the built-in sources and how to replace them.
 
 | File | Who owns it |
@@ -82,7 +82,7 @@ stream itself:
 
 ```rust
 use std::time::Duration;
-use camazotz_sim::{DeviceStream, StreamItem, StreamSource};
+use zotz_sim::{DeviceStream, StreamItem, StreamSource};
 
 struct Ticks(u8);
 
@@ -121,7 +121,7 @@ switch its framing no longer applies. A hook that builds the switching reply can
 own handler:
 
 ```rust
-use camazotz_sim::{ConnectionUpgrade, HookReply, UpgradeReply, UpgradedConnection};
+use zotz_sim::{ConnectionUpgrade, HookReply, UpgradeReply, UpgradedConnection};
 
 struct Echo;
 

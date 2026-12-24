@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/camazotz-capture",
-    "crates/camazotz-infer",
-    "crates/camazotz-spec",
-    "crates/camazotz-sim",
-    "crates/camazotz-emit",
-    "crates/camazotz-review",
-    "crates/camazotz-sims",
-    "crates/camazotz-cli",
+    "crates/zotz-capture",
+    "crates/zotz-infer",
+    "crates/zotz-spec",
+    "crates/zotz-sim",
+    "crates/zotz-emit",
+    "crates/zotz-review",
+    "crates/zotz-sims",
+    "crates/zotz",
 ]
 # A interface gráfica (gpui-kit, Rust 1.100) tem workspace próprio.
 exclude = ["gui"]
@@ -23,13 +23,13 @@ authors = ["Hadson Ramalho"]
 license = "MIT"
 
 [workspace.dependencies]
-camazotz-capture = { path = "crates/camazotz-capture" }
-camazotz-infer = { path = "crates/camazotz-infer" }
-camazotz-spec = { path = "crates/camazotz-spec" }
-camazotz-sim = { path = "crates/camazotz-sim" }
-camazotz-emit = { path = "crates/camazotz-emit" }
-camazotz-review = { path = "crates/camazotz-review" }
-camazotz-sims = { path = "crates/camazotz-sims" }
+zotz-capture = { path = "crates/zotz-capture" }
+zotz-infer = { path = "crates/zotz-infer" }
+zotz-spec = { path = "crates/zotz-spec" }
+zotz-sim = { path = "crates/zotz-sim" }
+zotz-emit = { path = "crates/zotz-emit" }
+zotz-review = { path = "crates/zotz-review" }
+zotz-sims = { path = "crates/zotz-sims" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -39,7 +39,7 @@ clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
 memmap2 = "0.9"
 pcap = "2"
-# Decifração TLS (feature `tls` de camazotz-capture): primitivas RustCrypto, Rust puro.
+# Decifração TLS (feature `tls` de zotz-capture): primitivas RustCrypto, Rust puro.
 aes = "0.9"
 aes-gcm = "0.11"
 cbc = "0.2"

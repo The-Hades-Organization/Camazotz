@@ -1,13 +1,13 @@
-# Simulator manager (`camazotz sims`)
+# Simulator manager (`zotz sims`)
 
-`camazotz sims` manages a folder of simulators made with `emit simulator`: it builds the versions you choose, runs fleets of them in the background with any of their options, saves run configurations under a name, and shows what each running fleet uses. The same operations are served over MCP by `camazotz sims mcp` ([sims-mcp.md](sims-mcp.md)). The core is the `camazotz-sims` crate; the CLI and the MCP server are thin layers over it.
+`zotz sims` manages a folder of simulators made with `emit simulator`: it builds the versions you choose, runs fleets of them in the background with any of their options, saves run configurations under a name, and shows what each running fleet uses. The same operations are served over MCP by `zotz sims mcp` ([sims-mcp.md](sims-mcp.md)). The core is the `zotz-sims` crate; the CLI and the MCP server are thin layers over it.
 
 ## The desktop interface
 
 `gui/` holds a desktop interface over the same crate, built with [GPUI Kit](https://gpui-kit.com/) in the colours of the README banner, with the bat of the banner in the sidebar. It is a workspace of its own because GPUI Kit needs Rust 1.100 while the rest of the project keeps the 1.88 minimum:
 
 ```sh
-cd gui && cargo run --release -- /path/to/simulators   # or CAMAZOTZ_SIMS_ROOT, or the current directory
+cd gui && cargo run --release -- /path/to/simulators   # or ZOTZ_SIMS_ROOT, or the current directory
 ```
 
 A sidebar holds the four flows, one screen at a time:
@@ -29,9 +29,9 @@ On Build the newest version of each package carries the same sparkle. Right-clic
 
 ### Driving the interface from an agent
 
-While the interface is open it listens on a Unix socket, `~/.local/state/camazotz/sims/gui.sock` (one JSON request per line, one JSON reply per line), and the sidebar shows *Agent link on*. The MCP server (`camazotz sims mcp`, see [sims-mcp.md](sims-mcp.md)) uses it: with the window open, `sims_build` joins the window's build queue, `sims_run` loads the configuration into the Run form and starts it from there (building first when asked or when the version has no executable), and `sims_ui_status`, `sims_ui_show` and `sims_ui_form` read the window, switch screens and fill the form for review. So a Claude agent in a terminal can be asked to "build the cameras of v0.5.0 and run 1,000 of them from 127.0.0.1:41000 with seed 42", and the queue, the form and the fleet show in the window as it works. With the window closed, the same tools act on their own as before. A second window does not take the socket and works without the link.
+While the interface is open it listens on a Unix socket, `~/.local/state/zotz/sims/gui.sock` (one JSON request per line, one JSON reply per line), and the sidebar shows *Agent link on*. The MCP server (`zotz sims mcp`, see [sims-mcp.md](sims-mcp.md)) uses it: with the window open, `sims_build` joins the window's build queue, `sims_run` loads the configuration into the Run form and starts it from there (building first when asked or when the version has no executable), and `sims_ui_status`, `sims_ui_show` and `sims_ui_form` read the window, switch screens and fill the form for review. So a Claude agent in a terminal can be asked to "build the cameras of v0.5.0 and run 1,000 of them from 127.0.0.1:41000 with seed 42", and the queue, the form and the fleet show in the window as it works. With the window closed, the same tools act on their own as before. A second window does not take the socket and works without the link.
 
-The footer of the sidebar adds up the instances, CPU and memory of everything running, and holds two switches: **Light**/**Dark** flips the theme (the first start follows the system) and **Still**/**Animate** stops or resumes the background, sonar arcs rising faintly from the bottom of the window that brighten under the pointer. The background is drawn on the CPU at a seventh of the window's resolution, 20 times a second, and only while the window has focus: in a release build that is about 5% of one core with the window focused and under 1% with it in the background or the animation stopped. The theme, the background, the language and the introduction choice are kept in `gui.json`, next to the saved configurations folder (`~/.config/camazotz/sims/`). Every button carries an icon, and screens, notices and state tags fade in when they change. The interface keeps nothing of its own: it reads and writes the same configurations and run records as the CLI and the MCP server, so the three can be used side by side.
+The footer of the sidebar adds up the instances, CPU and memory of everything running, and holds two switches: **Light**/**Dark** flips the theme (the first start follows the system) and **Still**/**Animate** stops or resumes the background, sonar arcs rising faintly from the bottom of the window that brighten under the pointer. The background is drawn on the CPU at a seventh of the window's resolution, 20 times a second, and only while the window has focus: in a release build that is about 5% of one core with the window focused and under 1% with it in the background or the animation stopped. The theme, the background, the language and the introduction choice are kept in `gui.json`, next to the saved configurations folder (`~/.config/zotz/sims/`). Every button carries an icon, and screens, notices and state tags fade in when they change. The interface keeps nothing of its own: it reads and writes the same configurations and run records as the CLI and the MCP server, so the three can be used side by side.
 
 ## The folder
 
@@ -49,7 +49,7 @@ The footer of the sidebar adds up the instances, CPU and memory of everything ru
     v0.2.0/
 ```
 
-The root is `--root DIR`, else `CAMAZOTZ_SIMS_ROOT`, else the current directory. A version needs `src/Cargo.toml` (it can be built) or an executable in `bin/` (it can run as is); with both, a release build in `src/target/release/` wins over `bin/`. Versions are ordered as `vX.Y.Z` (a pre-release such as `v1.1.0-dev` before `v1.1.0`); `latest`, or no version, means the newest. Wherever a version is asked for, `sensor@v1.0.0`, `sensor@1.0.0` and `sensor` (the newest) all work.
+The root is `--root DIR`, else `ZOTZ_SIMS_ROOT` (or `CAMAZOTZ_SIMS_ROOT`, its name before the project was renamed), else the current directory. A version needs `src/Cargo.toml` (it can be built) or an executable in `bin/` (it can run as is); with both, a release build in `src/target/release/` wins over `bin/`. Versions are ordered as `vX.Y.Z` (a pre-release such as `v1.1.0-dev` before `v1.1.0`); `latest`, or no version, means the newest. Wherever a version is asked for, `sensor@v1.0.0`, `sensor@1.0.0` and `sensor` (the newest) all work.
 
 ### Package options: `sims.toml`
 
@@ -98,14 +98,14 @@ Options the manager sets itself are not available through `--set`: `listen`, `in
 
 ### Options follow the executable
 
-The simulator options are those of the running Camazotz, filtered by what the version's executable lists in its `--help`. A version built with an older Camazotz does not offer the options it does not know, and `--set` refuses them before anything starts (exit code 2) instead of the fleet failing to start. A version not built yet offers every option.
+The simulator options are those of the running Zotz, filtered by what the version's executable lists in its `--help`. A version built with an older Zotz does not offer the options it does not know, and `--set` refuses them before anything starts (exit code 2) instead of the fleet failing to start. A version not built yet offers every option.
 
 ### Addresses
 
 The plan is the one of `--instances` ([architecture.md](architecture.md)): instance *i* listens on the listen port + *i*; when the ports up to 65535 run out, the fleet continues on the next IP address from the same port. A fleet that needs more than one address must listen on a specific address, not `0.0.0.0`. Port 0 gives every instance a port chosen by the system and never changes address. `run` refuses a fleet whose addresses overlap those of a running fleet started by the manager; `plan` lists the overlap.
 
 ```console
-$ camazotz sims plan sensor --instances 70000 --listen 127.0.0.1:40000 --set timing=none
+$ zotz sims plan sensor --instances 70000 --listen 127.0.0.1:40000 --set timing=none
 sensor@v1.1.0 — 70000 instance(s)
   listen: 127.0.0.1:40000–65535 (25536), 127.0.0.2:40000–65535 (25536), 127.0.0.3:40000–58927 (18928)
 changes:
@@ -120,7 +120,7 @@ command: <root>/sensor/v1.1.0/src/target/release/sensor --listen 127.0.0.1:40000
 A configuration is a version and its run settings, saved under a name with an optional note. `run --save NAME` saves what it starts; `config save NAME <version> [run flags]` saves without starting. A name has 1 to 64 letters, digits, spaces, `-`, `_` or `.`; names are compared without case, and saving under an existing name replaces it. Every listing shows what the configuration changes from the defaults, with the default next to each value:
 
 ```console
-$ camazotz sims config list
+$ zotz sims config list
 night (sensor@v1.1.0) — slow polling, 500 devices
   instances = 500 (default 1)
   --log-detail = errors (default full)
@@ -133,8 +133,10 @@ night (sensor@v1.1.0) — slow polling, 500 devices
 
 | What | Where |
 |---|---|
-| saved configurations | `$XDG_CONFIG_HOME/camazotz/sims/configs/<name>.toml` (`~/.config/...`) |
-| runs | `$XDG_STATE_HOME/camazotz/sims/runs/` (`~/.local/state/...`): `<id>.json` (the record), `<id>.out` (the process output), `<id>[.<channel>].jsonl` (session logs) |
+| saved configurations | `$XDG_CONFIG_HOME/zotz/sims/configs/<name>.toml` (`~/.config/...`) |
+| runs | `$XDG_STATE_HOME/zotz/sims/runs/` (`~/.local/state/...`): `<id>.json` (the record), `<id>.out` (the process output), `<id>[.<channel>].jsonl` (session logs) |
+
+If a `zotz/sims` folder does not exist and the one from before the rename (`camazotz/sims`) does, the old one stays in use. To move to the new name, stop the fleets and rename the folders.
 
 A run is a process in its own process group, so closing the terminal or pressing Ctrl-C where it was started does not stop it. A run is alive while its pid exists and still runs the recorded executable, so a pid reused by another program does not count. `stop` and `clean` remove the record; the output and the logs stay.
 

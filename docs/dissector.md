@@ -1,10 +1,10 @@
 # Wireshark dissector
 
-`camazotz emit dissector --format lua` writes a Lua dissector for Wireshark from a specification, so a capture of the
+`zotz emit dissector --format lua` writes a Lua dissector for Wireshark from a specification, so a capture of the
 protocol can be read with named fields instead of raw bytes.
 
 ```sh
-camazotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
+zotz emit dissector --spec spec.json --capture capture.pcap -o proto.lua
 wireshark -X lua_script:proto.lua capture.pcap      # or copy proto.lua to the Wireshark plugin directory
 ```
 
@@ -43,8 +43,8 @@ wireshark -X lua_script:proto.lua capture.pcap      # or copy proto.lua to the W
 ## Tests
 
 The generated file for the Modbus/TCP, DNS (UDP) and `textrpc-real` corpora is compared with a snapshot
-(`crates/camazotz-cli/tests/snapshots/dissector/`; `UPDATE_SNAPSHOTS=1` regenerates them) and parsed with `luac -p`.
+(`crates/zotz/tests/snapshots/dissector/`; `UPDATE_SNAPSHOTS=1` regenerates them) and parsed with `luac -p`.
 Synthetic specifications are run in the `lua` interpreter against a minimal Wireshark API
-(`crates/camazotz-emit/tests/support/mock_wireshark.lua`) to check reassembly, type matching and the tree. These tests
-skip themselves when `lua`/`luac` are missing. With `tshark` installed, `cargo test -p camazotz-cli --test dissector --
+(`crates/zotz-emit/tests/support/mock_wireshark.lua`) to check reassembly, type matching and the tree. These tests
+skip themselves when `lua`/`luac` are missing. With `tshark` installed, `cargo test -p zotz --test dissector --
 --ignored` loads the Modbus dissector over the corpus capture and checks that it recognises messages.
